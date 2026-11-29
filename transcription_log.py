@@ -7,6 +7,16 @@ import time
 
 from log_util import log_exc
 
+# The NL query hands the claude CLI the asker's question and then up to 50
+# transcribed overs -- text from anyone with web-UI access or a transmitter.
+# A bare `claude -p` run from the gateway dir inherits .claude/settings*.json,
+# which pre-approve sudo/bash/curl/ssh, so that text could steer a shell.
+# --restricted ignores those settings files and drops the command-running
+# tools; --tools "" removes the rest; --strict-mcp-config skips MCP servers.
+# The prompt goes on stdin because --tools is variadic and would swallow a
+# positional prompt.
+_CLAUDE_NO_TOOLS = ('-p', '--restricted', '--tools', '', '--strict-mcp-config')
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS transcriptions (
     id       INTEGER PRIMARY KEY,
@@ -331,8 +341,8 @@ class TranscriptionLog:
 
         try:
             r1 = subprocess.run(
-                [self._claude_bin, '-p', sql_prompt],
-                capture_output=True, text=True, timeout=60)
+                [self._claude_bin, *_CLAUDE_NO_TOOLS],
+                input=sql_prompt, capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired:
             return {'error': 'Query timed out. Try a simpler question.'}
         except Exception as e:
@@ -375,8 +385,8 @@ class TranscriptionLog:
 
         try:
             r2 = subprocess.run(
-                [self._claude_bin, '-p', answer_prompt],
-                capture_output=True, text=True, timeout=60)
+                [self._claude_bin, *_CLAUDE_NO_TOOLS],
+                input=answer_prompt, capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired:
             return {'error': 'Query timed out. Try a simpler question.'}
         except Exception as e:

@@ -7,6 +7,15 @@ import threading
 import subprocess
 import shutil
 
+# Announcement prompts are editable from the web UI (no login on the LAN with
+# WEB_LAN_NO_LOGIN). A bare `claude -p` from the gateway dir inherits
+# .claude/settings*.json, which pre-approve sudo/bash/curl/ssh. --restricted
+# ignores those files and drops command-running tools; WebSearch is the one
+# tool an announcement needs for current facts. Prompt goes on stdin because
+# --tools is variadic and would swallow a positional prompt.
+_CLAUDE_WEBSEARCH_ONLY = ('-p', '--restricted', '--tools', 'WebSearch',
+                          '--allowedTools', 'WebSearch', '--strict-mcp-config')
+
 
 class SmartAnnouncementManager:
     """AI-powered announcements via claude CLI.
@@ -232,8 +241,8 @@ class SmartAnnouncementManager:
         self._set_activity(eid, 'Asking Claude')
         try:
             result = subprocess.run(
-                [self._claude_bin, '-p', prompt],
-                capture_output=True, text=True, timeout=120,
+                [self._claude_bin, *_CLAUDE_WEBSEARCH_ONLY],
+                input=prompt, capture_output=True, text=True, timeout=120,
             )
             if result.returncode != 0:
                 err = result.stderr.strip()[:200] if result.stderr else '(no stderr)'
