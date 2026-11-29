@@ -1,0 +1,19 @@
+# Read-only gateway MCP for claude.ai custom connectors (mcp_server/remote.py).
+# Install:  ln -s "$PWD/scripts/rg-remote-mcp.service" ~/.config/systemd/user/
+#           systemctl --user daemon-reload && systemctl --user enable --now rg-remote-mcp
+# Settings: ~/.config/rg-remote-mcp/env  (RG_REMOTE_MCP_URL=https://<host>.ts.net)
+[Unit]
+Description=Radio gateway read-only MCP for claude.ai (remote connector)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/Downloads/radio-gateway
+EnvironmentFile=%h/.config/rg-remote-mcp/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m mcp_server.remote serve
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
