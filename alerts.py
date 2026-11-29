@@ -49,10 +49,26 @@ DEFAULT_RULES = [
     {
         'name': 'denoise_p99_slow',
         'query': 'histogram_quantile(0.99, sum by (le, bus, engine) (rate(rg_denoise_apply_ms_bucket[5m])))',
-        'condition': 'gt_50',
+        # Not 50 ms (one tick): the bus emits each chunk DN_LAG=2 ticks (100 ms)
+        # after handing it over, and a remote reply is abandoned at 80 ms. A
+        # chunk only plays dry past that, so 80 ms is where the risk starts.
+        'condition': 'gt_80',
         'for_seconds': 300,
         'severity': 'warning',
-        'message': 'Neural denoise p99 above 50 ms — bus tick at risk',
+        'message': 'Neural denoise p99 above 80 ms — chunks about to play dry (budget 100 ms, remote gives up at 80 ms)',
+    },
+    {
+        # What the listener actually hears: chunks that went out DRY. 0.2/s =
+        # 1% of a bus's 20 chunks/s, sustained for 5 min (a worker blip is ~1 s).
+        'name': 'denoise_dry_chunks',
+        # One selector over both counters (late_total has no result label, so
+        # result!="ok" keeps it): a bus missing either metric still shows.
+        'query': ('sum by (bus) (rate({__name__=~"rg_denoise_late_total|rg_denoise_remote_total",'
+                  'result!="ok"}[5m]))'),
+        'condition': 'gt_0_2',
+        'for_seconds': 300,
+        'severity': 'warning',
+        'message': 'Denoise chunks playing DRY on a bus (over 1% for 5 min): worker down/slow or late',
     },
     {
         'name': 'transcription_backlog',
@@ -69,8 +85,12 @@ def _condition_matches(value: float, cond: str) -> bool:
     """Cheap, named conditions. Avoids parsing expressions from the rules dict."""
     if cond == 'eq_zero':
         return value == 0.0
+    if cond == 'gt_0_2':
+        return value > 0.2
     if cond == 'gt_50':
         return value > 50.0
+    if cond == 'gt_80':
+        return value > 80.0
     if cond == 'gt_85':
         return value > 85.0
     if cond == 'gt_5':

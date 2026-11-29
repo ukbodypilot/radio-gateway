@@ -340,8 +340,14 @@ class ManagerEngine:
             ('link_flapping_1h',          'changes(rg_link_endpoint_up[1h])'),
             ('link_underruns_per_min',    'rate(rg_link_audio_underruns_total[10m]) * 60'),
             ('cpu_temp_c',                'rg_cpu_temp_c'),
-            ('denoise_p99_ms',            'histogram_quantile(0.99, sum by (le, bus, engine)'
+            # p99 is only a watch item below 80 ms (see alerts.denoise_p99_slow):
+            # the budget is 100 ms (DN_LAG=2 ticks), remote gives up at 80 ms.
+            ('denoise_p99_ms_budget_100', 'histogram_quantile(0.99, sum by (le, bus, engine)'
                                           ' (rate(rg_denoise_apply_ms_bucket[10m])))'),
+            ('denoise_mean_ms',           'sum by (bus, engine) (rate(rg_denoise_apply_ms_sum[10m]))'
+                                          ' / sum by (bus, engine) (rate(rg_denoise_apply_ms_count[10m]))'),
+            ('denoise_dry_chunks_1h',     'sum by (bus) (increase({__name__=~"rg_denoise_late_total|rg_denoise_remote_total",'
+                                          'result!="ok"}[1h]))'),
         ]
         for label, q in prom_queries:
             out.append(f'{label}: {_prom(q)}')

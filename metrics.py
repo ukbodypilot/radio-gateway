@@ -183,7 +183,9 @@ denoise_apply_ms = Histogram(
     'rg_denoise_apply_ms',
     'Per-chunk neural-denoise apply time in milliseconds',
     ['bus', 'engine'],
-    buckets=(0.5, 1, 2.5, 5, 10, 25, 50, 100),
+    # Fine steps 20-50 ms: a remote chunk takes ~30 ms, and with a 25/50 edge
+    # histogram_quantile put p99 at 25 + 0.99*25 = 49.75 ms whatever the truth.
+    buckets=(0.5, 1, 2.5, 5, 10, 20, 25, 30, 35, 40, 45, 50, 65, 80, 100),
     registry=REGISTRY,
 )
 
@@ -205,7 +207,7 @@ denoise_remote_rtt_ms = Histogram(
     'rg_denoise_remote_rtt_ms',
     'Remote denoise round trip per chunk in milliseconds (send to reply)',
     ['bus'],
-    buckets=(2.5, 5, 10, 15, 20, 30, 50, 80),
+    buckets=(2.5, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 65, 80),
     registry=REGISTRY,
 )
 

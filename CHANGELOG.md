@@ -4,6 +4,13 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Denoise timing alert fixed (it was a false alarm).** `rg_denoise_apply_ms` had bucket edges at
+  25 and 50 ms; remote chunks take ~30 ms, so `histogram_quantile` put p99 at 25 + 0.99 x 25 = 49.75 ms
+  whatever the truth, and the hourly manager flagged it as "close to the 50 ms limit". Buckets are now
+  every 5 ms from 20 to 50 (also `rg_denoise_remote_rtt_ms`). The p99 alert trips at 80 ms, not 50:
+  a chunk is emitted 2 ticks (100 ms) after it's handed over and a remote reply is abandoned at 80 ms.
+  New `denoise_dry_chunks` alert: over 1% of a bus's chunks played dry for 5 min. The manager snapshot
+  adds the mean apply time and dry chunks per bus over the last hour.
 - **Short links to the tunnel in every email (`TUNNEL_SHORT_LINKS`, `short_links.py`).** A spoo.me
   link with a random 7-character lowercase code (easy to type on a car browser) for the gateway and
   for each `APP_LINKS` path (`/tesla/`, `/family/`), made again whenever the tunnel URL changes and
