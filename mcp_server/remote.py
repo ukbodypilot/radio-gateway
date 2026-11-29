@@ -1,12 +1,16 @@
-"""Remote entry point: a READ-ONLY slice of the gateway MCP tools for claude.ai.
+"""Remote entry point: a guarded slice of the gateway MCP tools for claude.ai.
 
 claude.ai custom connectors are called from Anthropic's cloud, so this
 server is reachable from the public internet (via Tailscale Funnel). It is
 built to be safe to expose:
 
-  * Allowlist, fail closed. Only the tools in REMOTE_TOOLS are served; a new
-    tool added to the gateway is NOT exposed until someone adds it here.
-    Nothing that writes, transmits, restarts, or opens a shell is listed.
+  * Allowlist, fail closed. Only the tools in REMOTE_TOOLS (read) and
+    WRITE_TOOLS (routing, mute, gain, SDR tuning, speaker labels, Fleet
+    Manager) are served; a new gateway tool is NOT exposed until someone adds
+    it here. No PTT/TTS/CW, restart, config edit, delete, or shell tool is
+    listed. Routing changes are allowed on every bus, including ones that
+    feed a radio (Robin's call, 2026-11-29): each write logs the state before
+    it so it can be put back.
   * HTTP guard. In this process every urllib request is checked against the
     exact gateway paths those tools use (GET_PATHS / POST_ACTIONS) plus
     Prometheus' read API. Even a tool tricked into building an odd path
@@ -117,6 +121,14 @@ GET_PATHS = frozenset((
     '/packet/packets', '/repeaterstatus', '/announcer', '/automationstatus',
     '/automationhistory', '/tts/engine',
 ))
+# Undoable writes (Robin's "group 1", 2026-11-29).
+# Each one's gateway call is checked by WRITE_CHECKS below.
+WRITE_TOOLS = (
+    'routing_connect', 'routing_disconnect', 'bus_mute', 'sink_mute', 'set_gain',
+    'bus_set_denoise_mix', 'loop_recorder_toggle', 'sdr_tune',
+    'speaker_label', 'speaker_merge', 'speaker_undo', 'manager_ack', 'manager_run',
+)
+
 # The two read-only USRP queries go through a POST control endpoint.
 POST_ACTIONS = {'/usrp/control': {'links', 'node_stats'},
                 '/usrp2/control': {'links', 'node_stats'}}
@@ -165,13 +177,89 @@ def _http_allowed(req) -> tuple[bool, str]:
         return False, f'port {p.port}'
     if method == 'GET':
         return p.path in GET_PATHS, f'GET {p.path}'
-    if method == 'POST' and p.path in POST_ACTIONS:
+    if method == 'POST':
         try:
-            action = json.loads(body or b'{}').get('action')
-        except (ValueError, AttributeError):
-            action = None
-        return action in POST_ACTIONS[p.path], f'POST {p.path} action={action}'
+            data = json.loads(body or b'{}')
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return False, f'POST {p.path} unreadable body'
+        if p.path in POST_ACTIONS:
+            action = data.get('action')
+            return action in POST_ACTIONS[p.path], f'POST {p.path} action={action}'
+        check = WRITE_CHECKS.get(p.path)
+        if check:
+            refusal = check(data)
+            if refusal:
+                return False, f'POST {p.path}: {refusal}'
+            return True, f'POST {p.path}'
     return False, f'{method} {p.path}'
+
+
+# -- write checks: return None to allow, or the reason it is refused --------
+
+ROUTING_CMDS = {'connect', 'disconnect', 'bus_mute', 'mute', 'gain', 'set_dfn_mix',
+                'toggle_proc'}
+
+
+def _check_routing(data):
+    from mcp_server.server import _get
+    cmd = data.get('cmd')
+    if cmd not in ROUTING_CMDS:
+        return f'routing command {cmd!r} is not allowed remotely'
+    if cmd == 'toggle_proc' and data.get('filter') != 'loop':
+        return 'only the loop recorder can be toggled remotely'
+    st = _get('/routing/status')
+    if not isinstance(st, dict) or 'sinks' not in st:
+        st = {'sources': [], 'busses': [], 'sinks': []}
+    ids = {data.get(k) for k in ('source', 'bus', 'sink', 'id')} - {None}
+    before = {
+        'sources': [s for s in st['sources'] if s.get('id') in ids],
+        'busses': [b for b in st['busses'] if b.get('id') in ids],
+        'sinks': [s for s in st['sinks'] if s.get('id') in ids],
+    }
+    log('write', path='/routing/cmd', body=data, before=before)
+    return None
+
+
+def _check_sdr(data):
+    from mcp_server.server import _get
+    if data.get('cmd') not in ('tune', 'single_update_channel'):
+        return f'SDR command {data.get("cmd")!r} is not allowed remotely'
+    st = _get('/sdrstatus')
+    keep = {k: v for k, v in (st or {}).items()
+            if 'freq' in k or 'squelch' in k or k in ('mode', 'channels')}
+    log('write', path='/sdrcmd', body=data, before=keep)
+    return None
+
+
+def _check_speakers(data):
+    if data.get('op') not in ('label', 'merge', 'undo'):
+        return f'speaker op {data.get("op")!r} is not allowed remotely'
+    log('write', path='/speakers/api/action', body=data,
+        undo='speaker_undo with the id from speaker_audit')
+    return None
+
+
+def _check_manager_run(data):
+    if data.get('task') not in ('hourly', 'daily'):
+        return 'task must be hourly or daily'
+    log('write', path='/manager/run', body=data)
+    return None
+
+
+def _check_manager_ack(data):
+    log('write', path='/manager/ack', body=data)
+    return None
+
+
+WRITE_CHECKS = {
+    '/routing/cmd': _check_routing,
+    '/sdrcmd': _check_sdr,
+    '/speakers/api/action': _check_speakers,
+    '/manager/run': _check_manager_run,
+    '/manager/ack': _check_manager_ack,
+}
 
 
 def _guarded_urlopen(req, *args, **kwargs):
@@ -179,7 +267,7 @@ def _guarded_urlopen(req, *args, **kwargs):
     if not ok:
         _counters['http_denied'] += 1
         log('http_denied', request=what)
-        raise PermissionError(f'blocked by the remote read-only guard: {what}')
+        raise PermissionError(f'blocked by the remote connector guard: {what}')
     return _real_urlopen(req, *args, **kwargs)
 
 
@@ -524,17 +612,22 @@ def build_server():
     missing = [n for n in REMOTE_TOOLS if n not in every]
     if missing:
         raise SystemExit(f'remote MCP: allowlisted tools not found: {missing}')
-    tools = [every[n] for n in REMOTE_TOOLS] + [Tool.from_function(get_context)]
+    missing = [n for n in WRITE_TOOLS if n not in every]
+    if missing:
+        raise SystemExit(f'remote MCP: write tools not found: {missing}')
+    tools = ([every[n] for n in REMOTE_TOOLS + WRITE_TOOLS]
+             + [Tool.from_function(get_context)])
 
     provider = build_provider()
     host = urllib.parse.urlsplit(PUBLIC_URL).netloc
     server = FastMCP(
         name='radio-gateway',
         instructions=(
-            "Read-only view of Robin's radio gateway and home lab. Call get_context() "
-            'first for background notes, then use the status tools for live state. '
-            'Nothing here can transmit, change settings, or restart anything; if Robin '
-            'asks for a change, say it needs Claude Code on the gateway.'
+            "Robin's radio gateway and home lab. Call get_context() first for "
+            'background notes, then use the status tools for live state. A few '
+            'changes are allowed (routing, mute, gain, SDR tuning, speaker labels, '
+            'Fleet Manager runs). Routing a source to a radio sink keys that radio, '
+            'so only do it when Robin asks. No PTT, TTS, restarts or config edits.'
         ),
         auth_server_provider=provider,
         auth=AuthSettings(
@@ -575,7 +668,7 @@ def serve():
         raise SystemExit('No passphrase set. Run: python3 -m mcp_server.remote set-passphrase')
     server, _ = build_server()
     app = SourceIPGuard(server.streamable_http_app())
-    log('start', url=PUBLIC_URL, port=PORT, tools=len(REMOTE_TOOLS) + 1,
+    log('start', url=PUBLIC_URL, port=PORT, tools=len(REMOTE_TOOLS) + len(WRITE_TOOLS) + 1,
         enforce_ips=ENFORCE_IPS, ip_header=IP_HEADER)
     uvicorn.run(app, host='127.0.0.1', port=PORT, log_level='warning',
                 proxy_headers=False)

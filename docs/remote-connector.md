@@ -1,6 +1,6 @@
-# claude.ai remote connector (read-only)
+# claude.ai remote connector
 
-`mcp_server/remote.py` serves a read-only slice of the gateway MCP tools over
+`mcp_server/remote.py` serves a guarded slice of the gateway MCP tools over
 Streamable HTTP, so Claude in the claude.ai web and mobile apps can check the
 gateway. It is separate from the stdio server Claude Code uses; that one is
 unchanged and keeps every tool.
@@ -9,15 +9,21 @@ unchanged and keeps every tool.
 
 * The ~50 status tools in `REMOTE_TOOLS`, plus `get_context`, which serves the
   Claude Code memory notes (index first, then one note at a time).
-* Nothing that writes, transmits, restarts, or opens a shell. The list fails
-  closed: a new gateway tool is not exposed until it is added to the list.
+* 13 undoable write tools in `WRITE_TOOLS`: routing connect/disconnect, bus and
+  sink mute, gain, denoise mix, loop recorder toggle, SDR tune, speaker
+  label/merge/undo, Fleet Manager ack/run. Routing is allowed on every bus,
+  including ones feeding a radio, so routing a source to a radio sink keys it.
+  Each write logs the state before it (`"event": "write"`, `before`).
+* No PTT/TTS/CW, restart, config edit, delete or shell tool. The lists fail
+  closed: a new gateway tool is not exposed until it is added to one.
 
 ## Layers
 
 1. **Allowlist** of tools (`REMOTE_TOOLS`).
 2. **HTTP guard**: in this process every `urllib` request must match a GET
-   path in `GET_PATHS`, a read-only action in `POST_ACTIONS`, or Prometheus'
-   `/api/v1/` read API. Anything else raises and is logged as `http_denied`.
+   path in `GET_PATHS`, a read-only action in `POST_ACTIONS`, a write allowed
+   by `WRITE_CHECKS` (exact commands only, e.g. `/routing/cmd` connect but
+   not `bus_delete`), or Prometheus' `/api/v1/` read API. Anything else raises and is logged as `http_denied`.
 3. **OAuth 2.1**: PKCE, dynamic client registration limited to the claude.ai
    callback, and a passphrase login page. Access tokens last 1 h, refresh tokens
    30 days and rotate on use. State is in `~/.config/rg-remote-mcp/state.json` (0600).
