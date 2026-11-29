@@ -32,6 +32,9 @@ Config (environment, normally from the systemd unit):
   RG_REMOTE_MCP_IP_HEADER  header carrying the client IP from the proxy
                            (default X-Forwarded-For, rightmost entry)
   RG_REMOTE_MCP_ENFORCE_IPS  1 (default) to enforce, 0 to log only
+  RG_REMOTE_MCP_EXTRAS  optional dir of personal tool files (*.py), kept
+                        outside this repo. Each defines register(api); see
+                        ExtrasAPI. Unset = no extras.
 
 Run:   python3 -m mcp_server.remote serve
        python3 -m mcp_server.remote set-passphrase   (prints a new one once)
@@ -65,6 +68,7 @@ PORT = int(os.environ.get('RG_REMOTE_MCP_PORT', '8795'))
 IP_HEADER = os.environ.get('RG_REMOTE_MCP_IP_HEADER', 'X-Forwarded-For').lower()
 ENFORCE_IPS = os.environ.get('RG_REMOTE_MCP_ENFORCE_IPS', '1') == '1'
 LOG_PATH = Path(GW_ROOT) / 'logs' / 'remote_mcp.log'
+EXTRAS_DIR = os.environ.get('RG_REMOTE_MCP_EXTRAS', '').strip()
 
 # Anthropic's published outbound ranges for MCP tool calls and OAuth
 # discovery (platform.claude.com/docs/en/api/ip-addresses, read 2026-11-28).
@@ -173,6 +177,21 @@ def _http_allowed(req) -> tuple[bool, str]:
     if p.port == 9090:
         ok = method == 'GET' and p.path.startswith(PROM_READ_PREFIX)
         return ok, f'prometheus {method} {p.path}'
+    extra = [r for r in _EXTRA_HTTP if r[0] == p.port]
+    if extra:
+        for _, rmethod, rx, check in extra:
+            if rmethod == method and rx.fullmatch(p.path):
+                if check is None:
+                    return True, f'{method} :{p.port}{p.path}'
+                try:
+                    data = json.loads(body or b'{}')
+                except ValueError:
+                    data = None
+                refusal = check(data, p.path)
+                if refusal:
+                    return False, f'{method} :{p.port}{p.path}: {refusal}'
+                return True, f'{method} :{p.port}{p.path}'
+        return False, f'{method} :{p.port}{p.path}'
     if p.port != gw.port:
         return False, f'port {p.port}'
     if method == 'GET':
@@ -272,6 +291,52 @@ def _guarded_urlopen(req, *args, **kwargs):
 
 
 urllib.request.urlopen = _guarded_urlopen
+
+# ---------------------------------------------------------------------------
+# Extras: personal tools loaded from RG_REMOTE_MCP_EXTRAS, outside this repo
+# ---------------------------------------------------------------------------
+
+_EXTRA_HTTP = []   # (port, METHOD, compiled path regex, check(data, path) -> refusal|None)
+
+
+class ExtrasAPI:
+    """What an extras file's register(api) gets.
+
+    api.tool(fn)    expose fn (sync or async, typed args, docstring = description)
+    api.allow(port, method, path_regex, check=None)
+                    let urllib reach 127.0.0.1:port with that method + path;
+                    check(data, path) may return a refusal string
+    api.log(event, **fields)    write to logs/remote_mcp.log
+    api.state_dir   private 0700 dir for the extras' own state
+    """
+
+    def __init__(self):
+        self.tools = []
+        self.log = log
+        self.state_dir = STATE_DIR / 'extras'
+
+    def tool(self, fn):
+        self.tools.append(fn)
+        return fn
+
+    def allow(self, port, method, path_regex, check=None):
+        _EXTRA_HTTP.append((int(port), method.upper(), re.compile(path_regex), check))
+
+
+def load_extras():
+    if not EXTRAS_DIR:
+        return []
+    import importlib.util
+    api = ExtrasAPI()
+    api.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for f in sorted(Path(EXTRAS_DIR).expanduser().glob('*.py')):
+        spec = importlib.util.spec_from_file_location(f'rg_extras_{f.stem}', f)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.register(api)
+    log('extras_loaded', dir=EXTRAS_DIR, tools=[t.__name__ for t in api.tools])
+    return api.tools
+
 
 # ---------------------------------------------------------------------------
 # Notes tool
@@ -616,7 +681,8 @@ def build_server():
     if missing:
         raise SystemExit(f'remote MCP: write tools not found: {missing}')
     tools = ([every[n] for n in REMOTE_TOOLS + WRITE_TOOLS]
-             + [Tool.from_function(get_context)])
+             + [Tool.from_function(get_context)]
+             + [Tool.from_function(fn) for fn in load_extras()])
 
     provider = build_provider()
     host = urllib.parse.urlsplit(PUBLIC_URL).netloc
@@ -668,7 +734,7 @@ def serve():
         raise SystemExit('No passphrase set. Run: python3 -m mcp_server.remote set-passphrase')
     server, _ = build_server()
     app = SourceIPGuard(server.streamable_http_app())
-    log('start', url=PUBLIC_URL, port=PORT, tools=len(REMOTE_TOOLS) + len(WRITE_TOOLS) + 1,
+    log('start', url=PUBLIC_URL, port=PORT, tools=len(server._tool_manager.list_tools()),
         enforce_ips=ENFORCE_IPS, ip_header=IP_HEADER)
     uvicorn.run(app, host='127.0.0.1', port=PORT, log_level='warning',
                 proxy_headers=False)

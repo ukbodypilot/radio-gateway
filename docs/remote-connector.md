@@ -46,3 +46,24 @@ Then in claude.ai: Settings → Connectors → Add custom connector, URL
 `https://<host>.ts.net/mcp`, and sign in with the passphrase.
 
 Sign every client out: `python3 -m mcp_server.remote revoke-all`, then restart the unit.
+
+## Personal extras (optional)
+
+Set `RG_REMOTE_MCP_EXTRAS=/some/private/dir` in the env file to serve your own
+tools alongside the gateway's, without putting them in this repo. Each `*.py`
+file there defines `register(api)`:
+
+```python
+def my_tool(x: int = 1) -> str:
+    """Description Claude sees."""
+    ...
+
+def register(api):
+    api.tool(my_tool)                          # sync or async functions
+    api.allow(8790, 'GET', r'/api/things')     # what urllib may reach (127.0.0.1 only)
+    api.allow(8790, 'POST', r'/api/things', check=lambda data, path: None)
+```
+
+Extras get the same OAuth, IP check, HTTP guard and call log. `api.allow` is
+the complete list of local endpoints they can reach; `api.log()` writes to the
+connector log and `api.state_dir` is a private folder for their own state.
