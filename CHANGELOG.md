@@ -4,6 +4,26 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+## [8.3.0] -- 2026-12-03
+
+- **Remote MCP for claude.ai connectors (`mcp_server/remote.py`).** Status tools plus `get_context`
+  over Streamable HTTP, behind a fail-closed tool allowlist, an in-process HTTP guard limited to the
+  exact gateway paths each tool needs, OAuth 2.1 with PKCE (client registration limited to the claude.ai
+  callback, passphrase login), a source-IP check against Anthropic's published ranges, and a log of
+  every call and denial. The stdio server Claude Code uses is unchanged.
+- **Remote connector: 13 undoable write tools.** Routing connect/disconnect (any bus), bus/sink mute,
+  gain, denoise mix, loop recorder toggle, SDR tune, speaker label/merge/undo, Fleet Manager ack/run.
+  The guard allows only those exact commands and logs the state before each write. Still no PTT, TTS,
+  restart, config or shell.
+- **Remote connector: optional personal extras (`RG_REMOTE_MCP_EXTRAS`).** A private folder of `*.py`
+  files with `register(api)` serves your own tools with the same OAuth, IP check and call log;
+  `api.allow()` declares the only local endpoints they may reach. Unset = unchanged.
+- **Security: the claude CLI calls in transcript query and smart announce are locked down.** Both ran a
+  bare `claude -p` that inherited the project's pre-approved shell permissions, while being fed outside
+  text (the asker's question and transcribed overs; web-editable announcement prompts). Now
+  `--restricted --strict-mcp-config`, with no tools for the query and WebSearch only for announcements;
+  the prompt goes on stdin. Fleet Manager's full-tool run is unchanged.
+
 - **Denoise timing alert fixed (it was a false alarm).** `rg_denoise_apply_ms` had bucket edges at
   25 and 50 ms; remote chunks take ~30 ms, so `histogram_quantile` put p99 at 25 + 0.99 x 25 = 49.75 ms
   whatever the truth, and the hourly manager flagged it as "close to the 50 ms limit". Buckets are now
