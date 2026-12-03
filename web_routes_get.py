@@ -1243,6 +1243,64 @@ def handle_tesla_proxy(handler, parent):
             pass
 
 
+RING_PORT = 9878
+
+
+def handle_ring_redirect(handler, parent):
+    """GET /ring -> /ring/ so the app's relative asset and API URLs resolve under the prefix."""
+    handler.send_response(301)
+    handler.send_header('Location', '/ring/')
+    handler.send_header('Content-Length', '0')
+    handler.end_headers()
+
+
+def handle_ring_proxy(handler, parent):
+    """GET /ring/* — reverse proxy to the Ring timeline (~/ring-timeline, ring-timeline user service, :9878).
+
+    Read-only page; the gateway login is its only login. Only page/JSON traffic passes through here:
+    the clips themselves are signed URLs on Ring's CDN that the browser fetches directly.
+    """
+    import urllib.request as _ureq
+    import urllib.error as _uerr
+    _target = f'http://127.0.0.1:{RING_PORT}{handler.path[len("/ring"):]}'
+
+    def _relay(status, headers, body):
+        handler.send_response(status)
+        for _hk, _hv in headers:
+            if _hk.lower() in ('transfer-encoding', 'content-encoding', 'content-length', 'connection'):
+                continue
+            handler.send_header(_hk, _hv)
+        handler.send_header('Content-Length', str(len(body)))
+        handler.end_headers()
+        if body:
+            handler.wfile.write(body)
+
+    try:
+        _req = _ureq.Request(_target, method='GET')
+        for _h in ('Accept', 'Accept-Language', 'User-Agent'):
+            _v = handler.headers.get(_h)
+            if _v:
+                _req.add_header(_h, _v)
+        _req.add_header('Accept-Encoding', 'identity')
+        # A 24 h window pages through Ring's history (up to ~2 min worst case in the app).
+        with _ureq.urlopen(_req, timeout=130) as _resp:
+            _relay(_resp.status, _resp.headers.items(), _resp.read())
+    except _uerr.HTTPError as _e:
+        try:
+            _relay(_e.code, _e.headers.items() if _e.headers else [], _e.read() if hasattr(_e, 'read') else b'')
+        except BrokenPipeError:
+            pass
+    except BrokenPipeError:
+        pass
+    except Exception:
+        _err = (b'<html><body style="font-family:sans-serif;text-align:center;padding-top:80px">'
+                b'<h3>The Ring timeline is not running</h3><p>systemctl --user status ring-timeline</p></body></html>')
+        try:
+            _relay(503, [('Content-Type', 'text/html')], _err)
+        except BrokenPipeError:
+            pass
+
+
 def handle_pat_proxy(handler, parent):
     """GET /pat or /pat/* — reverse proxy to Pat Winlink web UI."""
     import urllib.request as _ureq

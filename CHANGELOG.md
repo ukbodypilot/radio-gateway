@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **`/ring/` proxy** to the Ring multi-camera timeline (a separate `ring-timeline` user service on
+  :9878), same pattern as `/tesla/` and `/family/`. Page and JSON only: the clips are signed Ring CDN URLs the
+  browser plays directly. Add `Ring=/ring/` to `APP_LINKS` for the Apps menu.
+
 ## [8.3.0] -- 2026-12-03
 
 - **Remote MCP for claude.ai connectors (`mcp_server/remote.py`).** Status tools plus `get_context`
