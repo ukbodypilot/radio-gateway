@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **iPhone home screen icon.** The web UI has its own icon (`web_pages/app-icon.png`) and "Gateway" title for Add to
+  Home Screen; `/pages/*.png` is served as `image/png`.
+- **Levels button first** in the top bar's monitor row, ahead of MP3, so it is in view on a phone.
 - **`/ring/` proxy** to the [Ring multi-camera timeline](https://github.com/ukbodypilot/ring-timeline) (a separate `ring-timeline` user service on
   :9878), same pattern as `/tesla/` and `/family/`. Page and JSON only: the clips are signed Ring CDN URLs the
   browser plays directly. Add `Ring=/ring/` to `APP_LINKS` for the Apps menu.

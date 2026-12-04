@@ -132,6 +132,8 @@ def handle_pages(handler, parent):
             _ct = 'application/javascript'
         elif _page_name.endswith('.woff2'):
             _ct = 'font/woff2'
+        elif _page_name.endswith('.png'):
+            _ct = 'image/png'
         try:
             with open(_page_path, 'rb') as _f:
                 _body = _f.read()
