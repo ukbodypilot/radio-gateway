@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Touchscreen panel for a Raspberry Pi (`tools/pi_panel/`).** Native 480x320 app: channel level
+  meters, MP3 / PCM / AllStar / SDR listening on the Pi, volume. No PTT or mute; no gateway changes.
 - **iPhone home screen icon.** The web UI has its own icon (`web_pages/app-icon.png`) and "Gateway" title for Add to
   Home Screen; `/pages/*.png` is served as `image/png`.
 - **Levels button first** in the top bar's monitor row, ahead of MP3, so it is in view on a phone.

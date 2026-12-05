@@ -146,6 +146,7 @@ radio-gateway/
 ├── docs/                       feature docs grouped by audience (see docs/index.md)
 ├── scripts/                    install.sh, venv.sh (optional pinned virtualenv), systemd unit templates
 ├── tools/                      link_endpoint.py + *_link_plugin.py (deployed to endpoint hosts), transcribe_worker.py, remote_bt_proxy.py, freeze_lock.py
+│   └── pi_panel/               touchscreen status and listening panel for a Raspberry Pi (own README)
 ├── tests/                      standalone test scripts; run_all.py runs them all with hardware stubs
 ├── .github/workflows/ci.yml    ruff + every test on each push
 └── examples/gateway_config.txt the canonical config template (read this once)

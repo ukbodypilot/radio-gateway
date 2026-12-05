@@ -1,0 +1,54 @@
+# Touchscreen panel for a Raspberry Pi
+
+A small native (Tk) status and listening panel for the gateway, made for a 480x320 touchscreen on a
+Pi 4B with 1 GB of RAM. It used about 40 MB there. No browser, and no changes to the gateway.
+
+![The panel](screenshot.png)
+
+- Level meters for SDR1, SDR2, TH-9800, D75, CM5, IC-7100 and both AllStar nodes (green receive,
+  red transmit), with link, stream and TX lamps.
+- **MP3** and **PCM** play the gateway's two web audio feeds on the Pi. **AS1 / AS2 / SDR1 / SDR2**
+  are the web UI's monitor taps. A tap is gateway-wide: browser PCM listeners hear it too.
+- Volume for the default audio output (headphone jack, Bluetooth speaker, ...).
+- **_** minimises to the taskbar and keeps playing; **X** closes.
+
+It has no PTT, transmit or mute control. The only thing it changes on the gateway is the monitor tap.
+
+## Requirements
+
+- Raspberry Pi OS with the desktop (tested on Debian 13 "trixie", labwc).
+- The gateway's web port reachable without a login from the Pi: `WEB_LAN_NO_LOGIN = true`, or no web
+  password. The panel does not send credentials.
+- The channel list is written for my station. Edit `CHANNELS` and `BUTTONS` in `rgpanel.py` for yours.
+
+## Install
+
+On the Pi:
+
+```bash
+git clone https://github.com/ukbodypilot/radio-gateway.git
+radio-gateway/tools/pi_panel/install.sh http://<gateway-host>:8080
+```
+
+The panel then starts at login. Its log is `/tmp/rgpanel.log`.
+
+## The screen it was built on
+
+An "MHS35" 3.5 inch SPI display works with the kernel's own driver; the vendor's `LCD-show` script
+is not needed. In `/boot/firmware/config.txt`:
+
+```
+dtparam=spi=on
+dtoverlay=piscreen,drm,speed=64000000,rotate=0
+```
+
+84000000 was also clean on my panel, but that is well past conservative. The driver reports a
+0.007 Hz refresh rate, which left idle windows not redrawing; `~/.config/kanshi/config` fixes it:
+
+```
+profile {
+	output SPI-1 enable mode --custom 480x320@30Hz position 0,0 transform normal
+}
+```
+
+Touch needs a `LIBINPUT_CALIBRATION_MATRIX` udev rule fitted to your own panel.

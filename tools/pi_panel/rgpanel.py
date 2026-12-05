@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Radio gateway status panel for a 480x320 touchscreen.
+
+Shows the gateway's channel levels and plays its audio on this device. The only
+thing it changes on the gateway is the monitor tap (AS1/AS2/SDR1/SDR2); it has
+no PTT, TX or mute control.
+"""
+import signal
+import subprocess
+import threading
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+
+from listen import TAPS, Player, fetch, set_tap, tap_states
+
+BG, PANEL, BORDER, GLASS, WELL = '#1a1d20', '#23272b', '#343a40', '#14110b', '#131517'
+TEXT, DIM, MUTE = '#ece7dd', '#a8a196', '#847e74'
+AMBER, OK, WARN, ERR = '#ffb23e', '#63d46f', '#ecd651', '#ff5446'
+LIT = '#22352a'
+
+# label, level id, TX sink id, link endpoint source id
+CHANNELS = [
+    ('SDR1', 'sdr1', None, None),        ('SDR2', 'sdr2', None, None),
+    ('TH-9800', 'aioc', 'aioc_tx', None), ('D75', 'd75', 'd75_tx', 'd75'),
+    ('CM5', 'cm5_aioc', 'cm5_aioc_tx', 'cm5_aioc'), ('IC-7100', 'ic7100', 'ic7100_tx', 'ic7100'),
+    ('AllStar 1', 'usrp', 'usrp_tx', None), ('AllStar 2', 'usrp2', 'usrp2_tx', None),
+]
+BUTTONS = [('MP3', 'mp3'), ('PCM', 'pcm'), ('AS1', 'as1'), ('AS2', 'as2'),
+           ('SDR1', 'sdr1'), ('SDR2', 'sdr2')]
+TAP_ROWS = {'usrp': 'as1', 'usrp2': 'as2', 'sdr1': 'sdr1', 'sdr2': 'sdr2'}
+SINK = '@DEFAULT_AUDIO_SINK@'
+
+lock = threading.Lock()
+state = {'levels': {}, 'status': {}, 'muted': {}, 'taps': {}, 'volume': None, 'seen': {}}
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=4, check=True).stdout
+
+
+def get_volume():
+    words = run('wpctl', 'get-volume', SINK).split()
+    name = 'Audio output'
+    for line in run('wpctl', 'inspect', SINK).splitlines():
+        if 'node.description' in line:
+            name = line.split('=', 1)[1].strip().strip('"')
+    return {'level': float(words[1]), 'muted': '[MUTED]' in words, 'name': name}
+
+
+def get_muted():
+    return {s['id']: bool(s.get('muted')) for s in fetch('/routing/status')['sources']}
+
+
+def poller(interval, key, fn):
+    while True:
+        try:
+            value = fn()
+            with lock:
+                state[key] = value
+                state['seen'][key] = time.monotonic()
+        except Exception as e:  # the age check below shows the outage on screen
+            print(key, e, flush=True)
+            time.sleep(2)
+        time.sleep(interval)
+
+
+class Panel:
+    def __init__(self, root):
+        self.root = root
+        root.title('Radio gateway')
+        root.configure(bg=BG)
+        root.attributes('-fullscreen', True)
+        for delay in (2000, 8000):   # the desktop may still be loading at login
+            root.after(delay, lambda: root.attributes('-fullscreen', True))
+        families = set(tkfont.families())
+        self.face = next((f for f in ('Barlow Semi Condensed', 'Nunito Sans') if f in families), 'Sans')
+        self.digits = next((f for f in families if f.startswith('DSEG7')), self.face)
+        self.player = Player()
+        self.busy = threading.Lock()
+        self.my_tap = None
+        self.error = ('', -99.0)
+        self.closing = False
+        self.touched = -99.0
+        root.bind_all('<ButtonPress>', lambda e: setattr(self, 'touched', time.monotonic()), add='+')
+        self.c = tk.Canvas(root, width=480, height=320, bg=BG, highlightthickness=0)
+        self.c.pack(fill='both', expand=True)
+        self.build()
+        self.tick()
+
+    def font(self, px, bold=False):
+        return (self.face, -px, 'bold' if bold else 'normal')
+
+    def key(self, x, y, w, h, tag, action):
+        box = self.c.create_rectangle(x, y, x + w, y + h, fill=PANEL, outline=BORDER,
+                                      width=2, tags=tag)
+        self.c.tag_bind(tag, '<ButtonRelease-1>', lambda e: action())
+        return box
+
+    def build(self):
+        c = self.c
+        c.create_rectangle(0, 0, 480, 34, fill=PANEL, width=0)
+        c.create_text(10, 17, text='Radio gateway', anchor='w', fill=TEXT, font=self.font(18, True))
+        self.lamps = {}
+        for name, label, x in (('link', 'Link', 138), ('stream', 'Stream', 187), ('tx', 'TX', 255)):
+            self.lamps[name] = c.create_oval(x, 12, x + 10, 22, fill=MUTE, width=0)
+            c.create_text(x + 15, 17, text=label, anchor='w', fill=DIM, font=self.font(15))
+        c.create_rectangle(292, 4, 384, 30, fill=GLASS, outline=BORDER)
+        self.clock = c.create_text(338, 17, fill=AMBER, font=(self.digits, -15))
+        c.create_rectangle(390, 3, 432, 31, fill=PANEL, outline=BORDER, tags='hide')
+        c.create_rectangle(402, 20, 420, 23, fill=TEXT, width=0, tags='hide')
+        c.tag_bind('hide', '<ButtonRelease-1>', lambda e: self.hide())
+        c.create_rectangle(436, 0, 480, 34, fill=PANEL, outline='', tags='quit')
+        c.create_text(458, 17, text='✕', fill=DIM, font=self.font(18), tags='quit')
+        c.tag_bind('quit', '<ButtonRelease-1>', lambda e: self.close())
+
+        self.rows = []
+        for i, (label, *_) in enumerate(CHANNELS):
+            x, y = 6 + (i % 2) * 237, 40 + (i // 2) * 42
+            box = c.create_rectangle(x, y, x + 231, y + 38, fill=PANEL, outline=BORDER, width=2)
+            led = c.create_oval(x + 8, y + 14, x + 19, y + 25, fill=MUTE, width=0)
+            name = c.create_text(x + 26, y + 19, text=label, anchor='w', fill=TEXT,
+                                 font=self.font(17, True))
+            c.create_rectangle(x + 100, y + 9, x + 223, y + 29, fill=WELL, width=0)
+            bar = c.create_rectangle(x + 100, y + 9, x + 100, y + 29, fill=OK, width=0)
+            note = c.create_text(x + 161, y + 19, fill=MUTE, font=self.font(15))
+            self.rows.append((x, y, box, led, name, bar, note))
+
+        c.create_rectangle(6, 210, 474, 250, fill=GLASS, outline=BORDER)
+        for text, x, step in (('−', 6, '5%-'), ('+', 420, '5%+')):
+            tag = 'vol' + step
+            self.key(x, 210, 54, 40, tag, lambda v=step: self.volume(v))
+            c.create_text(x + 27, 229, text=text, fill=TEXT, font=self.font(26, True), tags=tag)
+        self.output = c.create_text(240, 221, fill=DIM, font=self.font(13))
+        c.create_rectangle(70, 234, 410, 243, fill=WELL, width=0)
+        self.volbar = c.create_rectangle(70, 234, 70, 243, fill=AMBER, width=0)
+
+        self.buttons = []
+        for i, (label, name) in enumerate(BUTTONS):
+            x, tag = 6 + i * 79, 'listen-' + name
+            box = self.key(x, 256, 73, 60, tag, lambda n=name: self.press(n))
+            top = c.create_text(x + 37, 276, text=label, fill=TEXT, font=self.font(18, True), tags=tag)
+            sub = c.create_text(x + 37, 299, fill=DIM, font=self.font(13), tags=tag)
+            self.buttons.append((name, box, top, sub))
+
+    # ── actions ──────────────────────────────────────────────────
+
+    def press(self, name):
+        """Run one button action at a time; taps made meanwhile are ignored, so a
+        bouncing resistive panel cannot undo itself."""
+        if not self.busy.acquire(blocking=False):
+            return
+
+        def work():
+            try:
+                self.switch(name)
+            except Exception as e:
+                print(name, e, flush=True)
+                self.error = (str(e)[:60], time.monotonic())
+            finally:
+                time.sleep(0.4)
+                self.busy.release()
+        threading.Thread(target=work, daemon=True).start()
+
+    def switch(self, name):
+        states = tap_states()
+        if name not in TAPS:                          # MP3 or plain PCM
+            tapped = self.player.mode == 'pcm' and any(states.values())
+            stop = self.player.mode == name and not tapped
+            self.drop_taps(states)
+            self.player.play(None if stop else name)
+        elif states[name] and self.player.mode == 'pcm':
+            set_tap(name, False)
+            self.my_tap = None
+            self.player.play(None)
+        else:
+            set_tap(name, True)                       # the gateway clears any other tap
+            self.my_tap = name
+            self.player.play('pcm')
+        states = tap_states()
+        with lock:
+            state['taps'] = states
+
+    def drop_taps(self, states):
+        """Turn off a tap this panel turned on, or one it is currently playing."""
+        playing = self.player.mode == 'pcm'
+        for name, on in states.items():
+            if on and (playing or name == self.my_tap or self.player.mode is None):
+                set_tap(name, False)
+        self.my_tap = None
+
+    def volume(self, step):
+        def work():
+            try:
+                run('wpctl', 'set-mute', SINK, '0')
+                run('wpctl', 'set-volume', '-l', '1.0', SINK, step)
+                value = get_volume()
+                with lock:
+                    state['volume'] = value
+            except Exception as e:
+                print('volume', e, flush=True)
+                self.error = (str(e)[:60], time.monotonic())
+        threading.Thread(target=work, daemon=True).start()
+
+    def hide(self):
+        """Show the desktop; the panel keeps running and any audio keeps playing."""
+        self.root.iconify()        # back via the taskbar or the desktop icon
+
+    def show(self):
+        """Un-minimise, as a taskbar tap would. Tk cannot do this itself under labwc."""
+        try:
+            run('wlrctl', 'toplevel', 'focus', 'title:Radio gateway')
+        except Exception as e:
+            print('show', e, flush=True)
+
+    def restored(self, event):
+        """After a taskbar tap the pointer is still on the (now covered) taskbar, so its
+        tooltip pops up over the panel. Moving the pointer into the panel dismisses it.
+        A restore shows up as FocusIn; Tk gets no Map event for it under labwc."""
+        if event.widget is not self.root:
+            return
+
+        def nudge():
+            try:
+                run('wlrctl', 'pointer', 'move', '0', '150')
+            except Exception as e:
+                print('pointer', e, flush=True)
+
+        def check():
+            # not if the focus came from a touch on the panel itself: leave that pointer alone.
+            # (Its position cannot be asked for: X reports a stale one while over the taskbar.)
+            if time.monotonic() - self.touched > 1:
+                threading.Thread(target=nudge, daemon=True).start()
+        self.root.after(200, check)
+
+    def close(self):
+        if self.closing:
+            return
+        self.closing = True
+        try:
+            if self.my_tap or self.player.mode == 'pcm':
+                self.drop_taps(tap_states())
+        except Exception as e:
+            print('close', e, flush=True)
+        self.player.play(None)
+        self.root.destroy()
+
+    # ── drawing ──────────────────────────────────────────────────
+
+    def tick(self):
+        c = self.c
+        with lock:
+            levels, status, muted, taps, volume = (
+                state[k] for k in ('levels', 'status', 'muted', 'taps', 'volume'))
+            seen = dict(state['seen'])
+        now = time.monotonic()
+        live = now - seen.get('levels', -99) < 5
+        have_status = live and now - seen.get('status', -99) < 8
+        if not live:
+            levels, taps = {}, {}
+        ptt = levels.get('_ptt', {})
+        endpoints = {e.get('source_id'): e for e in status.get('link_endpoints', [])}
+        any_tx = bool(status.get('ptt_active')) and have_status
+
+        for (label, lid, tx, ep), (x, y, box, led, name, bar, note) in zip(CHANNELS, self.rows):
+            keyed = bool(tx and ptt.get(tx)) or bool(lid.startswith('usrp') and levels.get(tx, 0) > 0)
+            any_tx = any_tx or keyed
+            text = ''
+            if not live:
+                text = 'no data'
+            elif have_status and ep and not endpoints.get(ep, {}).get('connected'):
+                text = 'offline'
+            elif have_status and lid == 'd75' and not status.get('d75_radio_connected'):
+                text = 'radio off'
+            elif muted.get(lid):
+                text = 'muted'
+            level = levels.get(tx if keyed else lid, 0) or 0
+            width = 0 if text else 123 * min(max(level, 0), 100) / 100
+            colour = ERR if keyed else OK
+            c.coords(bar, x + 100, y + 9, x + 100 + width, y + 29)
+            c.itemconfig(bar, fill=colour)
+            c.itemconfig(led, fill=colour if keyed or (not text and level > 2) else MUTE)
+            c.itemconfig(name, fill=MUTE if text in ('offline', 'radio off', 'no data') else TEXT)
+            c.itemconfig(note, text=text, fill=WARN if text == 'muted' else MUTE)
+            c.itemconfig(box, outline=AMBER if taps.get(TAP_ROWS.get(lid)) else BORDER)
+
+        c.itemconfig(self.lamps['link'], fill=OK if live else ERR)
+        stream = MUTE
+        if have_status and status.get('streaming_enabled'):
+            stream = OK if status.get('stream_connected') and status.get('stream_health') else ERR
+        c.itemconfig(self.lamps['stream'], fill=stream)
+        c.itemconfig(self.lamps['tx'], fill=ERR if any_tx else MUTE)
+        c.itemconfig(self.clock, text=time.strftime('%H:%M:%S'))
+
+        message, when = self.error
+        if now - when < 5:
+            c.itemconfig(self.output, text=message, fill=ERR)
+        elif not live:
+            c.itemconfig(self.output, text='Cannot reach the gateway', fill=ERR)
+        elif volume:
+            c.itemconfig(self.output, fill=DIM, text='%s  %d%%%s' % (
+                volume['name'][:34], round(volume['level'] * 100),
+                '  muted' if volume['muted'] else ''))
+        c.coords(self.volbar, 70, 234, 70 + 340 * min(volume['level'], 1) if volume else 70, 243)
+
+        mode, flowing = self.player.mode, self.player.live()
+        up = self.player.connected
+        idle = 'playing' if flowing else 'quiet' if up else 'wait'
+        tapped = any(taps.values())
+        for key, box, top, sub in self.buttons:
+            if key in TAPS:
+                on = bool(taps.get(key))
+                playing = on and mode == 'pcm'
+                text = idle if playing else 'tap on' if on else 'listen'
+            else:
+                on = playing = mode == key and not (key == 'pcm' and tapped)
+                text = idle if on else 'listen'
+            playing = playing and up
+            colour = OK if playing else AMBER if on else None
+            c.itemconfig(box, fill=LIT if playing else PANEL, outline=colour or BORDER)
+            c.itemconfig(top, fill=colour or TEXT)
+            c.itemconfig(sub, text=text, fill=colour or DIM)
+        self.root.after(150, self.tick)
+
+
+def main():
+    for args in ((0.2, 'levels', lambda: fetch('/routing/levels')),
+                 (1.0, 'status', lambda: fetch('/status')),
+                 (2.0, 'muted', get_muted),
+                 (2.0, 'taps', tap_states),
+                 (2.0, 'volume', get_volume)):
+        threading.Thread(target=poller, args=args, daemon=True).start()
+    root = tk.Tk()
+    panel = Panel(root)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: root.after(0, panel.close))
+    signal.signal(signal.SIGUSR1, lambda *_: root.after(0, panel.show))
+    root.bind('<FocusIn>', panel.restored)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()
