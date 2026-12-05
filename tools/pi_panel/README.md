@@ -9,7 +9,10 @@ Pi 4B with 1 GB of RAM. It used about 40 MB there. No browser, and no changes to
   red transmit), with link, stream and TX lamps.
 - **MP3** and **PCM** play the gateway's two web audio feeds on the Pi. **AS1 / AS2 / SDR1 / SDR2**
   are the web UI's monitor taps. A tap is gateway-wide: browser PCM listeners hear it too.
-- Volume for the default audio output (headphone jack, Bluetooth speaker, ...).
+- Volume for the default audio output (headphone jack, Bluetooth speaker, ...). Hold **−** to mute,
+  **+** for 100%. Holding a brightness button jumps to the dimmest (still readable) or full.
+- Brightness buttons that darken the whole panel (a lit red TX lamp stays full),
+  for displays whose backlight cannot be controlled. It does not dim the desktop or the backlight.
 - **_** minimises to the taskbar and keeps playing; **X** closes.
 
 It has no PTT, transmit or mute control. The only thing it changes on the gateway is the monitor tap.

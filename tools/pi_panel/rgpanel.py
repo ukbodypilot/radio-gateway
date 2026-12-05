@@ -5,6 +5,8 @@ Shows the gateway's channel levels and plays its audio on this device. The only
 thing it changes on the gateway is the monitor tap (AS1/AS2/SDR1/SDR2); it has
 no PTT, TX or mute control.
 """
+import math
+import os
 import signal
 import subprocess
 import threading
@@ -30,6 +32,9 @@ BUTTONS = [('MP3', 'mp3'), ('PCM', 'pcm'), ('AS1', 'as1'), ('AS2', 'as2'),
            ('SDR1', 'sdr1'), ('SDR2', 'sdr2')]
 TAP_ROWS = {'usrp': 'as1', 'usrp2': 'as2', 'sdr1': 'sdr1', 'sdr2': 'sdr2'}
 SINK = '@DEFAULT_AUDIO_SINK@'
+DIM_FILE = os.path.expanduser('~/.config/rgpanel-brightness')
+DIM_LEVELS = (25, 35, 50, 65, 80, 100)   # the lowest is still readable
+HOLD_MS = 600
 
 lock = threading.Lock()
 state = {'levels': {}, 'status': {}, 'muted': {}, 'taps': {}, 'volume': None, 'seen': {}}
@@ -65,6 +70,57 @@ def poller(interval, key, fn):
         time.sleep(interval)
 
 
+class DimCanvas(tk.Canvas):
+    """A canvas whose colours can all be scaled down. Many small SPI displays have
+    a backlight that cannot be controlled, so "brightness" darkens the picture."""
+
+    def __init__(self, *args, **kw):
+        self.level = 100
+        self.colours = {}                 # item -> the colours it should have at 100%
+        self.alarms = set()               # items whose red is never dimmed
+        super().__init__(*args, **kw)
+
+    def shade(self, colour):
+        if len(colour) != 7 or not colour.startswith('#'):
+            return colour
+        return '#' + ''.join('%02x' % (int(colour[i:i + 2], 16) * self.level // 100)
+                             for i in (1, 3, 5))
+
+    def shaded(self, item, wanted):
+        alarm = item in self.alarms
+        return {k: v if alarm and v == ERR else self.shade(v) for k, v in wanted.items()}
+
+    def _create(self, kind, args, kw):
+        wanted = {k: kw[k] for k in ('fill', 'outline') if k in kw}
+        item = super()._create(kind, args, dict(kw, **self.shaded(None, wanted)))
+        self.colours[item] = wanted
+        return item
+
+    def itemconfig(self, tag, **kw):
+        wanted = {k: kw[k] for k in ('fill', 'outline') if k in kw}
+        if not wanted:
+            return super().itemconfig(tag, **kw)
+        for item in self.find_withtag(tag):
+            self.colours.setdefault(item, {}).update(wanted)
+            super().itemconfig(item, **dict(kw, **self.shaded(item, wanted)))
+
+    def set_level(self, level):
+        self.level = level
+        self.configure(bg=self.shade(BG))
+        for item, wanted in self.colours.items():
+            if wanted:
+                super().itemconfig(item, **self.shaded(item, wanted))
+
+
+def load_level():
+    try:
+        with open(DIM_FILE) as f:
+            value = int(f.read())
+        return value if value in DIM_LEVELS else 100
+    except (OSError, ValueError):
+        return 100
+
+
 class Panel:
     def __init__(self, root):
         self.root = root
@@ -80,12 +136,14 @@ class Panel:
         self.busy = threading.Lock()
         self.my_tap = None
         self.error = ('', -99.0)
+        self.notice = ('', -99.0)
         self.closing = False
         self.touched = -99.0
         root.bind_all('<ButtonPress>', lambda e: setattr(self, 'touched', time.monotonic()), add='+')
-        self.c = tk.Canvas(root, width=480, height=320, bg=BG, highlightthickness=0)
+        self.c = DimCanvas(root, width=480, height=320, bg=BG, highlightthickness=0)
         self.c.pack(fill='both', expand=True)
         self.build()
+        self.c.set_level(load_level())
         self.tick()
 
     def font(self, px, bold=False):
@@ -97,6 +155,26 @@ class Panel:
         self.c.tag_bind(tag, '<ButtonRelease-1>', lambda e: action())
         return box
 
+    def hold_key(self, x, y, w, h, tag, tap, hold):
+        """A key that does one thing when tapped and another when held down. The
+        held action happens as soon as the time is up, without waiting for release."""
+        waiting = []
+
+        def held():
+            waiting.clear()
+            hold()
+
+        def down(_):
+            waiting[:] = [self.root.after(HOLD_MS, held)]
+
+        def up(_):
+            if waiting:                        # released early: it was a tap
+                self.root.after_cancel(waiting.pop())
+                tap()
+        self.c.create_rectangle(x, y, x + w, y + h, fill=PANEL, outline=BORDER, width=2, tags=tag)
+        self.c.tag_bind(tag, '<ButtonPress-1>', down)
+        self.c.tag_bind(tag, '<ButtonRelease-1>', up)
+
     def build(self):
         c = self.c
         c.create_rectangle(0, 0, 480, 34, fill=PANEL, width=0)
@@ -105,6 +183,7 @@ class Panel:
         for name, label, x in (('link', 'Link', 138), ('stream', 'Stream', 187), ('tx', 'TX', 255)):
             self.lamps[name] = c.create_oval(x, 12, x + 10, 22, fill=MUTE, width=0)
             c.create_text(x + 15, 17, text=label, anchor='w', fill=DIM, font=self.font(15))
+        c.alarms.add(self.lamps['tx'])         # a transmit warning should not fade
         c.create_rectangle(292, 4, 384, 30, fill=GLASS, outline=BORDER)
         self.clock = c.create_text(338, 17, fill=AMBER, font=(self.digits, -15))
         c.create_rectangle(390, 3, 432, 31, fill=PANEL, outline=BORDER, tags='hide')
@@ -126,14 +205,27 @@ class Panel:
             note = c.create_text(x + 161, y + 19, fill=MUTE, font=self.font(15))
             self.rows.append((x, y, box, led, name, bar, note))
 
-        c.create_rectangle(6, 210, 474, 250, fill=GLASS, outline=BORDER)
-        for text, x, step in (('−', 6, '5%-'), ('+', 420, '5%+')):
+        # brightness on the outside, volume inside, the readout in the middle
+        for x, step, sign in ((6, -1, '\u2212'), (424, 1, '+')):
+            tag = 'dim%d' % step
+            self.hold_key(x, 210, 50, 40, tag, lambda v=step: self.brightness(v),
+                          lambda v=step: self.brightness(v * len(DIM_LEVELS)))
+            cx, cy = x + 17, 230
+            c.create_oval(cx - 5, cy - 5, cx + 5, cy + 5, fill=TEXT, width=0, tags=tag)
+            for k in range(8):
+                dx, dy = math.cos(k * math.pi / 4), math.sin(k * math.pi / 4)
+                c.create_line(cx + 8 * dx, cy + 8 * dy, cx + 11 * dx, cy + 11 * dy,
+                              fill=TEXT, width=2, tags=tag)
+            c.create_text(x + 39, 229, text=sign, fill=TEXT, font=self.font(20, True), tags=tag)
+        for text, x, step in (('\u2212', 60, '5%-'), ('+', 370, '5%+')):
             tag = 'vol' + step
-            self.key(x, 210, 54, 40, tag, lambda v=step: self.volume(v))
-            c.create_text(x + 27, 229, text=text, fill=TEXT, font=self.font(26, True), tags=tag)
+            self.hold_key(x, 210, 50, 40, tag, lambda v=step: self.volume(v),
+                          lambda v=step: self.volume_end(v.endswith('+')))
+            c.create_text(x + 25, 229, text=text, fill=TEXT, font=self.font(26, True), tags=tag)
+        c.create_rectangle(114, 210, 366, 250, fill=GLASS, outline=BORDER)
         self.output = c.create_text(240, 221, fill=DIM, font=self.font(13))
-        c.create_rectangle(70, 234, 410, 243, fill=WELL, width=0)
-        self.volbar = c.create_rectangle(70, 234, 70, 243, fill=AMBER, width=0)
+        c.create_rectangle(124, 234, 356, 243, fill=WELL, width=0)
+        self.volbar = c.create_rectangle(124, 234, 124, 243, fill=AMBER, width=0)
 
         self.buttons = []
         for i, (label, name) in enumerate(BUTTONS):
@@ -189,11 +281,33 @@ class Panel:
                 set_tap(name, False)
         self.my_tap = None
 
+    def brightness(self, step):
+        i = DIM_LEVELS.index(self.c.level) + step
+        level = DIM_LEVELS[min(max(i, 0), len(DIM_LEVELS) - 1)]
+        self.c.set_level(level)
+        self.error = ('', -99.0)
+        self.notice = ('Brightness %d%%' % level, time.monotonic())
+        try:
+            os.makedirs(os.path.dirname(DIM_FILE), exist_ok=True)
+            with open(DIM_FILE, 'w') as f:
+                f.write(str(level))
+        except OSError as e:
+            print('brightness', e, flush=True)
+
     def volume(self, step):
+        self.mixer(('set-mute', SINK, '0'), ('set-volume', '-l', '1.0', SINK, step))
+
+    def volume_end(self, loud):
+        if loud:
+            self.mixer(('set-mute', SINK, '0'), ('set-volume', SINK, '1.0'))
+        else:
+            self.mixer(('set-mute', SINK, '1'))      # the level is kept for unmuting
+
+    def mixer(self, *commands):
         def work():
             try:
-                run('wpctl', 'set-mute', SINK, '0')
-                run('wpctl', 'set-volume', '-l', '1.0', SINK, step)
+                for command in commands:
+                    run('wpctl', *command)
                 value = get_volume()
                 with lock:
                     state['volume'] = value
@@ -201,17 +315,6 @@ class Panel:
                 print('volume', e, flush=True)
                 self.error = (str(e)[:60], time.monotonic())
         threading.Thread(target=work, daemon=True).start()
-
-    def hide(self):
-        """Show the desktop; the panel keeps running and any audio keeps playing."""
-        self.root.iconify()        # back via the taskbar or the desktop icon
-
-    def show(self):
-        """Un-minimise, as a taskbar tap would. Tk cannot do this itself under labwc."""
-        try:
-            run('wlrctl', 'toplevel', 'focus', 'title:Radio gateway')
-        except Exception as e:
-            print('show', e, flush=True)
 
     def restored(self, event):
         """After a taskbar tap the pointer is still on the (now covered) taskbar, so its
@@ -297,11 +400,13 @@ class Panel:
             c.itemconfig(self.output, text=message, fill=ERR)
         elif not live:
             c.itemconfig(self.output, text='Cannot reach the gateway', fill=ERR)
+        elif now - self.notice[1] < 2:
+            c.itemconfig(self.output, text=self.notice[0], fill=AMBER)
         elif volume:
             c.itemconfig(self.output, fill=DIM, text='%s  %d%%%s' % (
-                volume['name'][:34], round(volume['level'] * 100),
+                volume['name'][:28], round(volume['level'] * 100),
                 '  muted' if volume['muted'] else ''))
-        c.coords(self.volbar, 70, 234, 70 + 340 * min(volume['level'], 1) if volume else 70, 243)
+        c.coords(self.volbar, 124, 234, 124 + 232 * min(volume['level'], 1) if volume and not volume['muted'] else 124, 243)
 
         mode, flowing = self.player.mode, self.player.live()
         up = self.player.connected
