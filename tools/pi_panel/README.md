@@ -34,6 +34,9 @@ The panel then starts at login. Its log is `/tmp/rgpanel.log`.
 
 ## The screen it was built on
 
+Full setup notes, an installer and a touch calibration script are in
+[mhs35-trixie](https://github.com/ukbodypilot/mhs35-trixie). In short:
+
 An "MHS35" 3.5 inch SPI display works with the kernel's own driver; the vendor's `LCD-show` script
 is not needed. In `/boot/firmware/config.txt`:
 
