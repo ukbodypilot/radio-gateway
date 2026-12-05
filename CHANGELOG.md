@@ -6,8 +6,10 @@ All notable changes to Radio Gateway.
 
 - **Display endpoints.** A screen can join the Gateway Link without being a radio: listed under
   Displays on the Endpoints page and in `/status` as `link_displays`, with restart and reboot, and
-  code updates from the gateway. The Pi panel is the first (`install.sh <url> <name>`). The shared
-  endpoint update bundle gains three files, so existing endpoints update and restart once.
+  code updates from the gateway. The Pi panel is the first (`install.sh <url> <name>`). Its extra
+  files are sent only to displays; radio endpoints keep the same update list, take the new updater
+  once, and now check a bundle's signature over everything in it, so a file they don't know no
+  longer makes them refuse the whole update.
 - **Touchscreen panel for a Raspberry Pi (`tools/pi_panel/`).** Native 480x320 app: channel level
   meters, MP3 / PCM / AllStar / SDR listening on the Pi, volume (hold to mute or 100%), software dimming.
   No PTT or gateway mute; no gateway changes.

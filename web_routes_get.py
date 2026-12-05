@@ -1587,10 +1587,23 @@ _ENDPOINT_FILES = [
     'log_shipper.py',
     'd75_link_plugin.py',
     'remote_bt_proxy.py',
+]
+
+# Extra files for display endpoints only, asked for with X-Endpoint-Kind.
+# NEVER grow the list above lightly: endpoints already deployed check the
+# bundle signature after dropping names they don't know, so one new name
+# there makes every one of them refuse all further updates.
+_DISPLAY_FILES = [
     'display_link_plugin.py',
     'rgpanel.py',
     'listen.py',
 ]
+
+
+def _endpoint_manifest(handler):
+    if handler.headers.get('X-Endpoint-Kind', '') == 'display':
+        return _ENDPOINT_FILES + _DISPLAY_FILES
+    return _ENDPOINT_FILES
 
 
 def handle_endpoint_version(handler, parent):
@@ -1599,7 +1612,7 @@ def handle_endpoint_version(handler, parent):
     _dir = os.path.dirname(os.path.abspath(__file__))
     h = hashlib.sha256()
     files = {}
-    for fname in _ENDPOINT_FILES:
+    for fname in _endpoint_manifest(handler):
         for path in [os.path.join(_dir, fname),
                      os.path.join(_dir, 'tools', fname),
                      os.path.join(_dir, 'tools', 'pi_panel', fname),
@@ -1624,7 +1637,7 @@ def handle_endpoint_files(handler, parent):
     import base64
     _dir = os.path.dirname(os.path.abspath(__file__))
     files = {}
-    for fname in _ENDPOINT_FILES:
+    for fname in _endpoint_manifest(handler):
         for path in [os.path.join(_dir, fname),
                      os.path.join(_dir, 'tools', fname),
                      os.path.join(_dir, 'tools', 'pi_panel', fname),

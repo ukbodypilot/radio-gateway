@@ -327,7 +327,10 @@ start, on each reconnect (at most every 5 minutes) and hourly, and fetch
 `/api/endpoint/files` when it differs. The bundle is `gateway_link.py`,
 `link_endpoint.py`, `log_shipper.py`, `d75_link_plugin.py` and
 `remote_bt_proxy.py`; the list in `tools/link_endpoint.py` and
-`_ENDPOINT_FILES` in `web_routes_get.py` must match. `--no-update` turns it
+`_ENDPOINT_FILES` in `web_routes_get.py` must match. A display endpoint sends
+`X-Endpoint-Kind: display` and also gets `_DISPLAY_FILES`. Don't add names to
+the radio list casually: endpoints older than that header check the signature
+after dropping unknown names, and refuse the update. `--no-update` turns it
 off.
 
 The endpoint writes only the files on that list (a bundle entry such as

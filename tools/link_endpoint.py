@@ -300,8 +300,16 @@ def apply_gain(pcm, gain):
 # updater writes nothing else: a bundle entry outside this list, such as
 # "../../.bashrc", is ignored.
 _UPDATE_FILES = ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
-                 'd75_link_plugin.py', 'remote_bt_proxy.py',
-                 'display_link_plugin.py', 'rgpanel.py', 'listen.py']
+                 'd75_link_plugin.py', 'remote_bt_proxy.py']
+# A display endpoint also takes these; must match _DISPLAY_FILES on the gateway.
+_DISPLAY_FILES = ['display_link_plugin.py', 'rgpanel.py', 'listen.py']
+_ENDPOINT_KIND = ''     # 'display' for a display endpoint; set by main()
+
+
+def _update_files():
+    if _ENDPOINT_KIND == 'display':
+        return _UPDATE_FILES + _DISPLAY_FILES
+    return _UPDATE_FILES
 
 
 def _compute_local_version():
@@ -320,7 +328,7 @@ def _compute_local_version():
     import hashlib
     h = hashlib.sha256()
     _dir = os.path.dirname(os.path.abspath(__file__))
-    for fname in _UPDATE_FILES:
+    for fname in _update_files():
         path = os.path.join(_dir, fname)
         if os.path.isfile(path):
             with open(path, 'rb') as f:
@@ -349,7 +357,8 @@ def _check_for_update_locked(gateway_url):
     try:
         # Check version
         local_ver = _compute_local_version()
-        req = urllib.request.Request(f'{gateway_url}/api/endpoint/version')
+        kind = {'X-Endpoint-Kind': _ENDPOINT_KIND} if _ENDPOINT_KIND else {}
+        req = urllib.request.Request(f'{gateway_url}/api/endpoint/version', headers=kind)
         resp = urllib.request.urlopen(req, timeout=10)
         remote = json.loads(resp.read())
         remote_ver = remote.get('version', '')
@@ -361,7 +370,7 @@ def _check_for_update_locked(gateway_url):
         print(f"[Update] New version available: local={local_ver} remote={remote_ver}")
 
         # Download files
-        req = urllib.request.Request(f'{gateway_url}/api/endpoint/files')
+        req = urllib.request.Request(f'{gateway_url}/api/endpoint/files', headers=kind)
         if _ENDPOINT_NAME:
             req.add_header(ENDPOINT_NAME_HEADER, _ENDPOINT_NAME)
         resp = urllib.request.urlopen(req, timeout=30)
@@ -369,12 +378,13 @@ def _check_for_update_locked(gateway_url):
         _sig = resp.headers.get(BUNDLE_SIG_HEADER, '')
 
         _dir = os.path.dirname(os.path.abspath(__file__))
+        received = {fname: base64.b64decode(b64data) for fname, b64data in bundle.items()}
         files = {}
-        for fname, b64data in bundle.items():
-            if fname not in _UPDATE_FILES:
+        for fname, content in received.items():
+            if fname not in _update_files():
                 print(f"[Update] Ignoring unexpected bundle entry {fname!r}")
                 continue
-            files[fname] = base64.b64decode(b64data)
+            files[fname] = content
 
         # With a key, only run code the gateway signed with it: an unsigned
         # or wrongly signed bundle came from something else answering on
@@ -383,7 +393,7 @@ def _check_for_update_locked(gateway_url):
         # link auth and can't sign, so its unsigned bundle is accepted.
         _secret = _link_secret()
         _old_gw = _LINK_CLIENT is not None and _LINK_CLIENT.gateway_challenged is False
-        if _secret and verify_bundle(_secret, files, _sig):
+        if _secret and verify_bundle(_secret, received, _sig):
             pass
         elif _secret and not (_old_gw and not _sig):
             print(f"[Update] REFUSED: bundle signature "
@@ -482,8 +492,9 @@ def main():
                         help='List available audio devices and exit')
 
     args = parser.parse_args()
-    global _ENDPOINT_NAME
+    global _ENDPOINT_NAME, _ENDPOINT_KIND
     _ENDPOINT_NAME = args.name
+    _ENDPOINT_KIND = 'display' if args.plugin == 'display' else ''
 
     # --list-devices mode
     if args.list_devices:

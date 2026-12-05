@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Display endpoints: listed apart from radios, never given audio plumbing."""
+import http.server
 import json
 import os
 import socket
 import sys
 import tempfile
+import threading
 import time
 import types
 
@@ -46,9 +48,16 @@ for cap in ('audio_rx', 'audio_tx', 'ptt'):
 
 check('endpoint and gateway agree on the update file list',
       link_endpoint._UPDATE_FILES == web_routes_get._ENDPOINT_FILES)
+check('and on the display extras',
+      link_endpoint._DISPLAY_FILES == web_routes_get._DISPLAY_FILES)
+# Deployed endpoints refuse a bundle holding names they don't know, so the
+# radio list is frozen: new files for one kind of endpoint go in its own list.
+check('radio endpoints are offered only the original files',
+      web_routes_get._ENDPOINT_FILES == ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
+                                         'd75_link_plugin.py', 'remote_bt_proxy.py'])
 dirs = [ROOT, os.path.join(ROOT, 'tools'), os.path.join(ROOT, 'tools', 'pi_panel'),
         os.path.join(ROOT, 'scripts')]
-missing = [f for f in web_routes_get._ENDPOINT_FILES
+missing = [f for f in web_routes_get._ENDPOINT_FILES + web_routes_get._DISPLAY_FILES
            if not any(os.path.isfile(os.path.join(d, f)) for d in dirs)]
 check('every update file exists where the gateway looks', not missing, missing)
 
@@ -61,6 +70,54 @@ with tempfile.TemporaryDirectory() as tmp:
           read_panel_status(path, now=1005.0).get('listening') == 'sdr2')
     check('stale panel status means not running',
           read_panel_status(path, now=1100.0) == {'running': False})
+
+# The real updater against the real gateway handlers, over HTTP, signed
+KEY = 'k' * 64
+parent = types.SimpleNamespace(gateway=types.SimpleNamespace(
+    link_server=types.SimpleNamespace(key_for=lambda name: KEY)))
+served = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path == '/api/endpoint/version':
+            web_routes_get.handle_endpoint_version(self, parent)
+        else:
+            served.append(self.headers.get('X-Endpoint-Kind', ''))
+            web_routes_get.handle_endpoint_files(self, parent)
+
+
+httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{httpd.server_address[1]}'
+link_endpoint._link_secret = lambda: KEY
+link_endpoint._ENDPOINT_NAME = 'test'
+real_file = link_endpoint.__file__
+for kind, want in (('', web_routes_get._ENDPOINT_FILES),
+                   ('display', web_routes_get._ENDPOINT_FILES + web_routes_get._DISPLAY_FILES)):
+    with tempfile.TemporaryDirectory() as tmp:
+        link_endpoint.__file__ = os.path.join(tmp, 'link_endpoint.py')
+        link_endpoint._ENDPOINT_KIND = kind
+        label = kind or 'radio'
+        check(f'{label} endpoint installs a signed update', link_endpoint._check_for_update(url))
+        check(f'{label} endpoint gets exactly its files', sorted(os.listdir(tmp)) == sorted(want),
+              os.listdir(tmp))
+        check(f'{label} endpoint is then up to date', not link_endpoint._check_for_update(url))
+# A bundle with a name this endpoint doesn't know: still verified, never written
+with tempfile.TemporaryDirectory() as tmp:
+    link_endpoint.__file__ = os.path.join(tmp, 'link_endpoint.py')
+    link_endpoint._ENDPOINT_KIND = ''
+    saved = link_endpoint._UPDATE_FILES
+    link_endpoint._UPDATE_FILES = saved[:-1]
+    check('an unknown extra file does not break the signature', link_endpoint._check_for_update(url))
+    check('and is not written', saved[-1] not in os.listdir(tmp), os.listdir(tmp))
+    link_endpoint._UPDATE_FILES = saved
+link_endpoint.__file__ = real_file
+link_endpoint._ENDPOINT_KIND = ''
+httpd.shutdown()
 
 # A real link round trip against the gateway's own register callbacks
 gw = types.SimpleNamespace(link_endpoints={}, link_displays={}, _link_last_status={},
