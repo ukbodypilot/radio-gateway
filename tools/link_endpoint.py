@@ -146,7 +146,12 @@ def _load_kv4p():
     from kv4p_link_plugin import KV4PPlugin
     return KV4PPlugin
 
+def _load_display():
+    from display_link_plugin import DisplayPlugin
+    return DisplayPlugin
+
 _LAZY_PLUGINS = {
+    'display': _load_display,
     'd75':    _load_d75,
     'ic7100': _load_ic7100,
     'kv4p':   _load_kv4p,
@@ -295,7 +300,8 @@ def apply_gain(pcm, gain):
 # updater writes nothing else: a bundle entry outside this list, such as
 # "../../.bashrc", is ignored.
 _UPDATE_FILES = ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
-                 'd75_link_plugin.py', 'remote_bt_proxy.py']
+                 'd75_link_plugin.py', 'remote_bt_proxy.py',
+                 'display_link_plugin.py', 'rgpanel.py', 'listen.py']
 
 
 def _compute_local_version():

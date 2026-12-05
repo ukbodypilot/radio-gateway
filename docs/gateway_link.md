@@ -1,5 +1,9 @@
 # Gateway Link -- Duplex Audio + Command Protocol
 
+> **Display endpoints** (`--plugin display`) declare `display` and no audio or PTT. The gateway keeps
+> them in `link_displays`, apart from `link_endpoints`, so they get no audio source or routing.
+> See `tools/pi_panel/README.md`.
+
 Remote radios connect to the gateway as **link endpoints**: a small script on
 the radio's host streams duplex audio and carries commands, status and logs over
 one connection, and the radio shows up in the routing UI like a local one.

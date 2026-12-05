@@ -304,6 +304,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin, _AudioRestartMixin,
         self.link_server = None           # GatewayLinkServer (multi-endpoint)
         self.endpoint_log_store = None    # EndpointLogStore — per-endpoint log files
         self.link_endpoints = {}          # {name: LinkAudioSource}
+        self.link_displays = {}           # {name: register info}; screens, no audio
         self.link_endpoint_settings = {}  # {name: {rx_muted, tx_muted}} — persisted
         self._link_ptt_active = {}        # {name: bool}
         self._link_last_status = {}       # {name: dict}
@@ -665,6 +666,20 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin, _AudioRestartMixin,
                 }
                 for name, src in list(self.link_endpoints.items())
                 for _ep_info in [(self.link_server.get_endpoint_info(name) or {}) if self.link_server else {}]
+            ],
+            # Display endpoints are listed apart: everything that walks
+            # link_endpoints expects a radio with audio.
+            'link_displays': [
+                {
+                    'name': name,
+                    'plugin': _info.get('plugin', ''),
+                    'via_tunnel': _info.get('via_tunnel', False),
+                    'addr': _info.get('addr', ''),
+                    'ping_ms': _info.get('ping_ms', -1),
+                    'endpoint_status': self._link_last_status.get(name, {}),
+                }
+                for name in list(self.link_displays)
+                for _info in [(self.link_server.get_endpoint_info(name) or {}) if self.link_server else {}]
             ],
             'files': file_slots,
             'playback_enabled': bool(self.playback_source),

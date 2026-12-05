@@ -5,10 +5,12 @@ Shows the gateway's channel levels and plays its audio on this device. The only
 thing it changes on the gateway is the monitor tap (AS1/AS2/SDR1/SDR2); it has
 no PTT, TX or mute control.
 """
+import json
 import math
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -35,6 +37,10 @@ SINK = '@DEFAULT_AUDIO_SINK@'
 DIM_FILE = os.path.expanduser('~/.config/rgpanel-brightness')
 DIM_LEVELS = (25, 35, 50, 65, 80, 100)   # the lowest is still readable
 HOLD_MS = 600
+HERE = os.path.dirname(os.path.abspath(__file__))
+CODE_FILES = [os.path.join(HERE, name) for name in ('rgpanel.py', 'listen.py')]
+STATUS_FILE = '/tmp/rgpanel.status.json'      # read by display_link_plugin.py
+RESUME_FILE = '/tmp/rgpanel.resume.json'
 
 lock = threading.Lock()
 state = {'levels': {}, 'status': {}, 'muted': {}, 'taps': {}, 'volume': None, 'seen': {}}
@@ -112,6 +118,22 @@ class DimCanvas(tk.Canvas):
                 super().itemconfig(item, **self.shaded(item, wanted))
 
 
+def code_stamp():
+    try:
+        return tuple(os.stat(path).st_mtime_ns for path in CODE_FILES)
+    except OSError:
+        return None
+
+
+def write_json(path, data):
+    try:
+        with open(path + '.tmp', 'w') as f:
+            json.dump(data, f)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        print('write', path, e, flush=True)
+
+
 def load_level():
     try:
         with open(DIM_FILE) as f:
@@ -144,7 +166,62 @@ class Panel:
         self.c.pack(fill='both', expand=True)
         self.build()
         self.c.set_level(load_level())
+        self.loaded = self.seen_stamp = code_stamp()
+        self.resume()
         self.tick()
+        self.housekeeping()
+
+    # ── reporting and self-update ────────────────────────────────
+
+    def housekeeping(self):
+        """Every few seconds: report what the panel is doing, and reload if an
+        update from the gateway has replaced its code."""
+        with lock:
+            taps, volume = state['taps'], state['volume']
+        tapped = next((name for name, on in taps.items() if on), None)
+        mode = self.player.mode
+        write_json(STATUS_FILE, {
+            'time': time.time(),
+            'listening': (tapped if mode == 'pcm' and tapped else mode) or '',
+            'brightness': self.c.level,
+            'output': volume['name'] if volume else '',
+            'volume': round(volume['level'] * 100) if volume else None,
+            'muted': bool(volume and volume['muted']),
+        })
+        stamp = code_stamp()
+        # changed, and unchanged since the last look, so the update has finished writing
+        if stamp and stamp != self.loaded and stamp == self.seen_stamp and not self.closing:
+            self.reload()
+        self.seen_stamp = stamp
+        self.root.after(5000, self.housekeeping)
+
+    def reload(self):
+        try:
+            for path in CODE_FILES:
+                with open(path, 'rb') as f:
+                    compile(f.read(), path, 'exec')
+        except (OSError, SyntaxError, ValueError) as e:
+            print('update not loaded:', e, flush=True)
+            self.loaded = code_stamp()          # wait for the next change
+            return
+        print('code updated, reloading', flush=True)
+        write_json(RESUME_FILE, {'time': time.time(), 'mode': self.player.mode, 'tap': self.my_tap})
+        self.player.play(None)
+        sys.stdout.flush()
+        os.execv(sys.executable, ['python3'] + sys.argv)
+
+    def resume(self):
+        """Carry on playing what was playing before a reload."""
+        try:
+            with open(RESUME_FILE) as f:
+                saved = json.load(f)
+            os.remove(RESUME_FILE)
+        except (OSError, ValueError):
+            return
+        if time.time() - saved.get('time', 0) > 30 or saved.get('mode') not in ('mp3', 'pcm'):
+            return
+        self.my_tap = saved.get('tap') if saved.get('tap') in TAPS else None
+        self.player.play(saved['mode'])
 
     def font(self, px, bold=False):
         return (self.face, -px, 'bold' if bold else 'normal')

@@ -20,6 +20,15 @@
   <div id="link-list"></div>
 </div>
 
+<!-- ═══ Display endpoints ═══ -->
+<div id="display-panel" class="panel" style="display:none;">
+  <div class="panel-head">
+    <h2 class="panel-title">Displays</h2>
+    <span id="display-badge" class="panel-meta"></span>
+  </div>
+  <div id="display-list"></div>
+</div>
+
 <!-- ═══ Transcribe workers ═══ -->
 <div id="workers-panel" class="panel" style="display:none;">
   <div class="panel-head">
@@ -178,6 +187,7 @@ function _epStatusRow(le) {
 
 createStatusPoller(function(s) {
   handleNotifications(s);
+  renderDisplays(s);
   var linkPanel = document.getElementById('link-panel');
   if (!s.link_enabled) { linkPanel.style.display = 'none'; return; }
   linkPanel.style.display = '';
@@ -226,6 +236,38 @@ createStatusPoller(function(s) {
     if (_txEl && window.RG && RG.vu) RG.vu.set(_txEl, le.tx_level || 0);
   }
 });
+
+// ── Display endpoints (screens; no audio, so no meters or mutes) ────────
+var _lastDisplayHTML = '';
+function renderDisplays(s) {
+  var list = s.link_displays || [];
+  var panel = document.getElementById('display-panel');
+  panel.style.display = list.length ? '' : 'none';
+  if (!list.length) return;
+  var h = list.map(function(d, i) {
+    var st = d.endpoint_status || {}, p = st.panel || {};
+    var n = esc(d.name);
+    function row(label, value) {
+      return '<span class="st-item"><span class="st-label">'+label+'</span><span class="st-val white">'+esc(String(value))+'</span></span>';
+    }
+    var doing = !p.running ? 'not running' : p.listening ? 'playing ' + p.listening.toUpperCase() : 'idle';
+    var items = row('Panel', doing);
+    if (p.running && p.output) items += row('Audio', p.output + (p.muted ? ' (muted)' : ' ' + p.volume + '%'));
+    if (st.cpu_temp_c !== undefined) items += row('Temp', st.cpu_temp_c + ' C');
+    if (st.cpu_pct !== undefined) items += row('CPU', st.cpu_pct + '%');
+    if (st.ram_pct !== undefined) items += row('RAM', st.ram_pct + '%');
+    if (st.disk_pct !== undefined) items += row('Disk', st.disk_pct + '%');
+    items += row('Address', st.net_ip || (d.addr || '').split(':')[0]);
+    return '<div class="'+(i>0?'ep-sep':'')+'"><div class="ep-head">'
+      + '<span class="ep-tags"><span class="st-val white ep-name">'+n+'</span></span>'
+      + '<span class="ep-tool">'
+      + '<button class="rb rb-sm" title="Restart endpoint script" aria-label="Restart '+n+' endpoint script" data-ep="'+n+'" onclick="restartEndpoint(this.dataset.ep)"><span class="icon icon-refresh"></span></button> '
+      + '<button class="rb rb-sm rb-danger" title="Reboot the display" data-ep="'+n+'" onclick="rebootEndpointHost(this.dataset.ep)">Reboot</button>'
+      + '</span></div><div class="st-row">'+items+'</div></div>';
+  }).join('');
+  if (h !== _lastDisplayHTML) { _lastDisplayHTML = h; document.getElementById('display-list').innerHTML = h; }
+  document.getElementById('display-badge').innerHTML = '<span class="green">' + list.length + ' connected</span>';
+}
 
 // ── Per-endpoint history: 24 h link strip + ping trend ──────────────────────
 // Link state comes from Prometheus (rg_link_endpoint_up). Ping history uses

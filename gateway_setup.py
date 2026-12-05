@@ -494,6 +494,13 @@ def _sanitize_ep_name(n):
     return re.sub(r'[^a-z0-9_]', '_', n.lower()).strip('_')
 
 
+def _is_display(capabilities):
+    """True for an endpoint that only shows things. Anything that can carry audio
+    or key a transmitter is treated as a radio, whatever else it claims."""
+    return bool(capabilities.get('display')) and not any(
+        capabilities.get(k) for k in ('audio_rx', 'audio_tx', 'ptt'))
+
+
 def _make_link_callbacks(gw):
     """Build the four endpoint callbacks for GatewayLinkServer.
 
@@ -535,6 +542,12 @@ def _make_link_callbacks(gw):
     def on_register(info):
         name = info.get('name', '')
         if not name:
+            return None
+        if _is_display(info.get('capabilities') or {}):
+            # A screen, not a radio: no audio source, routing nodes or bus reload.
+            gw.link_displays[name] = info
+            gw._link_last_status[name] = {}
+            print(f"  [Link] {name} registered as a display")
             return None
         src = LinkAudioSource(gw.config, gw, endpoint_name=name)
         src.setup_audio()
@@ -608,6 +621,7 @@ def _make_link_callbacks(gw):
         return src
 
     def on_disconnect(name):
+        gw.link_displays.pop(name, None)
         src = gw.link_endpoints.pop(name, None)
         if src:
             src.server_connected = False

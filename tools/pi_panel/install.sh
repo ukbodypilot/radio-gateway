@@ -1,9 +1,14 @@
 #!/bin/sh
 # Install the touchscreen panel on a Raspberry Pi desktop (run on the Pi, from a clone).
-#   ./install.sh http://<gateway-host>:8080
+#   ./install.sh http://<gateway-host>:8080 [display-name]
+# With a display name the Pi also joins the gateway as a display endpoint: it shows
+# on the dashboard and takes its code updates from the gateway (link port 9700,
+# or set LINK_PORT).
 set -eu
-url=${1:?usage: install.sh http://<gateway-host>:8080}
+url=${1:?usage: install.sh http://<gateway-host>:8080 [display-name]}
+name=${2:-}
 case $url in *[!A-Za-z0-9.:/_-]*) echo "unexpected characters in URL" >&2; exit 1;; esac
+case $name in *[!A-Za-z0-9_-]*) echo "display name: letters, digits, - and _ only" >&2; exit 1;; esac
 src=$(cd "$(dirname "$0")" && pwd)
 dest=$HOME/rgpanel
 
@@ -40,6 +45,33 @@ if [ ! -s "$ini" ] || cmp -s "$ini" "$src/wf-panel-pi.ini"; then
     cp "$src/wf-panel-pi.ini" "$ini"
 else
     echo "Left your taskbar settings alone ($ini); see wf-panel-pi.ini for the compact version."
+fi
+
+if [ -n "$name" ]; then
+    root=$src/../..
+    cp "$root/gateway_link.py" "$root/tools/link_endpoint.py" "$root/tools/log_shipper.py" \
+       "$root/tools/display_link_plugin.py" "$root/tools/d75_link_plugin.py" \
+       "$root/tools/remote_bt_proxy.py" "$dest/"
+    host=${url#*://}
+    host=${host%%[:/]*}
+    mkdir -p "$HOME/.config/systemd/user"
+    cat > "$HOME/.config/systemd/user/link-endpoint.service" <<EOF
+[Unit]
+Description=Radio gateway link endpoint (display)
+
+[Service]
+ExecStart=/usr/bin/python3 -u $dest/link_endpoint.py --server $host:${LINK_PORT:-9700} --name $name --plugin display
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+    sudo loginctl enable-linger "$(id -un)"
+    systemctl --user daemon-reload
+    systemctl --user enable link-endpoint.service
+    systemctl --user restart link-endpoint.service
+    echo "Display endpoint '$name' started."
 fi
 
 echo "Installed. Open 'Radio panel' on the desktop, or log in again."

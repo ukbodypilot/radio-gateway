@@ -388,7 +388,8 @@ def handle_linkcmd(handler, parent):
             result = {'ok': False, 'error': 'missing endpoint name'}
         elif not gw or not gw.link_server:
             result = {'ok': False, 'error': 'link server not running'}
-        elif endpoint_name not in gw.link_endpoints:
+        elif (endpoint_name not in gw.link_endpoints
+              and endpoint_name not in getattr(gw, 'link_displays', {})):
             result = {'ok': False, 'error': f'endpoint not connected: {endpoint_name}'}
         else:
             cmd_name = data.get('cmd', '')

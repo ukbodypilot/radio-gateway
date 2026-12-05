@@ -1587,6 +1587,9 @@ _ENDPOINT_FILES = [
     'log_shipper.py',
     'd75_link_plugin.py',
     'remote_bt_proxy.py',
+    'display_link_plugin.py',
+    'rgpanel.py',
+    'listen.py',
 ]
 
 
@@ -1599,6 +1602,7 @@ def handle_endpoint_version(handler, parent):
     for fname in _ENDPOINT_FILES:
         for path in [os.path.join(_dir, fname),
                      os.path.join(_dir, 'tools', fname),
+                     os.path.join(_dir, 'tools', 'pi_panel', fname),
                      os.path.join(_dir, 'scripts', fname)]:
             if os.path.isfile(path):
                 with open(path, 'rb') as f:
@@ -1623,6 +1627,7 @@ def handle_endpoint_files(handler, parent):
     for fname in _ENDPOINT_FILES:
         for path in [os.path.join(_dir, fname),
                      os.path.join(_dir, 'tools', fname),
+                     os.path.join(_dir, 'tools', 'pi_panel', fname),
                      os.path.join(_dir, 'scripts', fname)]:
             if os.path.isfile(path):
                 with open(path, 'rb') as f:

@@ -35,6 +35,23 @@ radio-gateway/tools/pi_panel/install.sh http://<gateway-host>:8080
 
 The panel then starts at login. Its log is `/tmp/rgpanel.log`.
 
+## As a display endpoint
+
+```bash
+radio-gateway/tools/pi_panel/install.sh http://<gateway-host>:8080 desk-panel
+```
+
+Adding a name makes the Pi join the gateway over the link, like the radio endpoints:
+
+- it is listed under **Displays** on the dashboard's Endpoints page, with what it is playing, its
+  audio output, temperature, CPU, memory and disk, and buttons to restart the endpoint or reboot
+- it updates itself from the gateway; the panel notices new code and reloads, resuming what it was
+  playing
+- it has no audio or PTT as far as the gateway is concerned: no routing nodes, meters or mutes
+
+The gateway needs to be running a version with display support (restart it after updating) before
+the Pi connects. An older gateway would take it for a radio.
+
 ## The screen it was built on
 
 Full setup notes, an installer and a touch calibration script are in
