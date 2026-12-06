@@ -6,7 +6,10 @@ Pi 4B with 1 GB of RAM. It used about 40 MB there. No browser, and no changes to
 ![The panel](screenshot.png)
 
 - Level meters for SDR1, SDR2, TH-9800, D75, CM5, IC-7100 and both AllStar nodes (green receive,
-  red transmit), with link, stream and TX lamps.
+  red transmit), with link and TX lamps.
+- The title bar shows the Pi itself on one line: temperature (yellow from 70 C, red from 80), CPU
+  load, free memory, Wi-Fi signal bars (or LAN) and traffic in and out. If the traffic figures get
+  too wide, only the download is shown.
 - **MP3** and **PCM** play the gateway's two web audio feeds on the Pi. **AS1 / AS2 / SDR1 / SDR2**
   are the web UI's monitor taps. A tap is gateway-wide: browser PCM listeners hear it too.
 - Volume for the default audio output (headphone jack, Bluetooth speaker, ...). Hold **−** to mute,

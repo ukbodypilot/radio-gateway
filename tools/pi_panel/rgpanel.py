@@ -43,7 +43,8 @@ STATUS_FILE = '/tmp/rgpanel.status.json'      # read by display_link_plugin.py
 RESUME_FILE = '/tmp/rgpanel.resume.json'
 
 lock = threading.Lock()
-state = {'levels': {}, 'status': {}, 'muted': {}, 'taps': {}, 'volume': None, 'seen': {}}
+state = {'levels': {}, 'status': {}, 'muted': {}, 'taps': {}, 'volume': None, 'system': {},
+         'seen': {}}
 
 
 def run(*cmd):
@@ -74,6 +75,81 @@ def poller(interval, key, fn):
             print(key, e, flush=True)
             time.sleep(2)
         time.sleep(interval)
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ''
+
+
+class SystemStats:
+    """This device's temperature, CPU load, free memory and network, for the title bar. Load and
+    traffic are averages since the previous call."""
+
+    def __init__(self):
+        self.cpu = self.net = None
+
+    def __call__(self):
+        stats = {}
+        temp = read_text('/sys/class/thermal/thermal_zone0/temp').strip()
+        if temp:
+            stats['temp'] = int(temp) / 1000
+        for line in read_text('/proc/meminfo').split('\n'):
+            if line.startswith('MemAvailable:'):
+                stats['ram'] = int(line.split()[1]) / 1024          # MB
+        ticks = [int(v) for v in read_text('/proc/stat').split('\n')[0].split()[1:9]]
+        if ticks:
+            total, idle = sum(ticks), ticks[3] + ticks[4]
+            if self.cpu and total > self.cpu[0]:
+                stats['cpu'] = 100 * (1 - (idle - self.cpu[1]) / (total - self.cpu[0]))
+            self.cpu = (total, idle)
+        # the interface that carries the default route
+        routes = [line.split() for line in read_text('/proc/net/route').split('\n')[1:] if line]
+        iface = next((r[0] for r in routes if r[1] == '00000000'), None)
+        stats['iface'] = iface
+        for line in read_text('/proc/net/wireless').split('\n')[2:]:
+            words = line.split()
+            if words and words[0] == '%s:' % iface:
+                stats['dbm'] = int(float(words[3]))
+        for line in read_text('/proc/net/dev').split('\n')[2:]:
+            name, _, counters = line.partition(':')
+            if name.strip() == iface:
+                words = counters.split()
+                now, rx, tx = time.monotonic(), int(words[0]), int(words[8])
+                if self.net and self.net[0] == iface and now > self.net[1]:
+                    span = now - self.net[1]
+                    stats['down'] = max(rx - self.net[2], 0) / span
+                    stats['up'] = max(tx - self.net[3], 0) / span
+                self.net = (iface, now, rx, tx)
+        return stats
+
+
+def rate(value):
+    """Bytes per second, in at most four characters."""
+    kb = value / 1000
+    return '%dk' % round(kb) if kb < 999.5 else '%.1fM' % (kb / 1000)
+
+
+def megabytes(value):
+    return '%dM' % round(value) if value < 999.5 else '%.1fG' % (value / 1024)
+
+
+def signal_bars(dbm):
+    """Wi-Fi signal as one to four bars."""
+    return 4 if dbm >= -55 else 3 if dbm >= -65 else 2 if dbm >= -75 else 1
+
+
+def network_text(stats):
+    """Traffic, marked LAN when there are no signal bars to show."""
+    if not stats.get('iface'):
+        return 'no net'
+    parts = [] if 'dbm' in stats else ['LAN']
+    if 'down' in stats:
+        parts += ['\u2193%s' % rate(stats['down']), '\u2191%s' % rate(stats['up'])]
+    return ' '.join(parts)
 
 
 class DimCanvas(tk.Canvas):
@@ -255,9 +331,14 @@ class Panel:
     def build(self):
         c = self.c
         c.create_rectangle(0, 0, 480, 34, fill=PANEL, width=0)
-        c.create_text(10, 17, text='Radio gateway', anchor='w', fill=TEXT, font=self.font(18, True))
+        # this device, on one line; show_system() places each after the one before
+        self.temp = c.create_text(6, 17, anchor='w', fill=TEXT, font=self.font(15, True))
+        self.load = c.create_text(0, 17, anchor='w', fill=DIM, font=self.font(15))
+        self.ram = c.create_text(0, 17, anchor='w', fill=DIM, font=self.font(15))
+        self.bars = [c.create_rectangle(0, 0, 0, 0, width=0, state='hidden') for _ in range(4)]
+        self.network = c.create_text(0, 17, anchor='w', fill=DIM, font=self.font(13))
         self.lamps = {}
-        for name, label, x in (('link', 'Link', 138), ('stream', 'Stream', 187), ('tx', 'TX', 255)):
+        for name, label, x in (('link', 'Link', 212), ('tx', 'TX', 259)):
             self.lamps[name] = c.create_oval(x, 12, x + 10, 22, fill=MUTE, width=0)
             c.create_text(x + 15, 17, text=label, anchor='w', fill=DIM, font=self.font(15))
         c.alarms.add(self.lamps['tx'])         # a transmit warning should not fade
@@ -427,6 +508,47 @@ class Panel:
 
     # ── drawing ──────────────────────────────────────────────────
 
+    def show_system(self):
+        c = self.c
+        with lock:
+            stats = state['system']
+        if not stats:
+            return
+        temp = stats.get('temp')
+        if temp is not None:
+            colour = ERR if temp >= 80 else WARN if temp >= 70 else TEXT
+            c.itemconfig(self.temp, text='%d\u00b0C' % round(temp), fill=colour)
+        if 'cpu' in stats:
+            c.itemconfig(self.load, text='%d%%' % round(stats['cpu']))
+        if 'ram' in stats:
+            c.itemconfig(self.ram, text=megabytes(stats['ram']),
+                         fill=WARN if stats['ram'] < 100 else DIM)
+        x = self.follow(self.temp, 6)
+        x = self.follow(self.load, x)
+        x = self.follow(self.ram, x)
+
+        strength = signal_bars(stats['dbm']) if 'dbm' in stats else None
+        for i, bar in enumerate(self.bars):
+            if strength is None:                       # wired, or no network
+                c.itemconfig(bar, state='hidden')
+                continue
+            c.coords(bar, x + i * 5, 21 - i * 3, x + i * 5 + 3, 24)
+            lit = WARN if strength == 1 else TEXT
+            c.itemconfig(bar, state='normal', fill=lit if i < strength else MUTE if i == 0 else BORDER)
+        if strength is not None:
+            x += 24
+        full = network_text(stats)
+        c.itemconfig(self.network, text=full, fill=DIM if stats.get('iface') else ERR)
+        self.follow(self.network, x)
+        if c.bbox(self.network) and c.bbox(self.network)[2] > 209:     # keep clear of the lamps
+            c.itemconfig(self.network, text=full.split(' \u2191')[0])
+
+    def follow(self, item, x):
+        """Put a title bar item at x and return where the next one starts."""
+        self.c.coords(item, x, 17)
+        box = self.c.bbox(item)
+        return box[2] + 7 if box else x
+
     def tick(self):
         c = self.c
         with lock:
@@ -465,12 +587,9 @@ class Panel:
             c.itemconfig(box, outline=AMBER if taps.get(TAP_ROWS.get(lid)) else BORDER)
 
         c.itemconfig(self.lamps['link'], fill=OK if live else ERR)
-        stream = MUTE
-        if have_status and status.get('streaming_enabled'):
-            stream = OK if status.get('stream_connected') and status.get('stream_health') else ERR
-        c.itemconfig(self.lamps['stream'], fill=stream)
         c.itemconfig(self.lamps['tx'], fill=ERR if any_tx else MUTE)
         c.itemconfig(self.clock, text=time.strftime('%H:%M:%S'))
+        self.show_system()
 
         message, when = self.error
         if now - when < 5:
@@ -510,7 +629,8 @@ def main():
                  (1.0, 'status', lambda: fetch('/status')),
                  (2.0, 'muted', get_muted),
                  (2.0, 'taps', tap_states),
-                 (2.0, 'volume', get_volume)):
+                 (2.0, 'volume', get_volume),
+                 (2.0, 'system', SystemStats())):
         threading.Thread(target=poller, args=args, daemon=True).start()
     root = tk.Tk()
     panel = Panel(root)
