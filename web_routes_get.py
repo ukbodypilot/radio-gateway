@@ -134,6 +134,8 @@ def handle_pages(handler, parent):
             _ct = 'font/woff2'
         elif _page_name.endswith('.png'):
             _ct = 'image/png'
+        elif _page_name.endswith('.webmanifest'):
+            _ct = 'application/manifest+json'
         try:
             with open(_page_path, 'rb') as _f:
                 _body = _f.read()

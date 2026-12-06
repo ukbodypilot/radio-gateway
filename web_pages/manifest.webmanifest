@@ -1,0 +1,14 @@
+{
+  "name": "Radio Gateway",
+  "short_name": "Gateway",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#1a1d20",
+  "theme_color": "#1a1d20",
+  "icons": [
+    {"src": "/pages/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/pages/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
