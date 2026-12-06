@@ -225,12 +225,23 @@
     0%, 100% { opacity: 1; }
     50%      { opacity: 0.35; }
   }
-  .id-cluster.shell-id .id-call {
-    color: var(--t-text);
-    font-weight: 700;
-    font-size: var(--f-md);
-    letter-spacing: 0.02em;
+  /* Overall activity meter: loudest level anywhere on the gateway. Lives in
+     the header so it stays visible when the level strip is hidden. */
+  .id-cluster.shell-id .id-act {
+    position: relative; display: inline-block;
+    width: 64px; height: 10px; flex-shrink: 0;
+    background: var(--t-glass);
+    border-radius: 2px;
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.7);
+    overflow: hidden;
   }
+  .id-act-bar {
+    position: absolute; inset: 1px;
+    background: linear-gradient(to right, var(--t-ok) 70%, var(--t-warn) 70%, var(--t-warn) 95%, var(--t-err) 95%);
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path 0.12s linear;
+  }
+  .id-act.stale .id-act-bar { opacity: 0.35; }
   .id-cluster.shell-id .id-site {
     color: var(--t-text-dim);
     font-size: var(--f-sm);
@@ -285,8 +296,7 @@
   <div class="shell-nav">
     <div class="id-cluster shell-id" title="Gateway identity">
       <span class="id-led" id="id-led" title="Gateway healthy"></span>
-      <span class="id-call" id="id-call" style="display:none"></span>
-      <span class="id-sep" id="id-call-sep" style="display:none">&middot;</span>
+      <span class="id-act" id="id-act" title="Overall gateway audio activity (loudest of all sources and sinks)"><span class="id-act-bar" id="id-act-bar"></span></span>
       <span class="id-site" id="id-site">--</span>
       <span class="id-sep">&middot;</span>
       <span class="id-clock" id="id-clock">--:--</span>
@@ -462,17 +472,6 @@ function loadIdentity() {
     var name = s.gateway_name || s.hostname || '';
     if (name) { document.getElementById('id-site').textContent = name; _siteName = name; _syncTitle(); }
     buildAppsMenu(s.apps);
-    var call = (s.callsign || '').trim();
-    var callEl = document.getElementById('id-call');
-    var sepEl  = document.getElementById('id-call-sep');
-    if (call) {
-      callEl.textContent = call;
-      callEl.style.display = '';
-      sepEl.style.display = '';
-    } else {
-      callEl.style.display = 'none';
-      sepEl.style.display = 'none';
-    }
   }).catch(function(){});
 }
 // Health LED follows the 1 Hz /status poll (it used to follow the 60 s
@@ -486,6 +485,7 @@ setInterval(function() {
   led.classList.toggle('dead', age > 12000);
   led.title = age > 12000 ? 'Gateway not responding' : age > 4000 ? 'Gateway slow to respond' : 'Gateway healthy';
   document.getElementById('shell-bars').classList.toggle('stale', age > 4000);
+  document.getElementById('id-act').classList.toggle('stale', age > 4000);
 }, 1000);
 var _siteName = '';
 function _syncTitle() {
@@ -1123,6 +1123,7 @@ createPoller('/status', 1000, function(s) {
       try { _fr.contentWindow.postMessage({type: 'rg-status', status: s}, location.origin); } catch(e) {}
     }
     _lastStatusAt = Date.now();
+    updateActivity(s);
     updateNavFromStatus(s);
     _sbOrder = [];
     // Dual-lane bars: each full-duplex radio gets its own RX+TX compound bar.
@@ -1168,6 +1169,24 @@ createPoller('/status', 1000, function(s) {
 // poll that drives the meter bars) instead of a hardcoded menu. Sticky:
 // once a subsystem has reported enabled this session, its entry stays —
 // an endpoint reboot shouldn't make menu items flicker in and out.
+// Overall activity meter in the header: the loudest level reported anywhere
+// in /status (every source, sink and link endpoint, RX and TX lanes).
+var _actHold = 0;
+function updateActivity(s) {
+  var m = 0, k, v, i;
+  var keys = ['radio_rx','radio_tx','usrp_level','usrp_tx_level','usrp2_level','usrp2_tx_level',
+              'sdr1_level','sdr2_level','remote_level','an_level','speaker_level','monitor_level'];
+  for (i = 0; i < keys.length; i++) { v = +s[keys[i]]; if (v > m) m = v; }
+  var eps = s.link_endpoints || [];
+  for (i = 0; i < eps.length; i++) {
+    v = +eps[i].level; if (v > m) m = v;
+    v = +eps[i].tx_level; if (v > m) m = v;
+  }
+  m = Math.min(Math.max(m || 0, 0), 100);
+  // Fast attack, slow fall so brief bursts stay visible between 1 s polls.
+  _actHold = m >= _actHold ? m : Math.max(m, _actHold - 12);
+  document.getElementById('id-act-bar').style.clipPath = 'inset(0 ' + (100 - _actHold) + '% 0 0)';
+}
 var _navSeen = {};
 function _navShow(id, on) {
   if (on) _navSeen[id] = true;
