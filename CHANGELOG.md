@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Apps menu: new-tab entries.** A leading `^` on an `APP_LINKS` URL (`Globe=^http://host:4173/`)
+  opens that app in a new tab, marked ↗, for apps that refuse to be framed. Other entries still open
+  inside the gateway.
 - **Display endpoints.** A screen can join the Gateway Link without being a radio: listed under
   Displays on the Endpoints page and in `/status` as `link_displays`, with restart and reboot, and
   code updates from the gateway. The Pi panel is the first (`install.sh <url> <name>`). Its extra

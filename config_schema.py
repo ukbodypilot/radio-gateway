@@ -392,7 +392,8 @@ DEFAULTS = {
     'WEB_THEME': 'grey',          # Dashboard color theme: grey, blue, red, green, purple, amber, teal, pink
     # "Apps" menu in the top bar linking to your other apps, as Name=URL pairs separated by commas, e.g.
     # Tesla=/tesla/, Family Locator=/family/, LAN Console=http://192.168.1.10:8480/
-    # Every entry opens inside the gateway. Blank = no menu.
+    # Entries open inside the gateway; a leading ^ on the URL (Globe=^http://host:4173/) opens a
+    # new tab instead, for apps that refuse to be framed. Blank = no menu.
     'APP_LINKS': '',
     # Cloudflare Tunnel (free public HTTPS access, no port forwarding needed)
     'SDR_INTERNAL_AUTOSTART': True,    # Auto-start internal SDR (rtl_airband) on gateway startup

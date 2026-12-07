@@ -16,14 +16,18 @@ import time
 
 
 def parse_app_links(text):
-    """APP_LINKS "Tesla=/tesla/, LAN Console=http://host:8480/" -> [{'name', 'url'}]. Only paths and http(s)
-    addresses are kept, so a typo cannot become a javascript: link."""
+    """APP_LINKS "Tesla=/tesla/, LAN Console=http://host:8480/, Globe=^http://host:4173/" -> [{'name', 'url',
+    'new_tab'}]. A leading ^ on the URL opens it in a new tab, for apps that refuse to be framed. Only paths and
+    http(s) addresses are kept, so a typo cannot become a javascript: link."""
     out = []
     for part in str(text or '').split(','):
         name, sep, url = part.partition('=')
         name, url = name.strip(), url.strip()
+        new_tab = url.startswith('^')
+        if new_tab:
+            url = url[1:].strip()
         if sep and name and (url.startswith('/') or url.startswith('http://') or url.startswith('https://')):
-            out.append({'name': name[:40], 'url': url})
+            out.append({'name': name[:40], 'url': url, 'new_tab': new_tab})
     return out
 
 

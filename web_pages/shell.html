@@ -459,7 +459,8 @@ function buildAppsMenu(apps) {
     if (!a || !a.name || !a.url) return;
     var el = document.createElement('a');
     el.href = a.url; el.textContent = a.name;
-    el.target = 'content'; el.onclick = function () { setActive(el); };   // every app opens inside the gateway
+    if (a.new_tab) { el.target = '_blank'; el.rel = 'noopener'; el.textContent = a.name + ' \u2197'; }   // ^URL: app refuses framing
+    else { el.target = 'content'; el.onclick = function () { setActive(el); }; }   // the rest open inside the gateway
     drop.appendChild(el);
   });
   group.style.display = drop.children.length ? '' : 'none';
