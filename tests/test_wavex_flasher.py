@@ -111,6 +111,15 @@ with tempfile.TemporaryDirectory() as repo:
         st, body, _ = get(w.handle_loader_file, '/wavex/' + bad)
         check(f'editor refused: {bad!r}', st == 404 and b'private' not in body, str(st))
 
+    with open(os.path.join(repo, 'link.html'), 'w') as f:
+        f.write('<!DOCTYPE html><html><body><h1>UV-32 Link</h1></body></html>')
+    st, body, h = get(w.handle_link, '/uv32-link')
+    check('UV-32 Link served with the https hint', st == 200 and b'wavex_https_hint.js"></script>\n</body>' in body
+          and h.headers['Content-Type'].startswith('text/html'))
+    os.remove(os.path.join(repo, 'link.html'))
+    st, _, _ = get(w.handle_link, '/uv32-link')
+    check('no link.html: 404, not a crash', st == 404)
+
     os.remove(os.path.join(repo, 'index.html'))
     st, _, _ = get(w.handle_flasher, '/flasher')
     check('no checkout: 404, not a crash', st == 404)

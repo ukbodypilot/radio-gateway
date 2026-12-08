@@ -87,7 +87,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     # /ring/: the Ring multi-camera timeline (proxied).
     # /flasher: the WaveX flasher; the LAN (http) page links to the HTTPS address, a cross-site hop.
     _NAVIGABLE_EXTRA = frozenset({'/config', '/family', '/family/', '/tesla', '/tesla/', '/ring', '/ring/', '/flasher',
-                                  '/wavex/channels', '/wavex/channels.html'})
+                                  '/wavex/channels', '/wavex/channels.html', '/uv32-link'})
     # Family Locator user pages: /family/v/<secret>/ is a cut-down page for a relative, opened from
     # an email link with no password. The app itself checks the secret, throttles bad ones and only
     # answers that page's own routes; /family/static/ is its public JS/CSS. These skip the gateway
@@ -399,6 +399,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/manager/status':        'g:handle_manager_status',
         '/manager/reports':       'g:handle_manager_reports',
         '/flasher':               'w:handle_flasher',
+        '/uv32-link':             'w:handle_link',
         '/api/wavex/firmware':    'w:handle_firmware_list',
         '/wavex/channels':        'w:handle_loader_redirect',
     }

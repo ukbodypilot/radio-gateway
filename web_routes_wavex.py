@@ -7,6 +7,9 @@ GET /flasher                     the flasher page of the WaveX fork (~/Projects/
 GET /api/wavex/firmware          the versions to pick from: local builds (builds/, newest first, made by
                                  tools/build-local.sh with a .json note each) then releases (firmware/).
 GET /api/wavex/firmware/<file>   one image, by a file name from that list only.
+GET /uv32-link                   UV-32 Link (the fork's link.html: Bluetooth remote, messages, channels, firmware
+                                 update over Bluetooth), with the same plain-http -> HTTPS bar. Web Bluetooth
+                                 needs a secure context too.
 GET /wavex/channels              -> /wavex/channels.html: the channel editor (local copy of wavexradio.com/channels,
                                  patched for cross-band splits) and its assets, from WAVEX_LOADER. Not in this
                                  repo: the site's code has no licence. Send to radio needs HTTPS, like the flasher.
@@ -29,6 +32,7 @@ _NAME_RE = re.compile(r'^[A-Za-z0-9._-]{1,160}\.bin$')
 _REL_RE = re.compile(r'^wavex-uv32-(\d+)\.(\d+)([a-z]?)\.bin$')
 _MAX_IMAGE = 122880                      # what the radio's loader takes (120 blocks of 1 KB)
 _ADDON = '<script src="/pages/wavex_flasher_addon.js"></script>'
+_HINT = '<script src="/pages/wavex_https_hint.js"></script>'
 _sha_cache = {}                          # path -> (mtime, size, sha256)
 
 
@@ -114,6 +118,24 @@ def handle_flasher(handler, parent):
     _send(handler, 200, 'text/html; charset=utf-8', page.encode('utf-8'))
 
 
+def _inject(page, tag):
+    i = page.rfind('</body>')
+    return page[:i] + tag + '\n' + page[i:] if i >= 0 else page + tag
+
+
+def handle_link(handler, parent):
+    """GET /uv32-link — the fork's UV-32 Link page (Web Bluetooth) plus the http -> HTTPS bar."""
+    path = os.path.join(WAVEX_REPO, 'link.html')
+    try:
+        with open(path, 'rb') as f:
+            page = f.read().decode('utf-8')
+    except OSError:
+        _send(handler, 404, 'text/plain; charset=utf-8',
+              f'UV-32 Link not found: {path} (clone ukbodypilot/wavex-uv32 there)'.encode())
+        return
+    _send(handler, 200, 'text/html; charset=utf-8', _inject(page, _HINT).encode('utf-8'))
+
+
 def handle_firmware_list(handler, parent):
     """GET /api/wavex/firmware"""
     body = json.dumps({'repo': WAVEX_REPO, 'items': firmware_list()}).encode()
@@ -160,8 +182,5 @@ def handle_loader_file(handler, parent):
     with open(path, 'rb') as f:
         body = f.read()
     if rel == 'channels.html':                     # the http -> HTTPS pointer, as on the flasher
-        page = body.decode('utf-8')
-        i = page.rfind('</body>')
-        hint = '<script src="/pages/wavex_https_hint.js"></script>'
-        body = (page[:i] + hint + '\n' + page[i:] if i >= 0 else page + hint).encode('utf-8')
+        body = _inject(body.decode('utf-8'), _HINT).encode('utf-8')
     _send(handler, 200, _LOADER_TYPES[ext], body)

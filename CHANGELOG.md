@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **UV-32 Link page.** Radios → *UV-32 Link (Bluetooth)* (`/uv32-link`) serves the WaveX fork's `link.html`
+  (Bluetooth remote, messages, channel list, firmware update over Bluetooth), read fresh on every request. Web
+  Bluetooth needs HTTPS, so over plain http the same orange bar as the channel editor links to this page at the
+  tunnel address; the bar now points back to whichever page it is on.
 - **UV-32 flasher and channel editor pages.** Radios → *UV-32 flasher* (`/flasher`) serves the WaveX fork's
   flasher (`~/Projects/wavex-uv32`) with a version picker: local builds from `tools/build-local.sh`
   (`builds/`, newest first) and the releases (`firmware/`). The picked image replaces the built-in one and
