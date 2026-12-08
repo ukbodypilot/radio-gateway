@@ -3,6 +3,8 @@
    - a version picker: local builds (tools/build-local.sh -> builds/) and releases (firmware/), from
      /api/wavex/firmware. The chosen image replaces the one built into the page (PROGRAM) before anything is
      sent, and goes through the page's own checks (programImage: length, CRC, vector table) like the built-in one.
+   - /flasher?fw=<file> picks that version on load, and a link opens the picked version in the simulator
+     (/wavex-sim, web_pages/wavex_sim.html).
    - over plain http the browser hides the serial port, so the page's "this browser can't" note is replaced
      by a link to the gateway's HTTPS (tunnel) address. */
 (function () {
@@ -34,12 +36,15 @@
   sec.innerHTML = '<h2>Firmware version</h2>' +
     '<p class="note">Builds made on the gateway with <code>tools/build-local.sh</code> show up here, newest first, then the releases. ' +
     'Long channel lists (up to 990, cross-band splits included) go to the radio from the <a href="/wavex/channels.html">UV-32 channel editor</a>.</p>' +
-    '<p><label>Version <select id="wxPick"><option value="">Built into this page' + (builtInVer ? ' (' + esc(builtInVer) + ')' : '') + '</option></select></label></p>' +
+    '<p><label>Version <select id="wxPick"><option value="">Built into this page' + (builtInVer ? ' (' + esc(builtInVer) + ')' : '') + '</option></select></label> ' +
+    '<a id="wxSim" href="/wavex-sim" target="_blank" rel="noopener">Try it in the simulator</a></p>' +
     '<p class="status" id="wxSt" role="status"></p>';
   const anchor = $('buildBox') || document.querySelector('main section');
   if (!anchor) return;
   anchor.parentNode.insertBefore(sec, anchor);
   const pick = $('wxPick'), st = $('wxSt');
+  const simLink = () => { $('wxSim').href = '/wavex-sim' + (pick.value ? '?fw=' + encodeURIComponent(pick.value) : ''); };
+  pick.addEventListener('change', simLink);
   let items = [], current = '';
 
   function say(msg, bad) { st.textContent = msg; st.style.color = bad ? 'var(--warn, #c60)' : ''; }
@@ -67,6 +72,8 @@
       pick.appendChild(g);
     }
     say(items.length ? items.length + ' versions on the gateway.' : 'No builds or releases found on the gateway.');
+    const want = new URLSearchParams(location.search).get('fw');     // /flasher?fw=<file>, e.g. from the simulator
+    if (want && items.some((i) => i.file === want)) { pick.value = want; pick.dispatchEvent(new Event('change')); }
   }).catch(() => say('Could not read the gateway\'s firmware list; the built-in version is used.', true));
 
   pick.addEventListener('change', async () => {

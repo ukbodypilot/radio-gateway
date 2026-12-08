@@ -13,6 +13,11 @@ GET /uv32-link                   UV-32 Link (the fork's link.html: Bluetooth rem
 GET /wavex/channels              -> /wavex/channels.html: the channel editor (local copy of wavexradio.com/channels,
                                  patched for cross-band splits) and its assets, from WAVEX_LOADER. Not in this
                                  repo: the site's code has no licence. Send to radio needs HTTPS, like the flasher.
+GET /wavex-sim[?fw=<file>]       the simulator: a firmware from the list above running on the WaveX emulator, with
+                                 the radio's pins and radio-chip registers as lamps and a TX log
+                                 (web_pages/wavex_sim.html).
+GET /wavex-sim/<file>            the emulator itself (wavex-emu.js, radio-ui.js, radio.webp), from WAVEX_EMU: a local
+                                 copy of wavexradio.com/try, not in this repo (no licence either).
 
 Nothing here writes anything; the radio is flashed by the browser over its own serial port.
 """
@@ -24,6 +29,11 @@ import re
 
 WAVEX_REPO = os.path.expanduser('~/Projects/wavex-uv32')
 WAVEX_LOADER = os.path.expanduser('~/Projects/wavex-loader-local')
+WAVEX_EMU = os.path.expanduser('~/Projects/wavex-emu-local')
+_SIM_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web_pages', 'wavex_sim.html')
+_SIM_FILES = {'wavex-emu.js': ('emu/wavex-emu.js', 'application/javascript'),
+              'radio-ui.js': ('emu/radio-ui.js', 'application/javascript'),
+              'radio.webp': ('assets/radio.webp', 'image/webp')}
 _LOADER_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css',
                  '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml'}
 _LOADER_RE = re.compile(r'^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$')
@@ -184,3 +194,31 @@ def handle_loader_file(handler, parent):
     if rel == 'channels.html':                     # the http -> HTTPS pointer, as on the flasher
         body = _inject(body.decode('utf-8'), _HINT).encode('utf-8')
     _send(handler, 200, _LOADER_TYPES[ext], body)
+
+
+def handle_sim(handler, parent):
+    """GET /wavex-sim — the simulator page (it picks the firmware itself from /api/wavex/firmware)."""
+    try:
+        with open(_SIM_PAGE, 'rb') as f:
+            body = f.read()
+    except OSError:
+        _send(handler, 404, 'text/plain', b'simulator page missing')
+        return
+    _send(handler, 200, 'text/html; charset=utf-8', body)
+
+
+def handle_sim_file(handler, parent):
+    """GET /wavex-sim/<file> — one of the emulator's own files, from WAVEX_EMU only."""
+    name = handler.path[len('/wavex-sim/'):].split('?', 1)[0]
+    hit = _SIM_FILES.get(name)
+    if not hit:
+        _send(handler, 404, 'text/plain', b'not found')
+        return
+    try:
+        with open(os.path.join(WAVEX_EMU, hit[0]), 'rb') as f:
+            body = f.read()
+    except OSError:
+        _send(handler, 404, 'text/plain; charset=utf-8',
+              f'WaveX emulator not found in {WAVEX_EMU} (a local copy of wavexradio.com/try)'.encode())
+        return
+    _send(handler, 200, hit[1], body)

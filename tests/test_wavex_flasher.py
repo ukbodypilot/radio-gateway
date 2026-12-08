@@ -120,6 +120,25 @@ with tempfile.TemporaryDirectory() as repo:
     st, _, _ = get(w.handle_link, '/uv32-link')
     check('no link.html: 404, not a crash', st == 404)
 
+    # the simulator: its page from web_pages/, the emulator's three files from WAVEX_EMU only
+    emu = os.path.join(repo, 'emu-local')
+    os.makedirs(os.path.join(emu, 'emu'))
+    os.makedirs(os.path.join(emu, 'assets'))
+    w.WAVEX_EMU = emu
+    with open(os.path.join(emu, 'emu', 'wavex-emu.js'), 'w') as f:
+        f.write('/* emu */')
+    with open(os.path.join(emu, 'emu', 'fw.js'), 'w') as f:
+        f.write('private fw')
+    st, body, h = get(w.handle_sim, '/wavex-sim?fw=x.bin')
+    check('simulator page served', st == 200 and b'/wavex-sim/radio-ui.js' in body and h.headers['Content-Type'].startswith('text/html'))
+    st, body, h = get(w.handle_sim_file, '/wavex-sim/wavex-emu.js?v=1')
+    check('emulator core served as JS', st == 200 and body == b'/* emu */' and h.headers['Content-Type'] == 'application/javascript')
+    st, _, _ = get(w.handle_sim_file, '/wavex-sim/radio-ui.js')
+    check('a missing emulator file: 404, not a crash', st == 404)
+    for bad in ('fw.js', 'emu/fw.js', '../emu/fw.js', 'emu%2Ffw.js', ''):
+        st, body, _ = get(w.handle_sim_file, '/wavex-sim/' + bad)
+        check(f'simulator refused: {bad!r}', st == 404 and b'private' not in body, str(st))
+
     os.remove(os.path.join(repo, 'index.html'))
     st, _, _ = get(w.handle_flasher, '/flasher')
     check('no checkout: 404, not a crash', st == 404)

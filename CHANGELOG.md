@@ -4,6 +4,14 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **UV-32 simulator.** Radios → *UV-32 simulator* (`/wavex-sim?fw=<file>`) runs any version from the flasher's
+  list (local builds and releases) on the WaveX emulator: the radio's screen and keys, the pins as lamps (VHF/UHF
+  receive and transmit paths, speaker amplifier, RX/TX lamps, backlight, audio select, GPS and Bluetooth power, talk
+  and side keys), the radio chip's frequency, signal, squelch, filter and PA readouts plus all 128 registers, a
+  transmit log (RX frequency, TX frequency, shift, path, PA; a path that does not match the TX band is marked red),
+  simulated signals you can add, a battery reading, and a PNG of the screen. The flasher links to the simulator with
+  the picked version, and `/flasher?fw=<file>` picks that version on load. The emulator is a local copy of
+  wavexradio.com/try in `~/Projects/wavex-emu-local`, not in this repo (no licence).
 - **UV-32 Link page.** Radios → *UV-32 Link (Bluetooth)* (`/uv32-link`) serves the WaveX fork's `link.html`
   (Bluetooth remote, messages, channel list, firmware update over Bluetooth), read fresh on every request. Web
   Bluetooth needs HTTPS, so over plain http the same orange bar as the channel editor links to this page at the

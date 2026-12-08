@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UV-32 simulator</title>
+<link rel="stylesheet" href="/pages/common.css">
+<!-- The emulator is a local copy of wavexradio.com/try (WAVEX_EMU, not in this repo): it runs the real firmware
+     instruction by instruction, with the screen, keys, radio chip (BK4819-type), FM chip and memory chip. -->
+<script src="/wavex-sim/wavex-emu.js"></script>
+<script src="/wavex-sim/radio-ui.js"></script>
+<style>
+  .sim { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+  @media (max-width: 820px) { .sim { grid-template-columns: minmax(0, 1fr); } .radiocol { max-width: 340px; margin: 0 auto; position: static !important; } }
+  .radiocol { position: sticky; top: var(--s-3); }
+  .box { background: var(--t-panel); border: 1px solid var(--t-border); border-radius: var(--r-md); padding: var(--s-3); }
+  .box + .box { margin-top: var(--s-3); }
+  .box h2 { font-size: var(--f-base); margin: 0 0 var(--s-2); font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+  .keys { display: flex; gap: var(--s-2); justify-content: center; margin-top: var(--s-2); flex-wrap: wrap; }
+  .keys .rb.on { background: var(--t-btn-active); border-color: var(--t-accent); }
+  .dim { color: var(--t-text-dim); }
+  .small { font-size: var(--f-xs); }
+  select, input[type=text], input[type=number] { background: var(--t-btn); color: var(--t-text); border: 1px solid var(--t-border);
+    border-radius: var(--r-sm); padding: 4px 8px; font: inherit; }
+  #fwPick { max-width: 100%; min-width: 0; flex: 1; }
+  .readouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s-2); }
+  .ro { background: var(--t-well); border: 1px solid var(--t-border); border-radius: var(--r-sm); padding: 6px 8px; }
+  .ro b { display: block; font-size: var(--f-xs); color: var(--t-text-dim); font-weight: 500; }
+  .ro span { font-variant-numeric: tabular-nums; }
+  .ro .seg { font-size: 20px; color: var(--t-accent); }
+  .lamps { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px var(--s-3); }
+  .lamp { opacity: .55; } .lamp.ok, .lamp.err, .lamp.accent, .lamp.warn { opacity: 1; }
+  .lamp small { color: var(--t-text-mute); font-family: var(--font-mono); font-size: 11px; }
+  .regs { display: grid; grid-template-columns: 34px repeat(8, minmax(0, 1fr)); gap: 2px; font-family: var(--font-mono); font-size: 11px; }
+  .regs div { padding: 1px 3px; border-radius: 3px; text-align: center; background: var(--t-well); color: var(--t-text-mute); }
+  .regs div.h { background: transparent; color: var(--t-text-dim); }
+  .regs div.nz { color: var(--t-text); }
+  .regs div.hot { color: var(--t-accent); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--t-border); font-size: var(--f-xs); }
+  th { color: var(--t-text-dim); font-weight: 500; }
+  td.bad { color: var(--t-err); font-weight: 600; }
+  .sigs label { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+  .sigs .x { margin-left: auto; }
+  .warnbar { border-left: 3px solid var(--t-warn); padding: 4px 8px; background: var(--t-warn-soft); margin-top: var(--s-2); }
+  kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--t-border); border-radius: 3px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div class="sim">
+  <div class="radiocol">
+    <div id="radio"></div>
+    <div class="keys">
+      <button class="rb" type="button" data-k="ptt">Hold to talk</button>
+      <button class="rb" type="button" data-k="side1">FM key</button>
+      <button class="rb" type="button" data-k="side0">CH / VFO key</button>
+    </div>
+    <div class="keys small dim"><span id="speed">Speed --</span> · <span id="clock">0 s</span></div>
+  </div>
+  <div>
+    <div class="box">
+      <h2>Firmware</h2>
+      <div class="row"><select id="fwPick" aria-label="Firmware version"><option>Loading the list…</option></select></div>
+      <p class="small dim" id="fwInfo" style="margin:6px 0 0"></p>
+      <div class="row" style="margin-top:var(--s-2)">
+        <button class="rb" type="button" id="rst">Restart the radio</button>
+        <button class="rb rb-warn" type="button" id="fac">Factory reset</button>
+        <button class="rb" type="button" id="shot">Save screen (PNG)</button>
+        <a class="rb" id="toFlasher" href="/flasher">Flash this version</a>
+        <label class="small"><input type="checkbox" id="remember"> Keep radio settings between visits</label>
+      </div>
+      <p class="small dim" style="margin:6px 0 0">Keyboard: <kbd>Enter</kbd> OK · <kbd>Esc</kbd> Back · arrows Up/Down/P1/P2 ·
+        <kbd>0</kbd>–<kbd>9</kbd> <kbd>*</kbd> <kbd>#</kbd> · <kbd>F</kbd> FM key · <kbd>V</kbd> CH/VFO key · hold <kbd>Space</kbd> to talk.
+        No audio; GPS is a fixed simulated position.</p>
+    </div>
+
+    <div class="box">
+      <h2>Radio chip</h2>
+      <div class="readouts">
+        <div class="ro"><b>Frequency</b><span class="seg" id="roF">---.-----</span> MHz</div>
+        <div class="ro"><b>State</b><span id="roState">--</span></div>
+        <div class="ro"><b>Signal (0x67)</b><span id="roRssi">--</span></div>
+        <div class="ro"><b>Squelch (0x0C bit 1)</b><span id="roSq">--</span></div>
+        <div class="ro"><b>Squelch thresholds (0x78)</b><span id="roTh">--</span></div>
+        <div class="ro"><b>Receive filter (0x43)</b><span id="roBw">--</span></div>
+        <div class="ro"><b>Power / mode (0x30)</b><span id="roPw">--</span></div>
+        <div class="ro"><b>PA bias / gain (0x36)</b><span id="roPa">--</span></div>
+      </div>
+      <div id="pathWarn" class="warnbar small" hidden></div>
+    </div>
+
+    <div class="box">
+      <h2>Pins</h2>
+      <div class="lamps" id="lamps"></div>
+    </div>
+
+    <div class="box">
+      <h2>Transmit log</h2>
+      <p class="small dim" style="margin:0 0 6px">Each key-up: the receive frequency before it, the frequency and path the radio transmitted on, and the PA setting. A path that does not match the TX band is marked red.</p>
+      <table><thead><tr><th>#</th><th>At</th><th>RX MHz</th><th>TX MHz</th><th>Shift</th><th>Path</th><th>PA 0x36</th><th>Held</th></tr></thead>
+        <tbody id="txlog"><tr><td colspan="8" class="dim">Nothing sent yet. Hold Space or "Hold to talk".</td></tr></tbody></table>
+      <div class="row" style="margin-top:6px"><button class="rb rb-sm" type="button" id="txClear">Clear</button></div>
+    </div>
+
+    <div class="box">
+      <h2>Signals on the air</h2>
+      <p class="small dim" style="margin:0 0 6px">Simulated stations the radio can hear (within 6 kHz). Tune to one to open the squelch.</p>
+      <div class="sigs" id="sigs"></div>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="sigF" placeholder="MHz, e.g. 147.435" size="12" aria-label="Frequency in MHz">
+        <select id="sigL" aria-label="Strength"><option value="120">Weak</option><option value="160" selected>Medium</option><option value="230">Strong</option></select>
+        <button class="rb rb-sm" type="button" id="sigAdd">Add signal</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>Battery</h2>
+      <div class="row"><input type="range" id="bat" min="100" max="240" value="174" style="flex:1"><span id="batV" class="small">ADC 174</span>
+        <button class="rb rb-sm" type="button" id="batReset">Default</button></div>
+      <p class="small dim" style="margin:4px 0 0">The raw battery reading (PA1, ADC channel 1, top 8 bits) the emulator feeds the firmware; 174 is its default.</p>
+    </div>
+
+    <div class="box">
+      <h2>Radio chip registers</h2>
+      <p class="small dim" style="margin:0 0 6px">All 128, hex. Amber = changed in the last second.</p>
+      <div class="regs" id="regs"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const hex4 = (v) => v.toString(16).toUpperCase().padStart(4, '0');
+  const mhz = (f) => (f / 1e5).toFixed(5);
+  const LS = { remember: 'wavexsim-remember', signals: 'wavexsim-signals', bat: 'wavexsim-battery' };
+  const qs = new URLSearchParams(location.search);
+  const remember = localStorage.getItem(LS.remember) === '1';
+  $('remember').checked = remember;
+  $('remember').addEventListener('change', (e) => { localStorage.setItem(LS.remember, e.target.checked ? '1' : '0'); location.reload(); });
+
+  // ---- firmware list + pick ---------------------------------------------------------------------------
+  let r = null, fwFile = '';
+  fetch('/api/wavex/firmware', { cache: 'no-store' }).then((x) => x.ok ? x.json() : Promise.reject(x.status)).then((d) => {
+    const items = d.items || [], pick = $('fwPick');
+    pick.innerHTML = '';
+    if (!items.length) { pick.innerHTML = '<option>No builds or releases on the gateway</option>'; return; }
+    const want = qs.get('fw');
+    const it = items.find((i) => i.file === want) || items[0];
+    for (const [src, name] of [['build', 'Local builds'], ['release', 'Releases']]) {
+      const list = items.filter((i) => i.source === src);
+      if (!list.length) continue;
+      const g = document.createElement('optgroup'); g.label = name;
+      for (const i of list) {
+        const o = document.createElement('option'); o.value = i.file;
+        const when = src === 'build' ? ' — ' + new Date(i.mtime * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+        o.textContent = i.label + when + (i.note ? ' — ' + i.note : '');
+        g.appendChild(o);
+      }
+      pick.appendChild(g);
+    }
+    pick.value = it.file;
+    pick.addEventListener('change', () => { location.search = '?fw=' + encodeURIComponent(pick.value); });
+    fwFile = it.file;
+    $('fwInfo').textContent = it.file + ' · ' + it.size + ' bytes · sha256 ' + it.sha256.slice(0, 12) +
+      (it.commit ? ' · commit ' + it.commit + (it.dirty ? ' (uncommitted changes)' : '') : '') +
+      (it.channels ? ' · channels: ' + it.channels : '');
+    $('toFlasher').href = '/flasher?fw=' + encodeURIComponent(it.file);
+    document.title = 'UV-32 simulator — ' + (it.version || it.file);
+    start('/api/wavex/firmware/' + encodeURIComponent(it.file));
+  }).catch((e) => { $('fwInfo').textContent = 'Could not read the gateway\'s firmware list (' + e + ').'; });
+
+  // ---- signals ----------------------------------------------------------------------------------------
+  const PRESETS = [
+    { f: 14743500, level: 175, label: '147.435 (repeater output)', on: true },
+    { f: 16255000, level: 230, label: 'NOAA weather 162.550', on: true },
+    { f: 14652000, level: 175, label: '2 m calling 146.520', on: true },
+    { f: 14694000, level: 150, label: '146.940', on: false },
+    { f: 46256250, level: 160, label: 'GMRS channel 1', on: false },
+    { f: 44600000, level: 140, label: '70 cm 446.000', on: false },
+    { f: 22363000, level: 160, label: '223.630', on: false },
+    { f: 43745000, level: 160, label: '437.450', on: false },
+    { f: 12190000, level: 160, label: 'Air band 121.900', on: false },
+  ];
+  let sigs;
+  try { sigs = JSON.parse(localStorage.getItem(LS.signals)); } catch (e) { sigs = null; }
+  if (!Array.isArray(sigs)) sigs = PRESETS.map((p) => Object.assign({}, p));
+  const saveSigs = () => { localStorage.setItem(LS.signals, JSON.stringify(sigs)); applySigs(); };
+  const applySigs = () => { if (r) r.setSignals(sigs.filter((s) => s.on).map((s) => ({ f: s.f, level: s.level }))); };
+  function drawSigs() {
+    const box = $('sigs'); box.innerHTML = '';
+    sigs.forEach((s, i) => {
+      const l = document.createElement('label');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!s.on;
+      cb.addEventListener('change', () => { s.on = cb.checked; saveSigs(); });
+      const t = document.createElement('span'); t.textContent = s.label + ' · ' + (s.level >= 200 ? 'strong' : s.level >= 150 ? 'medium' : 'weak');
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'rb rb-sm x'; x.textContent = 'Remove';
+      x.addEventListener('click', (ev) => { ev.preventDefault(); sigs.splice(i, 1); saveSigs(); drawSigs(); });
+      l.append(cb, t, x); box.appendChild(l);
+    });
+    const rs = document.createElement('button'); rs.type = 'button'; rs.className = 'rb rb-sm'; rs.textContent = 'Back to the default list';
+    rs.addEventListener('click', () => { sigs = PRESETS.map((p) => Object.assign({}, p)); saveSigs(); drawSigs(); });
+    box.appendChild(rs);
+  }
+  drawSigs();
+  $('sigAdd').addEventListener('click', () => {
+    const v = parseFloat($('sigF').value);
+    if (!(v >= 18 && v <= 1300)) { $('sigF').focus(); return; }
+    sigs.push({ f: Math.round(v * 1e5), level: +$('sigL').value, label: v.toFixed(4).replace(/0+$/, '').replace(/\.$/, ''), on: true });
+    $('sigF').value = ''; saveSigs(); drawSigs();
+  });
+
+  // ---- battery ----------------------------------------------------------------------------------------
+  let bat = +(localStorage.getItem(LS.bat) || 174);
+  const setBat = (v) => { bat = v; $('bat').value = v; $('batV').textContent = 'ADC ' + v; localStorage.setItem(LS.bat, String(v)); };
+  setBat(bat);
+  $('bat').addEventListener('input', (e) => setBat(+e.target.value));
+  $('batReset').addEventListener('click', () => setBat(174));
+
+  // ---- pins -------------------------------------------------------------------------------------------
+  // [label, pin, read(e) -> on, colour when on, text when on/off (optional)]
+  const odr = (e, p, b) => (e.g[p].odr >> b) & 1;
+  const PINS = [
+    ['VHF receive path', 'PC0', (e) => odr(e, 'c', 0), 'ok'],
+    ['UHF receive path', 'PC3', (e) => odr(e, 'c', 3), 'ok'],
+    ['VHF transmit path', 'PC2', (e) => odr(e, 'c', 2), 'err'],
+    ['UHF transmit path', 'PC1', (e) => odr(e, 'c', 1), 'err'],
+    ['Speaker amplifier', 'PC4', (e) => odr(e, 'c', 4), 'ok'],
+    ['Receive lamp', 'PC7', (e) => odr(e, 'c', 7), 'ok'],
+    ['Transmit lamp', 'PC6', (e) => odr(e, 'c', 6), 'err'],
+    ['Backlight', 'PA4', (e) => odr(e, 'a', 4), 'accent'],
+    ['Audio', 'PA13', (e) => !odr(e, 'a', 13), 'warn', ['FM chip', 'radio chip']],
+    ['GPS power', 'PB0', (e) => !odr(e, 'b', 0), 'accent'],
+    ['Bluetooth power', 'PC5', (e) => odr(e, 'c', 5), 'accent'],
+    ['Talk button', 'PA10', (e) => !e.ptt, 'err'],
+    ['FM side key', 'PD2', (e) => e.side[1], 'accent'],
+    ['CH / VFO side key', 'PF7', (e) => e.side[0], 'accent'],
+  ];
+  const lampEls = PINS.map((p) => {
+    const d = document.createElement('div'); d.className = 'lamp';
+    d.innerHTML = '<i></i><span></span> <small></small>';
+    d.querySelector('small').textContent = p[1];
+    $('lamps').appendChild(d); return d;
+  });
+  const keysHeld = document.createElement('div'); keysHeld.className = 'lamp'; keysHeld.innerHTML = '<i></i><span>Keys held: none</span>';
+  $('lamps').appendChild(keysHeld);
+
+  // ---- registers --------------------------------------------------------------------------------------
+  const regEls = [];
+  { const g = $('regs');
+    g.insertAdjacentHTML('beforeend', '<div class="h"></div>' + [0, 1, 2, 3, 4, 5, 6, 7].map((c) => '<div class="h">+' + c + '</div>').join(''));
+    for (let row = 0; row < 16; row++) {
+      g.insertAdjacentHTML('beforeend', '<div class="h">' + (row * 8).toString(16).toUpperCase().padStart(2, '0') + '</div>');
+      for (let c = 0; c < 8; c++) { const d = document.createElement('div'); d.title = 'reg 0x' + (row * 8 + c).toString(16).toUpperCase().padStart(2, '0'); g.appendChild(d); regEls.push(d); }
+    } }
+  let regPrev = new Uint16Array(128), regAt = new Float64Array(128);
+
+  // ---- transmit log -----------------------------------------------------------------------------------
+  let txs = [], cur = null, txN = 0;
+  // The firmware retunes to the TX frequency a few ms BEFORE it raises a TX path pin, so the receive frequency is
+  // the one in effect before the last retune, when that retune was just before the key-up.
+  let fNow = 0, fBefore = 0, fAt = -1;
+  const band = (f) => f >= 30000000 ? 'UHF' : 'VHF';          // 300 MHz in 10 Hz units
+  function drawTx() {
+    const tb = $('txlog');
+    if (!txs.length) { tb.innerHTML = '<tr><td colspan="8" class="dim">Nothing sent yet. Hold Space or "Hold to talk".</td></tr>'; return; }
+    tb.innerHTML = '';
+    for (const t of txs.slice().reverse()) {
+      const tr = document.createElement('tr');
+      const shift = t.rx && t.tx ? (t.tx - t.rx) / 1e5 : null;
+      const cells = [t.n, t.at.toFixed(1) + ' s', t.rx ? mhz(t.rx) : '--', t.tx ? mhz(t.tx) : '--',
+        shift === null ? '--' : (shift >= 0 ? '+' : '') + shift.toFixed(4), t.path || 'none', t.pa ? hex4(t.pa) : '--',
+        t.held === null ? 'on air' : t.held.toFixed(1) + ' s'];
+      cells.forEach((c, i) => { const td = document.createElement('td'); td.textContent = c; if (i === 5 && t.bad) td.className = 'bad'; tr.appendChild(td); });
+      tb.appendChild(tr);
+    }
+  }
+  $('txClear').addEventListener('click', () => { txs = []; drawTx(); });
+
+  // ---- radio ------------------------------------------------------------------------------------------
+  function start(url) {
+    r = WaveXRadio.mount($('radio'), { firmware: url, photo: '/wavex-sim/radio.webp', keyboard: true, remember,
+      gps: { lat: 40.7128, lon: -74.006, alt: 12, knots: 0 } });
+    const t0 = setInterval(() => { if (r.emu) { applySigs(); clearInterval(t0); } }, 100);
+    let n = 0, emuSeen = null;
+    r.onframe = (e, rate) => {
+      if (e !== emuSeen) { emuSeen = e; regPrev = new Uint16Array(128); regAt.fill(0); cur = null; fNow = fBefore = 0; fAt = -1; applySigs(); }   // restart: a new emulator
+      if (e.adcLevel !== bat) e.adcLevel = bat;
+      const t = e.now / 96000 / 1000, f = e.frequency(), c = e.g.c.odr;
+      // TX tracking every frame (a short key-up must not be missed)
+      const txPath = c & 2 ? 'UHF' : c & 4 ? 'VHF' : '';
+      if (e.txing) {
+        if (!cur) { cur = { n: ++txN, at: t, rx: t - fAt < 0.25 ? fBefore : fNow, tx: 0, path: '', pa: 0, held: null, bad: false, t0: t }; txs.push(cur); if (txs.length > 50) txs.shift(); }
+        cur.tx = f; cur.path = txPath; cur.pa = e.rfreg[0x36]; cur.bad = !!(txPath && f && band(f) !== txPath);
+      } else {
+        if (cur) { cur.held = t - cur.t0; cur = null; drawTx(); }
+        if (f !== fNow) { fBefore = fNow; fNow = f; fAt = t; }
+      }
+      if (++n % 5) return;
+      if (cur) drawTx();
+      $('speed').textContent = 'Real time ' + Math.round(Math.min(rate, 1) * 100) + '%';
+      $('clock').textContent = 'Radio up ' + t.toFixed(0) + ' s';
+      $('roF').textContent = f ? mhz(f) : '---.-----';
+      $('roState').textContent = e.txing ? 'Transmitting (' + (txPath || 'no path') + ')' : e.speaker ? 'Receiving' : 'Listening';
+      $('roState').style.color = e.txing ? 'var(--t-err)' : e.speaker ? 'var(--t-ok)' : '';
+      const rs = e.rssiAt(f) & 0x1FF; $('roRssi').textContent = rs + ' (' + (rs / 2 - 140).toFixed(0) + ' dBm)';
+      $('roSq').textContent = e.sqState ? 'open' : 'closed'; $('roSq').style.color = e.sqState ? 'var(--t-ok)' : '';
+      const th = e.rfreg[0x78]; $('roTh').textContent = 'open ' + (th >> 8) + ' / close ' + (th & 0xFF);
+      const bw = e.rfreg[0x43]; $('roBw').textContent = (bw === 0x3028 ? 'wide ' : bw === 0x4048 ? 'narrow ' : '') + hex4(bw);
+      $('roPw').textContent = hex4(e.rfreg[0x30]); $('roPa').textContent = hex4(e.rfreg[0x36]);
+      const rxPath = c & 1 ? 'VHF' : c & 8 ? 'UHF' : '';
+      const warn = e.txing ? (txPath && band(f) !== txPath ? 'Transmitting on ' + mhz(f) + ' MHz through the ' + txPath + ' path.' : '')
+        : (rxPath && f && band(f) !== rxPath ? 'Receiving ' + mhz(f) + ' MHz through the ' + rxPath + ' path.' : '');
+      $('pathWarn').hidden = !warn; $('pathWarn').textContent = warn;
+      PINS.forEach((p, i) => {
+        const on = !!p[2](e), el = lampEls[i];
+        el.className = 'lamp' + (on ? ' ' + p[3] : '');
+        el.querySelector('span').textContent = p[4] ? p[0] + ': ' + p[4][on ? 0 : 1] : p[0];
+      });
+      const held = [...e.down]; if (e.ptt === 0) held.push('ptt'); if (e.side[0]) held.push('side0'); if (e.side[1]) held.push('side1');
+      keysHeld.className = 'lamp' + (held.length ? ' accent' : ''); keysHeld.querySelector('span').textContent = 'Keys held: ' + (held.join(' ') || 'none');
+      const now = performance.now();
+      for (let i = 0; i < 128; i++) {
+        const v = e.rfreg[i];
+        if (v !== regPrev[i]) { regPrev[i] = v; regAt[i] = now; }
+        const el = regEls[i], txt = hex4(v);
+        if (el.textContent !== txt) el.textContent = txt;
+        el.className = now - regAt[i] < 1000 && regAt[i] ? 'hot' : v ? 'nz' : '';
+      }
+    };
+  }
+  $('rst').addEventListener('click', () => r && r.reset(false));
+  $('fac').addEventListener('click', () => r && r.reset(true));
+  $('shot').addEventListener('click', () => {
+    const cv = document.querySelector('#radio canvas'); if (!cv) return;
+    cv.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+      a.download = 'uv32-' + (fwFile.replace(/\.bin$/, '') || 'sim') + '-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png';
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
+  });
+  document.querySelectorAll('.keys button[data-k]').forEach((b) => {
+    const k = b.dataset.k;
+    b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (r) r.press(k); b.classList.add('on'); });
+    const up = () => { if (r) r.release(k); b.classList.remove('on'); };
+    b.addEventListener('pointerup', up); b.addEventListener('pointerleave', up);
+  });
+})();
+</script>
+</body>
+</html>
