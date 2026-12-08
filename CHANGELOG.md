@@ -4,6 +4,13 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **UV-32 flasher and channel editor pages.** Radios → *UV-32 flasher* (`/flasher`) serves the WaveX fork's
+  flasher (`~/Projects/wavex-uv32`) with a version picker: local builds from `tools/build-local.sh`
+  (`builds/`, newest first) and the releases (`firmware/`). The picked image replaces the built-in one and
+  goes through the page's own checks. Radios → *UV-32 channels* (`/wavex/channels.html`) serves a local
+  copy of the WaveX channel editor (not in this repo) that takes CHIRP cross-band splits. The browser's
+  serial port needs HTTPS, so over plain http both pages link to the tunnel address. Routes in
+  `web_routes_wavex.py`; `tests/test_wavex_flasher.py` covers the listing and refuses any file outside it.
 - **Apps menu: new-tab entries.** A leading `^` on an `APP_LINKS` URL (`Globe=^http://host:4173/`)
   opens that app in a new tab, marked ↗, for apps that refuse to be framed. Other entries still open
   inside the gateway.

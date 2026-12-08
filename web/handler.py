@@ -85,7 +85,9 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     # /family/: Family Locator (proxied); its alert/summary emails link here from Gmail.
     # /tesla/: the Tesla page (proxied); its alert emails may link here.
     # /ring/: the Ring multi-camera timeline (proxied).
-    _NAVIGABLE_EXTRA = frozenset({'/config', '/family', '/family/', '/tesla', '/tesla/', '/ring', '/ring/'})
+    # /flasher: the WaveX flasher; the LAN (http) page links to the HTTPS address, a cross-site hop.
+    _NAVIGABLE_EXTRA = frozenset({'/config', '/family', '/family/', '/tesla', '/tesla/', '/ring', '/ring/', '/flasher',
+                                  '/wavex/channels', '/wavex/channels.html'})
     # Family Locator user pages: /family/v/<secret>/ is a cut-down page for a relative, opened from
     # an email link with no password. The app itself checks the secret, throttles bad ones and only
     # answers that page's own routes; /family/static/ is its public JS/CSS. These skip the gateway
@@ -341,7 +343,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     # ── Route tables ─────────────────────────────────────────────
     # Values are 'module:function' — g=web_routes_get,
     # s=web_routes_stream, p=web_routes_post, l=web_routes_loop,
-    # k=web_routes_speakers.
+    # k=web_routes_speakers, w=web_routes_wavex.
     # Modules resolve at request time (imports are cached), same as
     # the old elif chain. Lookup order: EXACT (full path) →
     # QEXACT (query string stripped) → PREFIX (ordered startswith;
@@ -396,6 +398,9 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/api/gdrive/files':      'g:handle_gdrive_files',
         '/manager/status':        'g:handle_manager_status',
         '/manager/reports':       'g:handle_manager_reports',
+        '/flasher':               'w:handle_flasher',
+        '/api/wavex/firmware':    'w:handle_firmware_list',
+        '/wavex/channels':        'w:handle_loader_redirect',
     }
     _GET_QEXACT = {
         '/config':                'g:handle_config',
@@ -407,6 +412,8 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     }
     _GET_PREFIX = (
         ('/pages/',               'g:handle_pages'),
+        ('/api/wavex/firmware/',  'w:handle_firmware_bin'),
+        ('/wavex/',               'w:handle_loader_file'),
         ('/speakers/',            'k:handle_speakers_get'),
         ('/transcription/channels', 'g:handle_transcription_channels'),
         ('/transcription/stats',  'g:handle_transcription_stats'),
@@ -441,7 +448,8 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         import web_routes_post as _rp
         import web_routes_loop as _rl
         import web_routes_speakers as _rk
-        _mods = {'g': _rg, 's': _rs, 'p': _rp, 'l': _rl, 'k': _rk}
+        import web_routes_wavex as _rw
+        _mods = {'g': _rg, 's': _rs, 'p': _rp, 'l': _rl, 'k': _rk, 'w': _rw}
         route = exact.get(self.path) or qexact.get(self.path.split('?', 1)[0])
         if route is None:
             for _pfx, _r in prefixes:
