@@ -4,6 +4,11 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Callsign table refresh works again.** Since late November the FCC's download server (Akamai) answered the
+  weekly licence-database download with 403 Forbidden when Python fetched it, while curl with the same
+  User-Agent got the file, so the table sat at its Nov 15 build. The download now uses curl (honest
+  `radio-gateway` User-Agent, one-hour limit), with urllib kept as the fallback on a box without curl.
+
 - **UV-32 simulator.** Radios → *UV-32 simulator* (`/wavex-sim?fw=<file>`) runs any version from the flasher's
   list (local builds and releases) on the WaveX emulator: the radio's screen and keys, the pins as lamps (VHF/UHF
   receive and transmit paths, speaker amplifier, RX/TX lamps, backlight, audio select, GPS and Bluetooth power, talk

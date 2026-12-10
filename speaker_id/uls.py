@@ -16,6 +16,7 @@ filed (structure alone is too weak, see callsign.py).
 """
 import io
 import os
+import shutil
 import subprocess
 import sys
 import sqlite3
@@ -33,6 +34,35 @@ except Exception:  # pragma: no cover
 URL = 'https://data.fcc.gov/download/pub/uls/complete/l_amat.zip'
 REFRESH_DAYS = 7
 CHUNK = 1 << 20
+
+
+USER_AGENT = 'radio-gateway'
+DOWNLOAD_LIMIT = 3600       # seconds, whole download
+
+
+def download(url, dest, limit=DOWNLOAD_LIMIT):
+    """Fetch url to dest. curl first: since late Nov 2026 the FCC's Akamai
+    front end answers Python's urllib with 403 while curl, with the same
+    User-Agent and headers, gets the file (the TLS handshake differs).
+    urllib stays as the fallback for a box without curl."""
+    curl = shutil.which('curl')
+    if curl:
+        r = subprocess.run([curl, '-fsS', '-L', '-A', USER_AGENT, '--connect-timeout', '60',
+                            '--max-time', str(limit), '-o', dest, url],
+                           capture_output=True, text=True, timeout=limit + 60)
+        if r.returncode != 0:
+            raise RuntimeError(f'curl exit {r.returncode}: {r.stderr.strip()[-200:]}')
+        return
+    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, 'wb') as out:
+        while True:
+            b = r.read(CHUNK)
+            if not b:
+                break
+            out.write(b)
+            if time.time() - t0 > limit:
+                raise TimeoutError('download took over an hour')
 
 
 def default_path():
@@ -216,19 +246,9 @@ class UlsLookup:
         self.state = 'downloading'
         part = self.path + '.zip.part'
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        req = urllib.request.Request(URL, headers={'User-Agent': 'radio-gateway'})
         t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=60) as r, open(part, 'wb') as out:
-                while True:
-                    b = r.read(CHUNK)
-                    if not b:
-                        break
-                    out.write(b)
-                    if time.time() - t0 > 3600:
-                        raise TimeoutError('download took over an hour')
-                    if self._stop.is_set():
-                        raise InterruptedError('stopping')
+            download(URL, part)
             self.state = 'building'
             n, active = build_from_zip(part, self.path)
         finally:
