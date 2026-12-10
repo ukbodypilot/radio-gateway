@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Fleet Manager: upstream watch.** `tools/upstream_watch.py` (daily check 20) watches the upstream projects
+  we rebuild or carry a patch for: WaveX UV-32 releases and PRs #40/#43, DipStick releases, rtl_airband
+  PR #586 and releases. A change is reported once, with what to rebuild, and the daily run emails it.
+
 - **Callsign table refresh works again.** Since late November the FCC's download server (Akamai) answered the
   weekly licence-database download with 403 Forbidden when Python fetched it, while curl with the same
   User-Agent got the file, so the table sat at its Nov 15 build. The download now uses curl (honest
