@@ -4,6 +4,16 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **KV4P: firmware 2.x support.** The KV4P link plugin now uses kv4p-ht-python 0.2.0, which detects 1.x or
+  2.x firmware (kv4p-ht v2.0.0.0+, tested against v2.1.0.0) from the radio's boot HELLO and hides the codec
+  (Opus on 1.x, 16 kHz ADPCM on 2.x) behind 48 kHz PCM. On 2.x the frequency limits come from the radio's
+  HELLO, the plugin follows a PTT release by the radio itself (TX watchdog, 200 s runaway limit), and the
+  link counters (`link_stats`) and protocol are in the plugin status.
+- **KV4P: RX pitch no longer wobbles.** The RX resampler loop was integral-only and never settled: the pitch
+  swung by about +/-4.5% over a ~10 s cycle. It now has a damping term and settles within ~10 s to +/-0.4%
+  (`tests/test_kv4p_resampler_loop.py`, which the old loop fails). On 2.x it also starts at 1.0, not the
+  1.132 tuned for 1.x firmware's audio clock.
+
 - **Fleet Manager: upstream watch.** `tools/upstream_watch.py` (daily check 20) watches the upstream projects
   we rebuild or carry a patch for: WaveX UV-32 releases and PRs #40/#43, DipStick releases, rtl_airband
   PR #586 and releases. A change is reported once, with what to rebuild, and the daily run emails it.

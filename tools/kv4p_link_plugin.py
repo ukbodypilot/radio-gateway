@@ -104,12 +104,13 @@ class KV4PPlugin(RadioPlugin):
         self._smeter_enabled = False
         self._ptt_on_state = False
 
-        self._decoder = None
-        self._encoder = None
         self._dc_remover = None
         self._dc_remover_frame = None
         self._vol_ramp = None
 
+        # 16 frames: 0.64 s of 1.x (40 ms) or 0.25 s of 2.x (15.6 ms) audio. Bigger
+        # lets a backlog build before the bus starts reading, which the
+        # resampler then plays sharp while it drains.
         self._chunk_queue = collections.deque(maxlen=16)
         self._sub_buffer = b''
         self._chunk_bytes = 4800
@@ -121,7 +122,6 @@ class KV4PPlugin(RadioPlugin):
         self.tx_audio_level = 0
         self.audio_boost = 1.0
 
-        self._tx_buf = b''
         self._processor = None
 
         # Bus compat (used by RadioPlugin base; harmless on endpoint)
@@ -223,30 +223,35 @@ class KV4PPlugin(RadioPlugin):
         while self._chunk_queue:
             self._sub_buffer += self._chunk_queue.popleft()
 
-        # Adaptive PLL: keep buffer near target
+        # Adaptive PLL: keep buffer near target. PI loop: _resample_ratio is
+        # the integral (tracks the radio's clock offset); the proportional
+        # term damps it. Integral-only never settled: it swung the ratio, and
+        # so the pitch, by about +/-4.5% with a ~10 s period (measured
+        # 2026-12-10). With the damping it settles in ~10 s to +/-0.4%.
         buf_target = self._chunk_bytes * 3
         buf_now = len(self._sub_buffer)
         buf_error = (buf_now - buf_target) / buf_target if buf_target > 0 else 0
         self._resample_ratio = max(
             0.95, min(1.25, self._resample_ratio + buf_error * 0.002))
+        ratio = max(0.95, min(1.25, self._resample_ratio + buf_error * 0.06))
 
         n_input_samples = len(self._sub_buffer) // 2
         out_samples_needed = self._chunk_bytes // 2
         input_needed = int(self._resample_pos
-                           + out_samples_needed * self._resample_ratio) + 2
+                           + out_samples_needed * ratio) + 2
         if n_input_samples < input_needed:
             self.audio_level = int(self.audio_level * 0.9)
             return None, False
 
         in_samples = np.frombuffer(self._sub_buffer, dtype=np.int16).astype(np.float32)
-        positions = self._resample_pos + np.arange(out_samples_needed) * self._resample_ratio
+        positions = self._resample_pos + np.arange(out_samples_needed) * ratio
         indices = positions.astype(np.intp)
         fracs = positions - indices
         np.clip(indices, 0, n_input_samples - 2, out=indices)
         out = in_samples[indices] * (1.0 - fracs) + in_samples[indices + 1] * fracs
 
         consumed_samples = int(positions[-1]) + 1
-        self._resample_pos = positions[-1] + self._resample_ratio - consumed_samples
+        self._resample_pos = positions[-1] + ratio - consumed_samples
         self._sub_buffer = self._sub_buffer[consumed_samples * 2:]
 
         if len(self._sub_buffer) > self._buf_max:
@@ -286,29 +291,25 @@ class KV4PPlugin(RadioPlugin):
         return pcm_data, False
 
     def put_audio(self, pcm_48k):
-        if not self._encoder or not self._radio or self.tx_muted:
+        # The library frames and encodes for whichever firmware is connected
+        # (Opus on 1.x, 16 kHz ADPCM on 2.x).
+        if not self._radio or self.tx_muted:
             return
         try:
-            frame_bytes = 1920 * 2  # 40 ms at 48 kHz mono
-            self._tx_buf += pcm_48k
-            buf = self._tx_buf
-            try:
-                self.tx_audio_level = pcm_level(pcm_48k, self.tx_audio_level)
-            except Exception:
-                log_exc()
-            while len(buf) >= frame_bytes:
-                try:
-                    opus_frame = self._encoder.encode(buf[:frame_bytes], 1920)
-                    self._radio.send_audio(opus_frame)
-                except Exception:
-                    log_exc()
-                buf = buf[frame_bytes:]
-            self._tx_buf = buf
+            self.tx_audio_level = pcm_level(pcm_48k, self.tx_audio_level)
+        except Exception:
+            log_exc()
+        try:
+            self._radio.send_pcm(pcm_48k)
         except Exception:
             log_exc()
 
     def _validate_freq(self, freq):
         lo, hi = _FREQ_RANGES.get(self._rf_module, (0, 9999))
+        # Firmware 2.x reports the module's real range in its HELLO.
+        h = getattr(self._radio, 'hello2', None)
+        if h is not None and not self._rf_module_override and h.version.max_freq > 0:
+            lo, hi = h.version.min_freq, h.version.max_freq
         if not (lo <= freq <= hi):
             return f"{freq:.4f} MHz out of range for {self._rf_module} ({lo:.0f}-{hi:.0f} MHz)"
         return None
@@ -402,6 +403,8 @@ class KV4PPlugin(RadioPlugin):
             'signal': self._signal,
             'transmitting': self._transmitting,
             'firmware_version': self._firmware_version,
+            'protocol': getattr(self._radio, 'protocol', None),
+            'link_stats': dict(getattr(self._radio, 'stats', {}) or {}),
             'rf_module': self._rf_module,
             'smeter_enabled': self._smeter_enabled,
             'audio_connected': self.server_connected,
@@ -417,11 +420,14 @@ class KV4PPlugin(RadioPlugin):
             sys.path.insert(0, os.path.expanduser('~/kv4p-ht-python'))
             from kv4p.radio import KV4PRadio
             self._radio = KV4PRadio(self._port)
-            self._radio.on_rx_audio = self._on_rx_audio
+            self._radio.on_rx_pcm = self._on_rx_pcm
             self._radio.on_smeter = self._on_smeter
             self._radio.on_phys_ptt = self._on_phys_ptt
+            self._radio.on_device_state = self._on_device_state
 
-            ver = self._radio.open(handshake_timeout=10)
+            # open() resets the ESP32 and detects 1.x or 2.x firmware from its
+            # boot HELLO; 2.x sends it only after the radio module answers.
+            ver = self._radio.open(handshake_timeout=20)
             self._connected = True
             self._serial_connected = True
 
@@ -444,6 +450,13 @@ class KV4PPlugin(RadioPlugin):
                 print(f"  [KV4P] No VERSION handshake; rf_module={self._rf_module} "
                       f"(override={self._rf_module_override!r})", flush=True)
 
+            # The adaptive resampler's 1.132 start suits 1.x firmware's audio
+            # clock. 2.x sends 16 kHz ADPCM derived from an exact 48 kHz, so
+            # start at 1.0 rather than play sharp until the loop pulls it down.
+            if getattr(self._radio, 'protocol', None) == 2:
+                self._resample_ratio = 1.0
+                self._resample_pos = 0.0
+
             for _label, _f in [('RX', self._frequency), ('TX', self._tx_frequency)]:
                 _err = self._validate_freq(_f)
                 if _err:
@@ -461,7 +474,8 @@ class KV4PPlugin(RadioPlugin):
                 self._radio.enable_smeter(True)
                 self._smeter_enabled = True
 
-            print(f"  [KV4P] Connected: fw v{self._firmware_version}, {self._rf_module}")
+            print(f"  [KV4P] Connected: fw v{self._firmware_version} "
+                  f"({self._radio.protocol}.x protocol), {self._rf_module}")
             print(f"  [KV4P] Tuned to {self._frequency:.4f} MHz")
             return True
         except Exception as e:
@@ -471,30 +485,40 @@ class KV4PPlugin(RadioPlugin):
             return False
 
     def _setup_codec(self):
+        # The codec lives in kv4p-ht-python now (Opus for 1.x firmware, ADPCM
+        # for 2.x); only the gateway-side DSP is set up here.
         try:
             sys.path.insert(0, os.path.expanduser('~/kv4p-ht-python'))
-            import opuslib
             from kv4p.audio import DCOffsetRemover, VolumeRamp
-            self._decoder = opuslib.Decoder(48000, 1)
-            self._encoder = opuslib.Encoder(48000, 1, opuslib.APPLICATION_VOIP)
             self._dc_remover_frame = DCOffsetRemover(decay_time=0.02, sample_rate=48000)
             self._dc_remover = DCOffsetRemover(decay_time=0.25, sample_rate=48000)
             self._vol_ramp = VolumeRamp(alpha=0.05, threshold=0.7)
             self.server_connected = True
-            print("  [KV4P] Opus codec + DSP initialized")
+            try:
+                import opuslib  # noqa: F401
+            except ImportError:
+                print("  [KV4P] opuslib not installed: 1.x firmware audio will not work "
+                      "(2.x firmware does not need it)")
+            print("  [KV4P] DSP initialized")
             return True
-        except ImportError:
-            print("  [KV4P] opuslib not installed — audio disabled")
-            return False
         except Exception as e:
             print(f"  [KV4P] codec init error: {e}")
             return False
 
-    def _on_rx_audio(self, opus_data):
-        if not self._decoder or not self.enabled:
+    def _on_device_state(self, ds):
+        # Firmware 2.x can release PTT itself (TX watchdog, 200 s runaway
+        # limit). The library adopts that; mirror it so the next key works.
+        radio = self._radio
+        if radio is not None and self._ptt_on_state and not radio.ptt_requested:
+            print("  [KV4P] radio released PTT itself; following it")
+            self._ptt_on_state = False
+            self._transmitting = False
+            self._status_dirty = True
+
+    def _on_rx_pcm(self, pcm):
+        if not self.enabled:
             return
         try:
-            pcm = self._decoder.decode(opus_data, 1920)
             try:
                 self.audio_level = pcm_level(pcm, self.audio_level)
             except Exception:
@@ -539,8 +563,7 @@ class KV4PPlugin(RadioPlugin):
             return {"ok": True}
         try:
             if state_on:
-                self._radio.ptt_on()
-                self._tx_buf = b''
+                self._radio.ptt_on()          # also clears the library's TX buffer
             else:
                 self._radio.ptt_off()
             self._ptt_on_state = state_on
@@ -595,18 +618,17 @@ class KV4PPlugin(RadioPlugin):
             try:
                 t = np.arange(int(48000 * duration)) / 48000.0
                 tone = (np.sin(2 * np.pi * freq * t) * 16000).astype(np.int16)
-                frame_samples = 1920
+                chunk = 2400                       # 50 ms, like the gateway's tick
                 self._set_ptt(True)
                 time.sleep(0.3)
-                for i in range(0, len(tone), frame_samples):
+                t0 = time.monotonic()
+                for n, i in enumerate(range(0, len(tone), chunk)):
                     if not self._ptt_on_state:
                         break
-                    frame = tone[i:i+frame_samples]
-                    if len(frame) < frame_samples:
-                        frame = np.pad(frame, (0, frame_samples - len(frame)))
-                    opus = self._encoder.encode(frame.tobytes(), frame_samples)
-                    self._radio.send_audio(opus)
-                    time.sleep(0.038)
+                    self._radio.send_pcm(tone[i:i + chunk].tobytes())
+                    delay = t0 + (n + 1) * chunk / 48000.0 - time.monotonic()
+                    if delay > 0:
+                        time.sleep(delay)
                 time.sleep(0.3)
                 self._set_ptt(False)
             except Exception as e:
