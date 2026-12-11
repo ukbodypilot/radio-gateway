@@ -14,6 +14,9 @@ All notable changes to Radio Gateway.
   retried a radio that had once been running: the endpoint sat disconnected until it was restarted. Now it
   keeps retrying every `reconnect_interval`, releases the port after a failed try, serialises connects with
   the web connect/reconnect actions, and reports `reconnects` / `reconnect_attempts` in its status.
+- **KV4P page: live meters.** The S-meter and audio bars reached the page up to ~11.5 s late: the endpoint
+  sent KV4P status only every 10 s (the default; the plugin set no `status_interval`) and the page polled every
+  1.5 s. Now 0.5 s each.
 - **KV4P page: squelch 0 shows as 0.** The slider was filled with `squelch || 4`, so a fully open squelch
   displayed (and looked set) as 4.
 - **KV4P: RX pitch no longer wobbles.** The RX resampler loop was integral-only and never settled: the pitch

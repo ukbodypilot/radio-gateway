@@ -276,7 +276,7 @@ function Kv4pCtrl(root, instance) {
   this._editUntil = 0;
   this._setupHandlers();
   this._poller = createPoller('/kv4pstatus?instance=' + encodeURIComponent(instance),
-                              1500, this._update.bind(this));
+                              500, this._update.bind(this));
 }
 
 Kv4pCtrl.prototype._q = function(sel) { return this.root.querySelector(sel); };
