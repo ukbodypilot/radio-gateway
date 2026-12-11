@@ -425,8 +425,10 @@ Kv4pCtrl.prototype._update = function(d) {
     }.bind(this);
     set('.kv-freq-input', parseFloat(d.frequency).toFixed(3));
     set('.kv-txfreq-input', d.tx_frequency && d.tx_frequency !== d.frequency ? parseFloat(d.tx_frequency).toFixed(3) : '0');
-    set('.kv-squelch', d.squelch || 4);
-    this._q('.kv-sq-val').textContent = d.squelch || 4;
+    // ?? not ||: squelch 0 (fully open) is a real setting, not "missing".
+    var sq = (d.squelch === undefined || d.squelch === null) ? 4 : d.squelch;
+    set('.kv-squelch', sq);
+    if (!skip(this._q('.kv-squelch'))) this._q('.kv-sq-val').textContent = sq;
     set('.kv-power', d.high_power ? 'high' : 'low');
     set('.kv-bw', (d.bandwidth === 0) ? 'narrow' : 'wide');
     set('.kv-ctcss-tx', _ctcssCode2Hz(d.ctcss_tx));
