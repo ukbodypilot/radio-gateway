@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **IC-7100: tones are read and set correctly.** TONE and T-SQL were swapped (CI-V `16 42` is TONE, `16 43` is
+  T-SQL), and tone frequencies are three BCD bytes, not two, so 100.0 Hz showed as 1.0. Found by Brandon Barclay
+  (AK6MJ) in ic7100-remote, which shares this code.
 - **KV4P: firmware 2.x support.** The KV4P link plugin now uses kv4p-ht-python 0.2.0, which detects 1.x or
   2.x firmware (kv4p-ht v2.0.0.0+, tested against v2.1.0.0) from the radio's boot HELLO and hides the codec
   (Opus on 1.x, 16 kHz ADPCM on 2.x) behind 48 kHz PCM. On 2.x the frequency limits come from the radio's

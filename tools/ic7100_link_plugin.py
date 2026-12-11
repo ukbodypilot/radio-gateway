@@ -124,19 +124,20 @@ def _bcd_to_freq(data: bytes) -> int:
 
 
 def _tone_to_bcd(hz: float) -> bytes:
-    """Encode CTCSS tone (Hz) as 2-byte BCD (tenths of Hz, e.g. 88.5→0x08,0x85)."""
+    """Encode CTCSS tone (Hz) as the radio's 3-byte BCD: a zero byte, then tenths
+    of Hz (127.3 → 00 12 73). 1B 00 / 1B 01 take and return this layout."""
     tenths = round(hz * 10)
     d3 = tenths // 1000
     d2 = (tenths % 1000) // 100
     d1 = (tenths % 100) // 10
     d0 = tenths % 10
-    return bytes([(d3 << 4) | d2, (d1 << 4) | d0])
+    return bytes([0x00, (d3 << 4) | d2, (d1 << 4) | d0])
 
 
 def _bcd_to_tone(data: bytes) -> float:
-    """Decode 2-byte BCD tone to Hz."""
-    hi = (data[0] >> 4) * 1000 + (data[0] & 0x0f) * 100
-    lo = (data[1] >> 4) * 10  + (data[1] & 0x0f)
+    """Decode the radio's 3-byte BCD tone (see _tone_to_bcd) to Hz."""
+    hi = (data[1] >> 4) * 1000 + (data[1] & 0x0f) * 100
+    lo = (data[2] >> 4) * 10  + (data[2] & 0x0f)
     return (hi + lo) / 10.0
 
 
@@ -573,22 +574,22 @@ class CIVController:
         """Read full CTCSS state. Returns (tx_hz, rx_hz, tx_on, rx_on) or None."""
         # TX tone frequency (0x1B 0x00)
         r_tx = self._transact(self._build_frame(0x1b, subcmd=0x00))
-        if r_tx and len(r_tx) >= 4 and r_tx[0] == 0x1b and r_tx[1] == 0x00:
-            self.ctcss_tx_hz = _bcd_to_tone(r_tx[2:4])
+        if r_tx and len(r_tx) >= 5 and r_tx[0] == 0x1b and r_tx[1] == 0x00:
+            self.ctcss_tx_hz = _bcd_to_tone(r_tx[2:5])
 
         # RX tone squelch frequency (0x1B 0x01)
         r_rx = self._transact(self._build_frame(0x1b, subcmd=0x01))
-        if r_rx and len(r_rx) >= 4 and r_rx[0] == 0x1b and r_rx[1] == 0x01:
-            self.ctcss_rx_hz = _bcd_to_tone(r_rx[2:4])
+        if r_rx and len(r_rx) >= 5 and r_rx[0] == 0x1b and r_rx[1] == 0x01:
+            self.ctcss_rx_hz = _bcd_to_tone(r_rx[2:5])
 
-        # TX tone encode enable (0x16 0x43)
-        r_ton = self._transact(self._build_frame(0x16, subcmd=0x43))
-        if r_ton and len(r_ton) >= 3 and r_ton[0] == 0x16 and r_ton[1] == 0x43:
+        # TX tone encode enable: TONE on the radio's display (0x16 0x42)
+        r_ton = self._transact(self._build_frame(0x16, subcmd=0x42))
+        if r_ton and len(r_ton) >= 3 and r_ton[0] == 0x16 and r_ton[1] == 0x42:
             self.ctcss_tx_on = bool(r_ton[2])
 
-        # RX tone squelch enable (0x16 0x42)
-        r_tsq = self._transact(self._build_frame(0x16, subcmd=0x42))
-        if r_tsq and len(r_tsq) >= 3 and r_tsq[0] == 0x16 and r_tsq[1] == 0x42:
+        # RX tone squelch enable: T-SQL on the radio's display (0x16 0x43)
+        r_tsq = self._transact(self._build_frame(0x16, subcmd=0x43))
+        if r_tsq and len(r_tsq) >= 3 and r_tsq[0] == 0x16 and r_tsq[1] == 0x43:
             self.ctcss_rx_on = bool(r_tsq[2])
 
         return (self.ctcss_tx_hz, self.ctcss_rx_hz,
@@ -614,14 +615,14 @@ class CIVController:
                 ok = False
         if tx_on is not None:
             r = self._transact(self._build_frame(
-                0x16, subcmd=0x43, data=bytes([0x01 if tx_on else 0x00])))
+                0x16, subcmd=0x42, data=bytes([0x01 if tx_on else 0x00])))
             if r and r[0:1] == _OK:
                 self.ctcss_tx_on = tx_on
             else:
                 ok = False
         if rx_on is not None:
             r = self._transact(self._build_frame(
-                0x16, subcmd=0x42, data=bytes([0x01 if rx_on else 0x00])))
+                0x16, subcmd=0x43, data=bytes([0x01 if rx_on else 0x00])))
             if r and r[0:1] == _OK:
                 self.ctcss_rx_on = rx_on
             else:

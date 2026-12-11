@@ -277,11 +277,11 @@ class CIVSimulator:
                 elif sub == 0x4a:
                     return self._make_resp(bytes([0x16, 0x4a,
                                                   0x01 if self.dtcs_on else 0x00]))
-                elif sub == 0x42:
-                    return self._make_resp(bytes([0x16, 0x42,
-                                                  0x01 if self.ctcss_rx_on else 0x00]))
                 elif sub == 0x43:
                     return self._make_resp(bytes([0x16, 0x43,
+                                                  0x01 if self.ctcss_rx_on else 0x00]))
+                elif sub == 0x42:
+                    return self._make_resp(bytes([0x16, 0x42,
                                                   0x01 if self.ctcss_tx_on else 0x00]))
             elif len(payload) == 2:  # write
                 if sub == 0x02:
@@ -299,10 +299,10 @@ class CIVSimulator:
                 elif sub == 0x4a:
                     self.dtcs_on = bool(payload[1])
                     return self._ok()
-                elif sub == 0x42:
+                elif sub == 0x43:
                     self.ctcss_rx_on = bool(payload[1])
                     return self._ok()
-                elif sub == 0x43:
+                elif sub == 0x42:
                     self.ctcss_tx_on = bool(payload[1])
                     return self._ok()
 
@@ -325,8 +325,8 @@ class CIVSimulator:
                 elif sub == 0x01:
                     return self._make_resp(
                         bytes([0x1b, 0x01]) + _tone_to_bcd(self.ctcss_rx_hz))
-            elif len(payload) >= 3:  # tone write
-                hz = _bcd_to_tone(payload[1:3])
+            elif len(payload) == 4:  # tone write: 3 BCD bytes, 00 hh ll
+                hz = _bcd_to_tone(payload[1:4])
                 if sub == 0x00:
                     self.ctcss_tx_hz = hz
                 elif sub == 0x01:
@@ -508,8 +508,14 @@ class TestBCDHelpers(unittest.TestCase):
 
     def test_tone_885(self):
         bcd = _tone_to_bcd(88.5)
-        self.assertEqual(len(bcd), 2)
+        self.assertEqual(bcd, b'\x00\x08\x85')
         self.assertAlmostEqual(_bcd_to_tone(bcd), 88.5, places=1)
+
+    def test_tone_wire_format(self):
+        # Pinned to what the radio really sends, not to our own encoder:
+        # 127.3 Hz is 00 12 73, 100.0 Hz is 00 10 00.
+        self.assertEqual(_tone_to_bcd(127.3), b'\x00\x12\x73')
+        self.assertAlmostEqual(_bcd_to_tone(b'\x00\x10\x00'), 100.0, places=1)
 
     def test_tone_1000(self):
         # 100.0 Hz
@@ -605,6 +611,17 @@ class TestCIVController(unittest.TestCase):
         self.assertTrue(ok)
         self.assertTrue(self.sim.ctcss_rx_on)
         self.assertTrue(self.ctrl.ctcss_rx_on)
+
+    def test_tone_is_42_and_tsql_is_43(self):
+        # These were swapped until 2026-12-11; the simulator was swapped with
+        # them, so only the raw bytes catch it.
+        sent = []
+        real = self.ctrl._transact
+        self.ctrl._transact = lambda f, *a, **k: (sent.append(bytes(f)), real(f, *a, **k))[1]
+        self.ctrl.set_ctcss(tx_on=True)
+        self.ctrl.set_ctcss(rx_on=True)
+        self.assertIn(bytes([0x16, 0x42, 0x01]), sent[0])
+        self.assertIn(bytes([0x16, 0x43, 0x01]), sent[1])
 
     def test_ctcss_full_set(self):
         ok = self.ctrl.set_ctcss(
