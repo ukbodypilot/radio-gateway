@@ -9,6 +9,11 @@ All notable changes to Radio Gateway.
   (Opus on 1.x, 16 kHz ADPCM on 2.x) behind 48 kHz PCM. On 2.x the frequency limits come from the radio's
   HELLO, the plugin follows a PTT release by the radio itself (TX watchdog, 200 s runaway limit), and the
   link counters (`link_stats`) and protocol are in the plugin status.
+- **KV4P: the endpoint retries a failed first connect.** If the radio was unplugged or its port missing when
+  the endpoint started, `setup()` returned False, which `link_endpoint` reads as "ready", and the poll loop only
+  retried a radio that had once been running: the endpoint sat disconnected until it was restarted. Now it
+  keeps retrying every `reconnect_interval`, releases the port after a failed try, serialises connects with
+  the web connect/reconnect actions, and reports `reconnects` / `reconnect_attempts` in its status.
 - **KV4P: RX pitch no longer wobbles.** The RX resampler loop was integral-only and never settled: the pitch
   swung by about +/-4.5% over a ~10 s cycle. It now has a damping term and settles within ~10 s to +/-0.4%
   (`tests/test_kv4p_resampler_loop.py`, which the old loop fails). On 2.x it also starts at 1.0, not the

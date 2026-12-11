@@ -84,8 +84,11 @@ class KV4PPlugin(RadioPlugin):
 
         self._radio = None
         self._connected = False
+        self._reconnects = 0          # successful reconnects since start
+        self._reconnect_attempts = 0  # failed tries in the current outage
         self._serial_connected = False
         self._lock = threading.Lock()
+        self._connect_lock = threading.Lock()
         self._stop = False
         self._poll_thread = None
 
@@ -197,8 +200,11 @@ class KV4PPlugin(RadioPlugin):
 
         if not self._setup_codec():
             return False
+        # A failed first connect (radio unplugged, port missing, cold SA818)
+        # must not end the endpoint: the poll loop keeps retrying.
         if not self._connect_radio():
-            return False
+            print("  [KV4P] first connect failed; retrying in the background",
+                  flush=True)
         self._start_polling()
         return True
 
@@ -404,6 +410,8 @@ class KV4PPlugin(RadioPlugin):
             'transmitting': self._transmitting,
             'firmware_version': self._firmware_version,
             'protocol': getattr(self._radio, 'protocol', None),
+            'reconnects': self._reconnects,
+            'reconnect_attempts': self._reconnect_attempts,
             'link_stats': dict(getattr(self._radio, 'stats', {}) or {}),
             'rf_module': self._rf_module,
             'smeter_enabled': self._smeter_enabled,
@@ -416,6 +424,12 @@ class KV4PPlugin(RadioPlugin):
     # ── Radio internals ─────────────────────────────────────────────
 
     def _connect_radio(self):
+        # One connect at a time: the poll loop and the web connect/reconnect
+        # actions can both get here.
+        with self._connect_lock:
+            return self._connect_radio_locked()
+
+    def _connect_radio_locked(self):
         try:
             sys.path.insert(0, os.path.expanduser('~/kv4p-ht-python'))
             from kv4p.radio import KV4PRadio
@@ -482,6 +496,12 @@ class KV4PPlugin(RadioPlugin):
             print(f"  [KV4P] connect error: {e}")
             self._connected = False
             self._serial_connected = False
+            # Release the port, or every retry fails on our own open handle.
+            if self._radio is not None:
+                try:
+                    self._radio.close()
+                except Exception:
+                    pass
             return False
 
     def _setup_codec(self):
@@ -586,16 +606,26 @@ class KV4PPlugin(RadioPlugin):
                 if self._stop:
                     return
                 time.sleep(0.1)
-            if self._radio and not self._radio._running:
-                print("\n[KV4P] Radio connection lost, attempting reconnect...")
+            lost = self._radio is not None and not self._radio._running
+            if lost or not self._connected:
+                if lost and self._connected:
+                    print("\n[KV4P] Radio connection lost, attempting reconnect...")
                 self._connected = False
                 self._serial_connected = False
-                try:
-                    self._radio.close()
-                except Exception:
-                    pass
+                if self._radio is not None:
+                    try:
+                        self._radio.close()
+                    except Exception:
+                        pass
                 time.sleep(reconnect_interval)
-                self._connect_radio()
+                if self._stop:
+                    return
+                self._reconnect_attempts += 1
+                if self._connect_radio():
+                    print(f"  [KV4P] reconnected after "
+                          f"{self._reconnect_attempts} attempt(s)", flush=True)
+                    self._reconnects += 1
+                    self._reconnect_attempts = 0
 
     def _sync_processor(self):
         if not self._processor or not self._config:

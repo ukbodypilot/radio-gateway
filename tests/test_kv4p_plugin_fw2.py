@@ -73,4 +73,25 @@ check('link counters exported in status', st.get('tx_frames', 0) > 100 and st.ge
 
 pl.teardown()
 dev.close()
+
+# The radio is missing when the endpoint starts (unplugged, or its udev
+# symlink not there yet). setup() must not give up: link_endpoint treats a
+# False return as "ready" and never retries, so the endpoint sat dead.
+import tempfile
+link = os.path.join(tempfile.mkdtemp(), 'kv4p-late')
+pl = KV4PPlugin()
+ok = pl.setup({'port': link, 'default_freq': 146.52, 'reconnect_interval': 0.1,
+               'proc_enable_hpf': False})
+check('setup with the radio missing still starts the endpoint', ok and not pl._connected)
+# The real radio boots (and sends its HELLO) after open() resets it; a pty
+# can't be reset, so the fake holds its HELLO until the next retry has opened.
+check('first attempt failed and is counted', wait(lambda: pl.get_status()['reconnect_attempts'] >= 1, 10))
+dev = FakeV2(hello_delay=4.0)
+os.symlink(dev.port, link)
+check('connects once the port appears', wait(lambda: pl.get_status()['reconnects'] == 1, 30), str(pl.get_status().get('reconnect_attempts')))
+st = pl.get_status()
+check('reconnect counted in status', st['reconnects'] == 1 and st['reconnect_attempts'] == 0, f"{st['reconnects']}/{st['reconnect_attempts']}")
+check('retuned after the late connect', wait(lambda: abs(dev.desired.freq_rx - 146.52) < 1e-3))
+pl.teardown()
+dev.close()
 print('FAILED' if failed else 'OK'); sys.exit(1 if failed else 0)
