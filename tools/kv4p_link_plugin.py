@@ -123,7 +123,7 @@ class KV4PPlugin(RadioPlugin):
         self.server_connected = False
         # Live meters (S-meter, RX/TX audio level) ride on the status: the
         # endpoint default of 10 s left the /kv4p bars ~10 s stale.
-        self.status_interval = 0.5
+        self.status_interval = 0.25
         self.audio_level = 0
         self.tx_audio_level = 0
         self.audio_boost = 1.0
