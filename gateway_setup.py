@@ -98,8 +98,6 @@ def setup_th9800(gw):
     else:
         gw.radio_source = None
 
-    gw.stream_age = time.time()
-
 
 # ── Phase 3: Playback sources (speaker, file, loop) ────────────────────────
 
@@ -346,7 +344,7 @@ def setup_announce_input(gw):
         gw.announce_input_source = NetworkAnnouncementSource(gw.config, gw)
         if gw.announce_input_source.setup_audio():
             print(f"✓ Announcement input (ANNIN) initialized (routing managed by BusManager)")
-            if not gw.aioc_available:
+            if not gw.aioc_available and str(gw.config.PTT_METHOD).lower() == 'aioc':
                 print("  ⚠ No AIOC — PTT will not activate (audio discarded)")
         else:
             print("⚠ Warning: Could not initialize announcement input")
@@ -1014,6 +1012,10 @@ def setup_cat_connect(gw):
     via the cat_client's socket to reach the radio over the network bridge.
     """
     if not gw.cat_client:
+        return
+    if not gw.cat_client.connected:
+        print("  CAT server not reachable yet: it keeps trying, and opens the radio's "
+              "serial port when it answers")
         return
     print("Connecting TH-9800 serial...")
     try:

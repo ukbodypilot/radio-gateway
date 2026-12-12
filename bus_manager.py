@@ -793,12 +793,23 @@ class BusManager:
         for _ep, _until in list(self._sink_ptt_hold.items()):
             if gw._link_ptt_active.get(_ep, False):
                 try:
-                    gw.link_server.send_command_to(
-                        _ep, {"cmd": "ptt", "state": False})
-                    gw._link_ptt_active[_ep] = False
+                    self._auto_ptt(_ep, False)
                 except Exception:
                     log_exc()
             self._sink_ptt_hold[_ep] = 0
+
+    def _auto_ptt(self, ep, state, force=False):
+        """Key or release a link endpoint for a bus whose audio feeds it.
+
+        Releases leave a radio alone that an operator is also keying, unless
+        *force* (the safety timeout).
+        """
+        srv = self.gateway.link_server
+        cmd = {'cmd': 'ptt', 'state': state}
+        if not force:
+            cmd['owner'] = 'bus:auto'
+        srv.send_command_to(ep, cmd)
+        self.gateway._link_ptt_active[ep] = bool(srv.ptt_holders(ep))
 
     def update_radio_reference(self, source_id):
         """Hot-swap a bus's radio reference when a link endpoint reconnects.
@@ -1735,9 +1746,7 @@ class BusManager:
             for _ptt_ep in list(self._sink_ptt_pending):
                 if self._sink_ptt_pending.pop(_ptt_ep, False):
                     try:
-                        gw.link_server.send_command_to(
-                            _ptt_ep, {"cmd": "ptt", "state": True})
-                        gw._link_ptt_active[_ptt_ep] = True
+                        self._auto_ptt(_ptt_ep, True)
                     except Exception:
                         log_exc()
             _PTT_SAFETY_TIMEOUT = 180.0
@@ -1750,9 +1759,7 @@ class BusManager:
                         if gw._link_ptt_active.get(_ptt_ep, False):
                             print(f"  [BusManager] PTT safety timeout on {_ptt_ep} — forcing unkey")
                             try:
-                                gw.link_server.send_command_to(
-                                    _ptt_ep, {"cmd": "ptt", "state": False})
-                                gw._link_ptt_active[_ptt_ep] = False
+                                self._auto_ptt(_ptt_ep, False, force=True)
                             except Exception:
                                 log_exc()
                         self._sink_ptt_hold[_ptt_ep] = 0
@@ -1762,9 +1769,7 @@ class BusManager:
                     if _ptt_until > 0 and _now_ptt > _ptt_until:
                         if gw._link_ptt_active.get(_ptt_ep, False):
                             try:
-                                gw.link_server.send_command_to(
-                                    _ptt_ep, {"cmd": "ptt", "state": False})
-                                gw._link_ptt_active[_ptt_ep] = False
+                                self._auto_ptt(_ptt_ep, False)
                             except Exception:
                                 log_exc()
                         self._sink_ptt_hold[_ptt_ep] = 0

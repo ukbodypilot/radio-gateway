@@ -57,8 +57,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _CertsMixin):
         # Radio
         'AIOC_VID': 'hex USB vendor ID',
         'AIOC_PID': 'hex USB product ID',
-        'AIOC_INPUT_DEVICE': '-1 = auto-detect',
-        'AIOC_OUTPUT_DEVICE': '-1 = auto-detect',
         # Audio
         'AUDIO_RATE': 'Hz (samples/sec)',
         'AUDIO_CHUNK_SIZE': 'samples (rate ÷ 20 = 50ms)',

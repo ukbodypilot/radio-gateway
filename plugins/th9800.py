@@ -13,6 +13,7 @@ See docs/mixer-v2-design.md for architecture.
 """
 
 from log_util import log_exc
+import collections
 import glob
 import os
 import struct
@@ -142,6 +143,8 @@ class TH9800Plugin:
     _guard_stop = False
     _guard_thread = None
     _radio_poll_at = 0.0
+    _ptt_holds = None
+    _failure_logged_at = 0.0
 
     def __init__(self):
         self._config = None
@@ -242,9 +245,16 @@ class TH9800Plugin:
         self._init_aioc()
 
         # Initialize PyAudio and audio streams (simple blocking reader, no callback)
-        if not self._init_audio_streams():
-            print("  TH-9800: audio stream init failed")
-            return False
+        have_audio = self._init_audio_streams()
+        if not have_audio:
+            if not getattr(config, 'ENABLE_CAT_CONTROL', False):
+                print("  TH-9800: audio stream init failed")
+                return False
+            # There is a radio, just no AIOC yet. Run without it: CAT works,
+            # keying is refused, and audio opens when the AIOC turns up.
+            print("  TH-9800: no AIOC audio yet -- starting with CAT only")
+            self._start_tx_writer(_NoStream())
+            self._tx_reopen = True
 
         # Start RX reader thread
         # Small queue (3 chunks = 150ms) keeps latency tight.
@@ -262,7 +272,7 @@ class TH9800Plugin:
         self._init_relays()
 
         self._aioc_id = self._aioc_usb_id()
-        self._aioc_watch = self._aioc_id is not None
+        self._aioc_watch = self._aioc_id is not None or not have_audio
         self._guard_wake = threading.Event()
         self._guard_thread = threading.Thread(target=self._ptt_guard_loop,
                                               daemon=True, name="TH9800-ptt-guard")
@@ -400,6 +410,12 @@ class TH9800Plugin:
             if getattr(self._config, 'VERBOSE_LOGGING', False):
                 print(f"  [TH-9800] TX write error: {e}")
 
+    def _start_tx_writer(self, stream):
+        self._output_stream = stream
+        self._tx_queue = collections.deque(maxlen=16)
+        self._tx_thread = threading.Thread(target=self._tx_writer_loop, daemon=True, name="TH9800-tx")
+        self._tx_thread.start()
+
     def _tx_writer_loop(self):
         """Dedicated thread for writing TX audio to AIOC output stream.
 
@@ -470,14 +486,14 @@ class TH9800Plugin:
         print(f"  [TH-9800] TX audio reopened on hw:{card},0")
 
     def execute(self, cmd):
-        """Handle commands: ptt, mute, status, power_relay, cat_cmd."""
+        """Handle commands: ptt, mute, status, power_relay."""
         if not isinstance(cmd, dict):
             return {"ok": False, "error": "invalid command"}
         action = cmd.get('cmd', '')
 
         if action == 'ptt':
             state = bool(cmd.get('state', False))
-            ok = self._set_ptt(state)
+            ok = self._set_ptt(state, owner=cmd.get('owner'))
             if ok is False:
                 return {"ok": False, "ptt": self._ptt_active,
                         "error": self._ptt_last_error or 'PTT not confirmed'}
@@ -489,12 +505,6 @@ class TH9800Plugin:
             return {"ok": True, "status": self.get_status()}
         elif action == 'power_relay':
             return self._pulse_power_relay()
-        elif action == 'cat_cmd':
-            cat_cmd = cmd.get('command', '')
-            if self._cat_client:
-                resp = self._cat_client.send_command(cat_cmd)
-                return {"ok": True, "response": resp}
-            return {"ok": False, "error": "CAT not connected"}
         return {"ok": False, "error": f"unknown command: {action}"}
 
     def get_status(self):
@@ -527,7 +537,7 @@ class TH9800Plugin:
             'tx_write_errors': self._tx_write_errors,
         }
         if self._cat_client:
-            d['cat_connected'] = self._cat_client._sock is not None
+            d['cat_connected'] = self._cat_client.connected
             d['cat_serial'] = getattr(self._cat_client, '_serial_connected', False)
             try:
                 d.update(self._cat_client.get_radio_state())
@@ -557,6 +567,7 @@ class TH9800Plugin:
         else:
             state = 'elsewhere' if radio else 'idle'
         return {'on': self.ptt_active, 'radio': radio, 'state': state,
+                'by': self._holds().holders('th9800'),
                 'error': self._ptt_last_error}
 
     def ptt_on(self):
@@ -655,11 +666,7 @@ class TH9800Plugin:
                 output=True, output_device_index=output_idx,
                 frames_per_buffer=chunk)
 
-            # Start non-blocking TX writer thread
-            import collections as _col
-            self._tx_queue = _col.deque(maxlen=16)
-            self._tx_thread = threading.Thread(target=self._tx_writer_loop, daemon=True, name="TH9800-tx")
-            self._tx_thread.start()
+            self._start_tx_writer(self._output_stream)
 
             # Input stream opened by reader thread — not here
             print(f"  TH-9800: Audio output opened (device {output_idx})")
@@ -684,15 +691,19 @@ class TH9800Plugin:
         rate = self._config.AUDIO_RATE
         channels = self._config.AUDIO_CHANNELS
         name_match = str(getattr(self._config, 'AIOC_DEVICE_NAME', 'All-In-One')).lower()
+        _missing = False
 
         while self._rx_running:
             # ── Phase 1: Find ALSA device and start arecord ──
             proc = None
             alsa_card = self._find_alsa_card(name_match)
             if alsa_card is None:
-                print("  [TH9800-RX] AIOC not found in /proc/asound/cards — retrying in 5s")
+                if not _missing:
+                    _missing = True
+                    print("  [TH9800-RX] AIOC not found in /proc/asound/cards — checking every 5s")
                 time.sleep(5)
                 continue
+            _missing = False
 
             alsa_dev = f"hw:{alsa_card},0"
             try:
@@ -864,11 +875,11 @@ class TH9800Plugin:
             verbose = getattr(self._config, 'VERBOSE_LOGGING', False)
             self._cat_client = RadioCATClient(host, port, password, verbose=verbose)
             if self._cat_client.connect():
-                self._cat_client.start_background_drain()
                 print(f"  TH-9800: CAT connected ({host}:{port})")
             else:
-                print(f"  TH-9800: CAT connection failed")
-                self._cat_client = None
+                print(f"  TH-9800: CAT connection failed -- will keep trying")
+                self._cat_client.retry_in_background()
+            self._cat_client.start_background_drain()
         except Exception as e:
             print(f"  TH-9800: CAT error: {e}")
             self._cat_client = None
@@ -925,7 +936,7 @@ class TH9800Plugin:
         self._set_ptt(False, _from_tot=_from_tot)
         self._ptt_last_error = f'unkeyed: {why}'
         gw = self._gateway
-        if gw is not None and str(getattr(gw.config, 'TX_RADIO', 'th9800')).lower() == 'th9800':
+        if gw is not None and (getattr(gw, '_ptt_radio', None) or 'th9800') == 'th9800':
             # Otherwise the manual-PTT key still thinks it is on and the next
             # press "releases" a radio that is already released.
             gw.ptt_active = False
@@ -936,8 +947,18 @@ class TH9800Plugin:
             except Exception:
                 log_exc()
 
-    def _set_ptt(self, state_on, _from_tot=False):
+    def _holds(self):
+        if self._ptt_holds is None:
+            from gateway_link import PttHolds
+            self._ptt_holds = PttHolds()
+        return self._ptt_holds
+
+    def _set_ptt(self, state_on, _from_tot=False, owner=None):
         """Key/unkey using configured PTT method.
+
+        *owner* names a bus. Its release leaves the radio keyed while an
+        operator or another bus is holding; a release with no owner (a person,
+        the time-out, a fault) always unkeys. See PttHolds.
 
         Serialised on _ptt_lock: the check-then-act on _ptt_active plus the
         multi-step AIOC sequence must not interleave between the several
@@ -957,6 +978,9 @@ class TH9800Plugin:
                 if _tot is not None and not _tot.allow_key('th9800'):
                     self._ptt_last_error = 'locked after the time-out: release, then key again'
                     return False  # timed out and still held: stay unkeyed
+                self._holds().key('th9800', owner)
+            elif not self._holds().release('th9800', owner):
+                return True
             # Skip the no-op only when the state we are already in actually
             # REACHED the radio. After a failure, repeating the same request
             # must retry rather than return "already there" -- that guard is
@@ -1134,10 +1158,23 @@ class TH9800Plugin:
 
     def _ptt_via_relay(self, state_on):
         """PTT via CH340 USB relay."""
-        if self._relay_ptt:
-            if self._relay_ptt.set_state(state_on) is False:
-                self._note_ptt_failure(state_on, 'PTT relay did not answer')
-                return False
+        if not self._relay_ptt:
+            return None
+        # The relay keys through the front panel, like the AIOC does, so the
+        # serial line has to be in Radio Controlled for the duration.
+        if state_on and self._cat_client:
+            self._cat_client._pause_drain()
+            try:
+                self._cat_client.set_rts(False)
+            except Exception as e:
+                print(f"  [TH-9800] RTS switch failed: {e}")
+        ok = self._relay_ptt.set_state(state_on)
+        if not state_on or ok is False:
+            self._restore_cat_rts()
+        if ok is False:
+            self._note_ptt_failure(state_on, 'PTT relay did not answer')
+            return False
+        return None
 
     def _ptt_via_software(self, state_on):
         """PTT via CAT TCP !ptt command. Returns True only if the radio agreed.
@@ -1190,7 +1227,10 @@ class TH9800Plugin:
         """Record and log a PTT that did not reach the radio."""
         self._ptt_failures += 1
         error = f"{'key' if state_on else 'unkey'}: {why}"
-        if error != self._ptt_last_error or state_on or self._retry_n < 3:
+        # A bus retries a failed key every second; say it once, then now and then.
+        now = time.monotonic()
+        if error != self._ptt_last_error or now - self._failure_logged_at > 15:
+            self._failure_logged_at = now
             print(f"  [TH-9800] PTT {'ON' if state_on else 'OFF'} FAILED — {why} "
                   f"(failures={self._ptt_failures})")
         self._ptt_last_error = error
@@ -1207,8 +1247,6 @@ class TH9800Plugin:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    # _restart_audio_input removed — stream lifecycle is fully owned by _rx_reader_loop
-
     # -- Internal: processing sync --
 
     def _sync_processor(self):
@@ -1220,8 +1258,8 @@ class TH9800Plugin:
         p.gate_threshold = getattr(self._config, 'NOISE_GATE_THRESHOLD', -50)
         p.gate_attack = getattr(self._config, 'NOISE_GATE_ATTACK', 0.01)
         p.gate_release = getattr(self._config, 'NOISE_GATE_RELEASE', 0.1)
-        p.enable_hpf = getattr(self._config, 'ENABLE_HIGHPASS', True)
-        p.hpf_cutoff = getattr(self._config, 'HIGHPASS_CUTOFF', 300)
-        p.enable_lpf = getattr(self._config, 'ENABLE_LOWPASS', False)
-        p.lpf_cutoff = getattr(self._config, 'LOWPASS_CUTOFF', 3000)
+        p.enable_hpf = getattr(self._config, 'ENABLE_HIGHPASS_FILTER', True)
+        p.hpf_cutoff = getattr(self._config, 'HIGHPASS_CUTOFF_FREQ', 300)
+        p.enable_lpf = getattr(self._config, 'ENABLE_LOWPASS_FILTER', False)
+        p.lpf_cutoff = getattr(self._config, 'LOWPASS_CUTOFF_FREQ', 3000)
 

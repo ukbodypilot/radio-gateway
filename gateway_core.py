@@ -181,12 +181,11 @@ from core.setup_audio_mumble import _SetupAudioMumbleMixin
 from core.mumble_io import _MumbleIOMixin
 from core.transmit import _TransmitMixin
 from core.stream import _StreamMixin
-from core.audio_restart import _AudioRestartMixin
 from core.monitor import _MonitorMixin
 from core.lifecycle import _LifecycleMixin
 
 
-class RadioGateway(_LifecycleMixin, _MonitorMixin, _AudioRestartMixin,
+class RadioGateway(_LifecycleMixin, _MonitorMixin,
                    _TransmitMixin, _StreamMixin,
                    _MumbleIOMixin, _SetupAudioMumbleMixin, _USBAudioMixin,
                    _PTTMixin, _AudioProcMixin):
@@ -211,7 +210,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin, _AudioRestartMixin,
         self.last_rx_audio_time = 0  # When we last received audio
 
         self.last_stream_error = "None"
-        self.restarting_stream = False  # Flag to prevent read during restart
         self.mumble_buffer_full_count = 0  # Track buffer full warnings
         self.last_buffer_clear = 0  # Last time we cleared the buffer
         
@@ -229,7 +227,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin, _AudioRestartMixin,
         
         # Stream health monitoring
         self.last_successful_read = time.time()
-        self.stream_age = 0  # How long current stream has been alive
         
         # Mute controls (keyboard toggle)
         self.tx_muted = False  # Mute Mumble → Radio (press 't')

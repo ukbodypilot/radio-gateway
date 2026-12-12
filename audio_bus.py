@@ -183,10 +183,14 @@ def apply_fade_out(pcm):
 # transitions coalesce safely.
 
 def _apply_ptt_to_radio(radio, state, label='bus'):
-    """Apply one PTT state to one radio. Called only from a _PttWorker."""
+    """Apply one PTT state to one radio. Called only from a _PttWorker.
+
+    False means the radio refused or failed. A radio that can't tell counts
+    as done.
+    """
     try:
         if radio is None:
-            return
+            return True
         # Link endpoints in data mode have handed their sound card to
         # direwolf — switch back to audio before keying or TX is silent.
         if state and hasattr(radio, 'endpoint_name'):
@@ -199,34 +203,43 @@ def _apply_ptt_to_radio(radio, state, label='bus'):
                 radio.execute({'cmd': 'mode', 'args': 'audio'})
                 time.sleep(0.5)  # let mode switch settle
         if hasattr(radio, 'execute'):
-            radio.execute({'cmd': 'ptt', 'state': state})
-        elif state and hasattr(radio, 'ptt_on'):
+            # The owner lets a radio that an operator is also keying stay
+            # keyed when this bus lets go (see PttHolds).
+            r = radio.execute({'cmd': 'ptt', 'state': state, 'owner': f'bus:{label}'})
+            return not (isinstance(r, dict) and r.get('ok') is False)
+        if state and hasattr(radio, 'ptt_on'):
             radio.ptt_on()
         elif not state and hasattr(radio, 'ptt_off'):
             radio.ptt_off()
+        return True
     except Exception as e:
         print(f"  [PTT:{label}] error on {type(radio).__name__}: {e}")
+        return False
 
 
 class _PttWorker:
     """Serialised off-tick PTT applier for one radio (or one fan-out group).
 
-    request() never blocks the caller. `applied` reports the state actually
-    pushed to hardware, which lags the request by however long the radio
-    takes to key — callers gate TX audio on it so nothing is transmitted
-    into an unkeyed radio.
+    request() never blocks the caller. `applied` is True only once a radio has
+    accepted the key, which lags the request by however long that takes —
+    callers gate TX audio on it so nothing is transmitted into an unkeyed
+    radio. A key-up that fails is retried every RETRY seconds for as long as
+    the bus still wants it.
     """
 
-    def __init__(self, label, radios_fn=None, apply_fn=None):
+    RETRY = 1.0
+
+    def __init__(self, label, radios_fn):
         self.label = label
-        # Either fan out to radio objects, or call a single apply function
-        # (the gateway's set_ptt_state, which does its own dispatch).
         self._radios_fn = radios_fn   # callable -> iterable of radio objects
-        self._apply_fn = apply_fn     # callable(state) -> None
         self._desired = False
+        self._sent = None             # last state sent to the radios
         self._applied = None          # None = nothing applied yet
+        self._failed = []             # radios that did not take the key
+        self._retry_at = 0.0
         self._thread = None
         self._running = False
+        self._closed = False
         self._evt = threading.Event()
 
     @property
@@ -236,6 +249,8 @@ class _PttWorker:
 
     def request(self, state):
         """Ask for a PTT state; applied off-tick, latest request wins."""
+        if self._closed:
+            return      # a straggling tick must not key a bus that is gone
         self._desired = bool(state)
         if self._thread is None or not self._thread.is_alive():
             self._running = True
@@ -244,40 +259,54 @@ class _PttWorker:
             self._thread.start()
         self._evt.set()
 
-    def shutdown(self, unkey=True, timeout=2.0):
+    def shutdown(self, timeout=2.5):
         """Stop the worker, unkeying first so a teardown mid-transmission
-        doesn't strand the radio keyed (routing reloads call this)."""
-        if unkey and self._applied:
-            self._desired = False
-            self._evt.set()
-            _deadline = time.monotonic() + timeout
-            while time.monotonic() < _deadline and self._applied is not False:
-                time.sleep(0.02)
+        doesn't strand the radio keyed (routing reloads call this).
+
+        The worker does the unkeying itself on its way out, so a key-up still
+        in flight now is undone even if it outlasts *timeout*.
+        """
+        self._closed = True
+        self._desired = False
         self._running = False
         self._evt.set()
         t = self._thread
         if t is not None and t.is_alive():
-            t.join(timeout=0.5)
+            t.join(timeout=timeout)
 
     def _loop(self):
-        while self._running:
-            self._evt.wait(timeout=1.0)
+        while True:
+            # Read _running before _desired: shutdown() sets them in the other
+            # order, so a last pass always sees the final "off".
+            last = not self._running
+            self._apply(self._desired)
+            if last:
+                return
+            self._evt.wait(timeout=self.RETRY if self._failed else 5.0)
             self._evt.clear()
-            # Read _desired once per wakeup: if it flips while a slow apply
-            # is in flight the event is already set, so the next iteration
-            # reconciles. No state is ever applied out of order.
-            want = self._desired
-            if want == self._applied:
-                continue
-            if self._apply_fn is not None:
-                try:
-                    self._apply_fn(want)
-                except Exception as e:
-                    print(f"  [PTT:{self.label}] apply error: {e}")
-            else:
-                for radio in self._radios_fn():
-                    _apply_ptt_to_radio(radio, want, self.label)
-            self._applied = want
+
+    def _apply(self, want):
+        if want != self._sent:
+            radios = list(self._radios_fn())
+        elif want and self._failed and time.monotonic() >= self._retry_at:
+            radios = self._failed
+        else:
+            return
+        self._sent = want
+        failed = [r for r in radios if not _apply_ptt_to_radio(r, want, self.label)]
+        if failed and want and not self._failed:
+            print(f"  [PTT:{self.label}] key-up failed, retrying while the bus "
+                  f"still wants to transmit")
+        # An unkey that fails is the radio's own business: the plugin or the
+        # endpoint keeps at it.
+        self._failed = failed if want else []
+        self._retry_at = time.monotonic() + self.RETRY * 0.9
+        if not want:
+            self._applied = False
+        elif len(failed) < len(radios) or not radios:
+            self._applied = True
+        elif not self._applied:
+            self._applied = False
 
 
 class _PreKeyBuffer:
@@ -1295,6 +1324,8 @@ class SimplexRepeaterBus(AudioBus):
     PLAYING_B = 'play_b'    # Playing buffered A audio on B's TX
     PLAYING_A = 'play_a'    # Playing buffered B audio on A's TX
 
+    KEY_WAIT = 10.0         # give up on a side that won't key, and drop its audio
+
     def __init__(self, name, config):
         super().__init__(name, 'simplex_repeater', config)
         self._side_a = None
@@ -1305,6 +1336,7 @@ class SimplexRepeaterBus(AudioBus):
         self._tail_expire = 0.0
         self._buffer = []           # list of PCM chunks
         self._buffer_pos = 0        # playback position in buffer
+        self._key_deadline = 0.0
         self._max_buffer_secs = float(getattr(config, 'SIMPLEX_MAX_BUFFER', 30.0))
         self._max_buffer_chunks = 0  # set in first tick
         self._ptt_active_a = False
@@ -1384,13 +1416,16 @@ class SimplexRepeaterBus(AudioBus):
                 self._buffer_pos = 0
                 # Key B's PTT (applied off-tick; playback waits for it)
                 self._ptt_active_b = True
+                self._key_deadline = current_time + self.KEY_WAIT
                 if self._side_b:
                     self._ptt_b.request(True)
 
         elif self._state == self.PLAYING_B:
-            if self._side_b and not self._ptt_b.applied:
+            if (self._side_b and not self._ptt_b.applied
+                    and current_time < self._key_deadline):
                 pass  # key still in flight — hold playback, don't lose audio
-            elif self._buffer_pos < len(self._buffer):
+            elif self._buffer_pos < len(self._buffer) and (
+                    not self._side_b or self._ptt_b.applied):
                 pcm = self._buffer[self._buffer_pos]
                 self._buffer_pos += 1
                 self._send_tx(self._side_b, pcm)
@@ -1420,13 +1455,16 @@ class SimplexRepeaterBus(AudioBus):
                 self._state = self.PLAYING_A
                 self._buffer_pos = 0
                 self._ptt_active_a = True
+                self._key_deadline = current_time + self.KEY_WAIT
                 if self._side_a:
                     self._ptt_a.request(True)
 
         elif self._state == self.PLAYING_A:
-            if self._side_a and not self._ptt_a.applied:
+            if (self._side_a and not self._ptt_a.applied
+                    and current_time < self._key_deadline):
                 pass  # key still in flight — hold playback, don't lose audio
-            elif self._buffer_pos < len(self._buffer):
+            elif self._buffer_pos < len(self._buffer) and (
+                    not self._side_a or self._ptt_a.applied):
                 pcm = self._buffer[self._buffer_pos]
                 self._buffer_pos += 1
                 self._send_tx(self._side_a, pcm)

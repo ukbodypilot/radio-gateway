@@ -452,6 +452,94 @@ def _check_for_update_locked(gateway_url):
 # Main
 # ---------------------------------------------------------------------------
 
+class PttLease:
+    """The gateway's key on this radio. It ends when the gateway does.
+
+    Only the gateway's own time-out timer limited a transmission, and that
+    timer dies with the link: an endpoint cut off while keyed stayed keyed.
+    So the key is dropped here when the link closes, when nothing has been
+    heard from the gateway for SILENCE seconds (it sends a heartbeat every 5),
+    and before this process restarts or exits. A release the radio does not
+    accept is retried until it does, or until the gateway gives a new order.
+
+    Keying by the endpoint itself (packet, the radio's own mic) is not touched.
+    """
+
+    SILENCE = 15.0
+
+    def __init__(self, plugin):
+        self._plugin = plugin
+        self._lock = threading.RLock()
+        self._heard_at = time.monotonic()
+        self._orders = 0
+        self.held = False
+
+    def heard(self):
+        self._heard_at = time.monotonic()
+
+    def ptt(self, cmd):
+        """Carry out a PTT command from the gateway."""
+        with self._lock:
+            self._orders += 1
+            release = 'state' in cmd and not cmd['state']
+            if not release:
+                # Before the attempt: a key-on that reports failure may still
+                # have keyed the radio.
+                self.held = True
+                self._watch()
+            result = self._plugin.execute(cmd)
+            ok = isinstance(result, dict) and result.get('ok')
+            if ok and (release or result.get('ptt') is False):
+                self.held = False
+            return result
+
+    def release(self, why, tries=3):
+        """Unkey if the gateway had keyed. Keeps trying in the background."""
+        with self._lock:
+            if not self.held:
+                return
+            order = self._orders
+        print(f"[Endpoint] Keyed by the gateway, and {why} -- unkeying")
+        for _ in range(tries):
+            if self._try_release(order):
+                return
+            time.sleep(0.2)
+        print("[Endpoint] WARNING: the radio did not accept the unkey, still trying")
+        threading.Thread(target=self._keep_releasing, args=(order,),
+                         daemon=True, name='ptt-release').start()
+
+    def _try_release(self, order):
+        """True when there is nothing left to do."""
+        with self._lock:
+            if not self.held or self._orders != order:
+                return True
+            try:
+                result = self._plugin.execute({'cmd': 'ptt', 'state': False})
+            except Exception as e:
+                result = {'ok': False, 'error': str(e)}
+            if isinstance(result, dict) and result.get('ok'):
+                self.held = False
+                print("[Endpoint] Unkeyed")
+            return not self.held
+
+    def _keep_releasing(self, order):
+        while not self._try_release(order):
+            time.sleep(1.0)
+
+    def _watch(self):
+        if not getattr(self, '_watching', False):
+            self._watching = True
+            threading.Thread(target=self._watch_loop, daemon=True,
+                             name='ptt-watch').start()
+
+    def _watch_loop(self):
+        while True:
+            time.sleep(min(1.0, self.SILENCE / 4))
+            if self.held and time.monotonic() - self._heard_at > self.SILENCE:
+                self.release(f'nothing heard from it for {self.SILENCE:g}s')
+                self.heard()        # one attempt per silence; it retries by itself
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Gateway Link Endpoint -- connect to a Radio Gateway master '
@@ -647,9 +735,17 @@ def main():
 
         threading.Thread(target=_plugin_retry, daemon=True, name="plugin-retry").start()
 
+    lease = PttLease(plugin)
+
+    def _restart_self(argv):
+        """Replace this process. Nothing would unkey the radio afterwards."""
+        lease.release('restarting')
+        os.execv(sys.executable, [sys.executable] + argv)
+
     # Audio callbacks
     def on_audio_from_master(pcm):
         """Called from reader thread when master sends audio."""
+        lease.heard()
         plugin.put_audio(pcm)
 
     def on_command_from_master(cmd):
@@ -658,6 +754,7 @@ def main():
         # Server-side waiter correlation: if the gateway tagged this cmd with
         # an _cmd_id, echo it back in the ACK so it can match up.
         cmd_id = cmd.get('_cmd_id') if isinstance(cmd, dict) else None
+        lease.heard()
 
         # Restart command — ACK then os.execv
         if cmd_str == 'restart':
@@ -667,7 +764,7 @@ def main():
             except Exception:
                 pass
             time.sleep(0.5)
-            os.execv(sys.executable, [sys.executable] + sys.argv)
+            _restart_self(sys.argv)
 
         # Reboot host command — ACK then sudo reboot
         if cmd_str == 'reboot_host':
@@ -676,12 +773,13 @@ def main():
                 client.send_ack('reboot_host', {"ok": True}, cmd_id=cmd_id)
             except Exception:
                 pass
+            lease.release('rebooting')
             time.sleep(0.5)
             import subprocess as _sp
             _sp.Popen(['sudo', 'reboot'])
             return
 
-        result = plugin.execute(cmd)
+        result = plugin.execute(cmd) if cmd_str != 'ptt' else lease.ptt(cmd)
         ok = result.get('ok', False) if isinstance(result, dict) else False
         # High-volume routine commands (knob chase, periodic status)
         # flood the log if every OK is printed. Print only failures and
@@ -699,6 +797,7 @@ def main():
 
     def on_status_from_master(status):
         """Called from reader thread when master sends status/heartbeat."""
+        lease.heard()
         stype = status.get('type', '') if isinstance(status, dict) else ''
         if stype == 'heartbeat':
             pass  # Silent -- heartbeats are normal
@@ -721,8 +820,7 @@ def main():
                 if _check_for_update(_url):
                     print("[Update] New code installed, restarting...")
                     # Remove --no-update from argv if present for clean restart
-                    _argv = [a for a in sys.argv if a != '--no-update']
-                    os.execv(sys.executable, [sys.executable] + _argv)
+                    _restart_self([a for a in sys.argv if a != '--no-update'])
             except Exception as e:
                 print(f"[Update] Reconnect update check failed: {e}")
 
@@ -735,6 +833,7 @@ def main():
         on_command=on_command_from_master,
         on_status=on_status_from_master,
         on_connect=on_connect_from_master,
+        on_disconnect=lambda: lease.release('link to the gateway lost'),
         ws_url=ws_url,
         url_resolver=_resolve_tunnel_url,
         secret=_link_secret(),
@@ -752,8 +851,9 @@ def main():
                 try:
                     if _check_for_update(_url):
                         print("[Update] Periodic check: new code installed, restarting...")
-                        _argv = [a for a in sys.argv if a != '--no-update']
-                        os.execv(sys.executable, [sys.executable] + _argv)
+                        while lease.held:       # not in the middle of an over
+                            time.sleep(1)
+                        _restart_self([a for a in sys.argv if a != '--no-update'])
                 except Exception as e:
                     print(f"[Update] Periodic check failed: {e}")
             time.sleep(3600)
@@ -857,6 +957,7 @@ def main():
         print(f"[Endpoint] Audio loop error: {e}")
     finally:
         print("[Endpoint] Stopping...")
+        lease.release('stopping')
         reporter.stop()
         client.stop()
         plugin.teardown()

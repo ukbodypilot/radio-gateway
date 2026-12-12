@@ -73,7 +73,7 @@
 - Check volume levels on radio
 - Verify AIOC audio connections
 - Run `alsamixer` to check mute status
-- Check AIOC_INPUT_DEVICE / AIOC_OUTPUT_DEVICE in config
+- Check the AIOC is listed in `/proc/asound/cards`
 
 **PTT Not Working:**
 - Verify AIOC_PTT_CHANNEL (3 or 4)

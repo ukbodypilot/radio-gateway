@@ -117,3 +117,6 @@ usrp2_desired.json
 tools/models/kokoro/
 .claude/worktrees/
 RadioGatewayClient.spec
+
+# Written by the local link endpoint's self-update (the source is ./gateway_link.py)
+tools/gateway_link.py

@@ -787,9 +787,6 @@ class FilePlaybackSource(AudioSource):
             gw.ptt_active = False
             gw._pending_ptt_state = False
 
-        # Restore RTS state
-        self._restore_playback_rts()
-
         if self.gateway.config.VERBOSE_LOGGING:
             print("\n[Playback] ✓ Stopped playback and cleared queue")
     
@@ -1096,11 +1093,9 @@ class FilePlaybackSource(AudioSource):
             # Try to load next file
             if self.playlist:
                 if not self.load_next_file():
-                    self._restore_playback_rts()
                     return None, False
                 # Continue with the new file
             else:
-                self._restore_playback_rts()
                 return None, False
         
         # Get chunk from file
@@ -1134,45 +1129,6 @@ class FilePlaybackSource(AudioSource):
         # File playback triggers PTT - ALWAYS
         return chunk, True
     
-    def _restore_playback_rts(self):
-        """Restore RTS to saved state after playback finishes (runs in background thread).
-        Only applies to AIOC PTT mode — software PTT uses !ptt directly.
-        RTS must be Radio Controlled during AIOC PTT (relay routes mic wiring
-        through front panel). Restored to USB Controlled after so CAT resumes."""
-        _ptt_method = str(getattr(self.gateway.config, 'PTT_METHOD', 'aioc')).lower()
-        _tx_radio = str(getattr(self.gateway.config, 'TX_RADIO', 'th9800')).lower()
-        if _ptt_method == 'software' or _tx_radio in ('d75', 'kv4p'):
-            return
-        _saved = getattr(self.gateway, '_playback_rts_saved', None)
-        if _saved is not None:
-            self.gateway._playback_rts_saved = None
-            _cat = getattr(self.gateway, 'cat_client', None)
-            if _cat and (_saved is True or _saved is None):
-                def _do_restore():
-                    try:
-                        _cat.set_rts(True if _saved else False)
-                        print(f"\n[Playback] RTS restored to {'USB' if _saved else 'Radio'} Controlled")
-                        # Refresh display after RTS change to prevent VFO display corruption
-                        time.sleep(0.3)
-                        _cat._pause_drain()
-                        try:
-                            _cat._send_button([0x00, 0x25], 3, 5)  # Left dial press
-                            time.sleep(0.15)
-                            _cat._send_button_release()
-                            time.sleep(0.3)
-                            _cat._drain(0.5)
-                            _cat._send_button([0x00, 0xA5], 3, 5)  # Right dial press
-                            time.sleep(0.15)
-                            _cat._send_button_release()
-                            time.sleep(0.3)
-                            _cat._drain(0.5)
-                        finally:
-                            _cat._drain_paused = False
-                    except Exception:
-                        log_exc()
-                import threading
-                threading.Thread(target=_do_restore, daemon=True, name="RTS-Restore").start()
-
     def is_active(self):
         """Playback is active if file is currently playing"""
         return self.current_file is not None

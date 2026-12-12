@@ -54,7 +54,7 @@ SUBSYSTEMS = [
     'manager_engine', 'alert_engine', 'web_config_server', 'gps_manager', 'repeater_manager',
     'ddns_updater', 'cloudflare_tunnel', 'relay_ptt', 'cat_client', 'mumble_server_1',
     'mumble_server_2', 'input_stream', 'speaker_stream', 'output_stream', 'pyaudio_instance',
-    'aioc_device',
+    'aioc_device', 'bus_manager', 'th9800_plugin', 'link_server',
 ]
 
 
@@ -90,6 +90,10 @@ def main():
     check("audio streams still closed", 'output_stream.close' in log and 'input_stream.close' in log)
     check("finishes", 'Shutdown complete' in out)
     check("the failure is reported", 'loop recorder failed' in out, out)
+
+    unkeys = ['bus_manager.stop', 'set_ptt(False)', 'th9800_plugin.execute', 'link_server.release_all_ptt']
+    check("every way of keying is released before anything else",
+          sorted(log[:4]) == sorted(unkeys), str(log[:6]))
 
     print("\n2. every subsystem raising")
     log, out = run_cleanup({'*'})

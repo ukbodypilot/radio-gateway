@@ -318,66 +318,14 @@ class SmartAnnouncementManager:
                 print(f"[SmartAnnounce] #{entry['id']}: Radio busy too long, dropping announcement")
                 return
 
-            # RTS switching only needed for AIOC PTT — the relay must route mic
-            # wiring through front panel. Software PTT uses !ptt via serial which
-            # requires USB Controlled (serial connected), so RTS must NOT be changed.
-            _ptt_method = str(getattr(self.gateway.config, 'PTT_METHOD', 'aioc')).lower()
-            _tx_radio = str(getattr(self.gateway.config, 'TX_RADIO', 'th9800')).lower()
-            _rts_saved = None
-            _cat = getattr(self.gateway, 'cat_client', None)
-            if _ptt_method != 'software' and _tx_radio != 'd75' and _cat:
-                _rts_saved = _cat.get_rts()
-                if _rts_saved is None or _rts_saved is True:
-                    try:
-                        self._set_activity(eid, 'Switching RTS')
-                        _cat._pause_drain()
-                        try:
-                            _cat.set_rts(False)  # Radio Controlled
-                            time.sleep(0.3)
-                            _cat._drain(0.5)
-                        finally:
-                            _cat._drain_paused = False
-                        print(f"[SmartAnnounce] #{eid}: RTS changed to Radio Controlled (was {'USB' if _rts_saved else 'unknown'})")
-                    except Exception as _re:
-                        print(f"[SmartAnnounce] #{eid}: RTS set failed: {_re}")
-
             self._set_activity(eid, f'Speaking ({len(text.split())}w)')
-            # Reset radio activity timestamp before PTT — claude -p takes 15-60s
-            # during which no drain reads happen, making _last_radio_rx stale.
-            # Without this, software PTT refuses to key.
-            if _tx_radio != 'd75' and self.gateway.cat_client and self.gateway.cat_client._last_radio_rx > 0:
-                self.gateway.cat_client._last_radio_rx = time.monotonic()
             self.gateway.speak_text(text, voice=entry['voice'])
 
-            # Wait for playback to finish before restoring RTS
+            # Wait for playback to finish
             for _w in range(600):
                 if not (self.gateway.playback_source and self.gateway.playback_source.current_file):
                     break
                 time.sleep(0.1)
-
-            if _ptt_method != 'software' and _tx_radio != 'd75' and _cat and _rts_saved is not None and _rts_saved is not False:
-                try:
-                    self._set_activity(eid, 'Restoring RTS')
-                    _cat.set_rts(_rts_saved)
-                    print(f"[SmartAnnounce] #{eid}: RTS restored to {'USB' if _rts_saved else 'Radio'} Controlled")
-                    # Refresh display after RTS change
-                    time.sleep(0.3)
-                    _cat._pause_drain()
-                    try:
-                        _cat._send_button([0x00, 0x25], 3, 5)
-                        time.sleep(0.15)
-                        _cat._send_button_release()
-                        time.sleep(0.3)
-                        _cat._drain(0.5)
-                        _cat._send_button([0x00, 0xA5], 3, 5)
-                        time.sleep(0.15)
-                        _cat._send_button_release()
-                        time.sleep(0.3)
-                        _cat._drain(0.5)
-                    finally:
-                        _cat._drain_paused = False
-                except Exception as _re:
-                    print(f"[SmartAnnounce] #{eid}: RTS restore failed: {_re}")
 
             self._set_activity(eid, 'Done')
 

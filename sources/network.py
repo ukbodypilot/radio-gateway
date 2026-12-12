@@ -842,7 +842,8 @@ class LinkAudioSource(AudioSource):
         if _srv:
             try:
                 print(f"  [LinkSrc:{self.endpoint_name}] execute: {cmd}")
-                _srv.send_command_to(self.endpoint_name, cmd)
+                if _srv.send_command_to(self.endpoint_name, cmd) is False and cmd.get('state'):
+                    return {"ok": False, "error": "locked after the time-out"}
                 return {"ok": True}
             except Exception as e:
                 print(f"  [LinkSrc:{self.endpoint_name}] execute error: {e}")

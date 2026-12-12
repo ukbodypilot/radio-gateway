@@ -113,10 +113,6 @@ MUMBLE_DEBUG = false                # verbose pymumble logging
 AIOC_VID = 0x1209
 AIOC_PID = 0x7388
 
-# Audio device names (leave blank for auto-detect)
-AIOC_INPUT_DEVICE =
-AIOC_OUTPUT_DEVICE =
-
 # CM108 GPIO channel for PTT (2=standard AIOC, try 1-3 if PTT doesn't work)
 AIOC_PTT_CHANNEL = 3
 

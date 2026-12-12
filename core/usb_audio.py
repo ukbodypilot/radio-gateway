@@ -7,7 +7,6 @@ threading attribute references through arguments.
 """
 
 from log_util import log_exc
-import os
 import time
 
 import numpy as np
@@ -19,63 +18,6 @@ from audio_util import pcm_level
 
 
 class _USBAudioMixin:
-    def find_aioc_audio_device(self):
-        """Find AIOC audio device index"""
-        # Suppress ALSA warnings if not in verbose mode
-
-        # Only suppress if not verbose
-        if not self.config.VERBOSE_LOGGING:
-            # Hardcode fd 2 — sys.stderr may be LogWriter (fileno→stdout)
-            saved_stderr = os.dup(2)
-            try:
-                devnull = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(devnull, 2)
-                os.close(devnull)
-                p = pyaudio.PyAudio()
-            finally:
-                os.dup2(saved_stderr, 2)
-                os.close(saved_stderr)
-        else:
-            p = pyaudio.PyAudio()
-        
-        aioc_input_index = None
-        aioc_output_index = None
-        
-        # Check if manually specified
-        if self.config.AIOC_INPUT_DEVICE >= 0:
-            aioc_input_index = self.config.AIOC_INPUT_DEVICE
-        if self.config.AIOC_OUTPUT_DEVICE >= 0:
-            aioc_output_index = self.config.AIOC_OUTPUT_DEVICE
-        
-        # Auto-detect if not specified
-        if aioc_input_index is None or aioc_output_index is None:
-            if self.config.VERBOSE_LOGGING:
-                print("\nSearching for AIOC audio device...")
-                print("Available audio devices:")
-            
-            for i in range(p.get_device_count()):
-                info = p.get_device_info_by_index(i)
-                name = info['name'].lower()
-                
-                if self.config.VERBOSE_LOGGING:
-                    print(f"  [{i}] {info['name']} (in:{info['maxInputChannels']}, out:{info['maxOutputChannels']})")
-                
-                # Look for AIOC device by various names
-                if any(keyword in name for keyword in ['aioc', 'all-in-one', 'cm108', 'usb audio', 'usb sound']):
-                    if self.config.VERBOSE_LOGGING:
-                        print(f"    → Potential AIOC device!")
-                    if info['maxInputChannels'] > 0 and aioc_input_index is None:
-                        aioc_input_index = i
-                        if self.config.VERBOSE_LOGGING:
-                            print(f"    → Using as INPUT device")
-                    if info['maxOutputChannels'] > 0 and aioc_output_index is None:
-                        aioc_output_index = i
-                        if self.config.VERBOSE_LOGGING:
-                            print(f"    → Using as OUTPUT device")
-        
-        p.terminate()
-        return aioc_input_index, aioc_output_index
-    
     def find_speaker_device(self, p):
         """Resolve SPEAKER_OUTPUT_DEVICE string to a (index, name) tuple (index may be None for default)."""
         spec = self.config.SPEAKER_OUTPUT_DEVICE.strip()

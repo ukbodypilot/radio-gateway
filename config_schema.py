@@ -49,8 +49,6 @@ DEFAULTS = {
     'PTT_ACTIVATION_DELAY': 0.1,
     'AIOC_VID': 0x1209,
     'AIOC_PID': 0x7388,
-    'AIOC_INPUT_DEVICE': -1,
-    'AIOC_OUTPUT_DEVICE': -1,
     'ENABLE_AGC': False,
     'ENABLE_NOISE_GATE': False,
     'NOISE_GATE_THRESHOLD': -40,
@@ -702,8 +700,7 @@ LAYOUT = [
         'TX_TALKBACK', 'PTT_TIMEOUT_SECONDS',
     ]),
     ('radio', 'Radio Interface (AIOC)', [
-        'AIOC_VID', 'AIOC_PID', 'AIOC_INPUT_DEVICE', 'AIOC_OUTPUT_DEVICE',
-        'AIOC_PTT_CHANNEL',
+        'AIOC_VID', 'AIOC_PID', 'AIOC_PTT_CHANNEL',
     ]),
     ('relay', 'Relay Control', [
         'ENABLE_RELAY_RADIO', 'RELAY_RADIO_DEVICE', 'RELAY_RADIO_BAUD',

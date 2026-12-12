@@ -2051,6 +2051,9 @@ class IC7100Plugin(RadioPlugin):
         if self._playback:
             self._playback.stop()
         if self._civ:
+            # Direwolf may have been stopped in the middle of a packet.
+            if self._civ.connected and self._civ.transmitting:
+                self._civ.set_ptt(False)
             self._civ.disconnect()
         print("[IC7100] Disconnected", flush=True)
 

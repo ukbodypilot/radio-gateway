@@ -710,6 +710,40 @@ class PttTimeOutTimer:
         self._on_expire(key)
 
 
+class PttHolds:
+    """Who is holding each radio keyed.
+
+    A bus and an operator can want the same radio at once. Each bus names
+    itself as owner, and its release only unkeys once nobody else is holding.
+    A release with no owner is a person or a safety timer: it always wins, so
+    pressing PTT off can never leave the radio transmitting.
+    """
+
+    OPERATOR = 'operator'
+
+    def __init__(self):
+        self._holds = {}
+        self._lock = threading.Lock()
+
+    def key(self, name, owner=None):
+        with self._lock:
+            self._holds.setdefault(name, set()).add(owner or self.OPERATOR)
+
+    def release(self, name, owner=None):
+        """Drop a hold. True if the radio should now be unkeyed."""
+        with self._lock:
+            held = self._holds.get(name, set())
+            held.discard(owner)
+            if owner and held:
+                return False
+            self._holds.pop(name, None)
+            return True
+
+    def holders(self, name):
+        with self._lock:
+            return sorted(self._holds.get(name, ()))
+
+
 class GatewayLinkServer:
     """Listens for multiple simultaneous endpoint connections and exchanges
     framed messages.
@@ -777,6 +811,7 @@ class GatewayLinkServer:
         # bookkeeping after a forced unkey. ptt_timeout=0 disables.
         self._on_ptt_timeout = on_ptt_timeout
         self._ptt_tot = PttTimeOutTimer(ptt_timeout, self._ptt_timeout_fired)
+        self._ptt_holds = PttHolds()
 
     # -- public API ---------------------------------------------------------
 
@@ -832,6 +867,7 @@ class GatewayLinkServer:
 
     def stop(self):
         """Shut down server, close all connections."""
+        self.release_all_ptt()
         self._stop.set()
         # Close all endpoint connections
         with self._endpoints_lock:
@@ -875,18 +911,49 @@ class GatewayLinkServer:
         self._send_to(name, GatewayLinkProtocol.AUDIO, pcm)
 
     def send_command_to(self, name, cmd):
-        """Send a command dict to a specific endpoint by name (fire-and-forget)."""
+        """Send a command dict to a specific endpoint by name (fire-and-forget).
+
+        False if a PTT command was withheld: a key-on after the time-out, or a
+        bus ('owner' in the command) letting go of a radio someone else holds.
+        """
         if isinstance(cmd, dict) and cmd.get('cmd') == 'ptt' and 'state' in cmd:
+            cmd = dict(cmd)
+            owner = cmd.pop('owner', None)      # ours, not for the wire
             if cmd.get('state'):
                 if not self._ptt_tot.allow_key(name):
-                    return  # timed out and still being held: stay unkeyed
+                    return False  # timed out and still being held: stay unkeyed
+                self._ptt_holds.key(name, owner)
             else:
+                if not self._ptt_holds.release(name, owner):
+                    return False
                 self._ptt_tot.released(name)
         self._send_to(name, GatewayLinkProtocol.COMMAND,
                       json.dumps(cmd).encode('utf-8'))
+        return True
+
+    def ptt_holders(self, name):
+        """Who is keying this endpoint: bus names and/or 'operator'."""
+        return self._ptt_holds.holders(name)
+
+    def release_all_ptt(self, wait=1.0):
+        """Unkey every endpoint we keyed, and let the frames get out."""
+        with self._endpoints_lock:
+            eps = [ep for n, ep in self._endpoints.items() if self._ptt_holds.holders(n)]
+        for ep in eps:
+            print(f"  [Link] {ep.name}: releasing PTT")
+            self.send_command_to(ep.name, {'cmd': 'ptt', 'state': False})
+        deadline = time.monotonic() + wait
+        while eps and time.monotonic() < deadline:
+            time.sleep(0.05)
+            eps = [ep for ep in eps if not ep._send_queue.empty()]
+
+    def _forget_ptt(self, name):
+        self._ptt_tot.released(name)
+        self._ptt_holds.release(name)
 
     def _ptt_timeout_fired(self, name):
         print(f"  [Link] {name}: PTT time-out ({self._ptt_tot.limit:g}s) -- forcing unkey")
+        self._ptt_holds.release(name)
         try:
             self._send_to(name, GatewayLinkProtocol.COMMAND,
                           json.dumps({'cmd': 'ptt', 'state': False}).encode('utf-8'))
@@ -919,7 +986,9 @@ class GatewayLinkServer:
         with self._pending_acks_lock:
             self._pending_acks[cmd_id] = (ev, holder)
         try:
-            self.send_command_to(name, cmd)
+            if self.send_command_to(name, cmd) is False:
+                return {'ok': False, 'error': 'locked after the time-out: '
+                                              'release, then key again'}
             if ev.wait(timeout):
                 return holder[0] if holder[0] is not None else {'ok': False, 'error': 'empty ACK'}
             return {'ok': False, 'error': f'no ACK from {name} within {timeout}s'}
@@ -987,7 +1056,7 @@ class GatewayLinkServer:
         """Remove an endpoint from the dict, close socket, notify callback."""
         with self._endpoints_lock:
             ep = self._endpoints.pop(name, None)
-        self._ptt_tot.released(name)
+        self._forget_ptt(name)
         if ep:
             ep.stop_sender()
             try:
@@ -1137,6 +1206,13 @@ class GatewayLinkServer:
                 self.send_command_to(ep_name, {'cmd': 'link_key_set',
                                                'key': self.key_for(ep_name)})
 
+            # A radio we keyed before the link dropped may still be keyed, and
+            # nobody is holding it any more. Current endpoints release it
+            # themselves; this covers the ones that don't.
+            self._forget_ptt(ep_name)
+            if ep.capabilities.get('ptt'):
+                self.send_command_to(ep_name, {'cmd': 'ptt', 'state': False})
+
             # Call on_register — return value is the audio sink for this endpoint
             if self._on_register:
                 audio_sink = self._on_register(info)
@@ -1267,6 +1343,7 @@ class GatewayLinkServer:
                     if existing is not None and existing.sock is sock:
                         del self._endpoints[ep_name]
                         _reader_removed = True
+                        self._forget_ptt(ep_name)
             try:
                 sock.close()
             except OSError:

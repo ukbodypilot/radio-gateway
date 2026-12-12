@@ -4,6 +4,27 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **An endpoint radio no longer stays keyed when its link drops.** The only limit on a transmission was the gateway's
+  time-out timer, which ended with the connection: an IC-7100 cut off from the gateway while keyed stayed keyed, also
+  after the gateway came back. The endpoint now unkeys when the link closes, when it has heard nothing from the gateway
+  for 15 s, and before it restarts, reboots or updates itself, and repeats the unkey until the radio accepts it. The
+  gateway unkeys every radio first when it shuts down, and sends an unkey to each endpoint that connects, which covers
+  endpoints still on older code. Packet keying done by the endpoint itself is left alone. Endpoints update themselves,
+  except `ic7100_link_plugin.py` (unkeys if stopped mid-packet), which has to be copied over.
+- **A routing reload during a key-up no longer strands the transmitter.** The bus's unkey was skipped when the key-up
+  was still on its way to the radio.
+- **Manual PTT and buses no longer cut each other off.** An announcement ending unkeyed a radio the operator was also
+  keying. Buses now only let go of their own hold; a person pressing PTT off, and every time-out, still always unkeys.
+- **Manual PTT keys the chosen TX radio and releases the one it keyed.** With TX radio `d75` it keyed the TH-9800, and
+  changing the TX radio while keyed sent the unkey to the new one.
+- **A bus whose key-up fails retries every second** and holds its audio back, instead of playing into an unkeyed radio.
+  Store-and-forward gives up after 10 s and drops the recording.
+- **The TH-9800 starts without the CAT server or the AIOC** and picks each up when it appears. Either one missing at
+  startup used to need a gateway restart.
+- **TH-9800 filter settings apply at startup.** They were read under names that don't exist, so the defaults were used.
+- Removed: the old AIOC stream recovery (`core/audio_restart.py`), which nothing called; `AIOC_INPUT_DEVICE` and
+  `AIOC_OUTPUT_DEVICE`, which only it read; and three copies of the relay (RTS) switching in playback, TTS and smart
+  announcements. Keying does it, now for `PTT_METHOD = relay` too.
 - **TH-9800: PTT on the page is the radio's real state.** The page, the web route, the plugin and the CAT server each
   kept their own "keyed" flag, and none asked the radio; a time-out, a bus or a failed key put them out of step. The
   CAT server now waits for the radio's own TX icon (and resends if it does not come), the button asks for a definite

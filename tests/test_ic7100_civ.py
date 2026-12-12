@@ -822,6 +822,13 @@ class TestStateReadback(unittest.TestCase):
         self.assertTrue(self.ctrl.get_rit_on())
         self.assertTrue(self.ctrl.rit_on)
 
+    def test_teardown_unkeys(self):
+        p = IC7100Plugin()
+        p._civ = self.ctrl
+        self.assertTrue(self.ctrl.set_ptt(True))
+        p.teardown()
+        self.assertFalse(self.ctrl.transmitting)
+
     def test_get_xit_on(self):
         self.sim.xit_on = True
         self.assertTrue(self.ctrl.get_xit_on())

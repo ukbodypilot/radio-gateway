@@ -195,7 +195,6 @@ class _TransmitMixin:
 
                 if consecutive_errors >= max_consecutive_errors:
                     # Stream lifecycle is managed by TH9800Plugin reader thread.
-                    # Just reset the counter — don't call the old restart_audio_input().
                     consecutive_errors = 0
                 # else: self-clock at top of loop handles pacing
             finally:

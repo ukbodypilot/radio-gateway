@@ -243,25 +243,6 @@ def speak_text(gw, text, voice=None):
         if gw.config.VERBOSE_LOGGING:
             print(f"[TTS] Queueing for playback...")
 
-        # Auto-switch RTS to Radio Controlled for TX — RTS relay must route
-        # mic wiring through front panel for AIOC PTT to work.
-        # No CAT commands while Radio Controlled (serial disconnected from USB).
-        # Software PTT uses !ptt directly and doesn't need RTS switching.
-        _ptt_method = str(getattr(gw.config, 'PTT_METHOD', 'aioc')).lower()
-        if _ptt_method != 'software':
-            _cat = getattr(gw, 'cat_client', None)
-            if _cat and not getattr(gw, '_playback_rts_saved', None):
-                gw._playback_rts_saved = _cat.get_rts()
-                if gw._playback_rts_saved is None or gw._playback_rts_saved is True:
-                    _cat._pause_drain()
-                    try:
-                        _cat.set_rts(False)  # Radio Controlled
-                        import time as _time
-                        _time.sleep(0.3)
-                        _cat._drain(0.5)
-                    finally:
-                        _cat._drain_paused = False
-
         # Queue for playback (will go to radio TX)
         if gw.playback_source:
             if gw.config.VERBOSE_LOGGING:
@@ -717,37 +698,13 @@ def on_text_message(gw, text_message):
 def trigger_playback(gw, queue_fn, label="playback", volume=None):
     """Shared playback trigger used by soundboard keys and the fart synth.
 
-    Handles the RTS-to-Radio-Controlled routing (AIOC PTT), the play-sequence
-    counter that lets a newer press supersede an in-flight one, the immediate
+    Handles the play-sequence counter that lets a newer press supersede an in-flight one, the immediate
     stop, and the background enqueue. `queue_fn(pb) -> bool` does the actual
     enqueue (e.g. ``pb.queue_file(path)`` or ``pb.queue_pcm(bytes)``). `volume`
     overrides the playback gain for this clip (None = leave as-is)."""
     pb = gw.playback_source
     if not pb:
         return
-
-    # Auto-set RTS to Radio Controlled for TX playback — RTS relay must route
-    # mic wiring through the front panel for AIOC PTT. No CAT commands while
-    # Radio Controlled (serial disconnected). Software PTT and D75 TX don't
-    # need RTS switching.
-    _ptt_method = str(getattr(gw.config, 'PTT_METHOD', 'aioc')).lower()
-    _tx_radio = str(getattr(gw.config, 'TX_RADIO', 'th9800')).lower()
-    if _ptt_method != 'software' and _tx_radio != 'd75':
-        _cat = gw.cat_client
-        if _cat and not getattr(gw, '_playback_rts_saved', None):
-            gw._playback_rts_saved = _cat.get_rts()
-            if gw._playback_rts_saved is None or gw._playback_rts_saved is True:
-                try:
-                    _cat._pause_drain()
-                    try:
-                        _cat.set_rts(False)  # Radio Controlled
-                        time.sleep(0.3)
-                        _cat._drain(0.5)
-                    finally:
-                        _cat._drain_paused = False
-                    print(f"\n[Playback] RTS → Radio Controlled")
-                except Exception:
-                    log_exc()
 
     # Stop current playback immediately, then enqueue in a background thread so
     # the HTTP/keyboard caller returns fast. The lock serializes concurrent

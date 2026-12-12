@@ -4,7 +4,6 @@
 
 from log_util import log_exc
 import json as json_mod
-import time
 import subprocess
 
 from cat_client import RadioCATClient
@@ -331,7 +330,8 @@ def handle_kv4pcmd(handler, parent):
                                 'high': str(args).lower() in ('1', 'high', 'true', 'h')})
             elif cmd == 'ptt':
                 current_tx = bool(cached_status.get('transmitting', False))
-                result = _send({'cmd': 'ptt', 'state': not current_tx})
+                result = _send({'cmd': 'ptt',
+                                'state': bool(data.get('state', not current_tx))})
             elif cmd == 'smeter':
                 # smeter toggle now lives in plugin.execute()
                 result = _send({'cmd': 'status'})  # forces a status refresh
@@ -396,6 +396,10 @@ def handle_linkcmd(handler, parent):
             # Mark that we're waiting for a fresh status (don't clear existing)
             _prev_status = gw._link_last_status.get(endpoint_name, {})
             _prev_uptime = _prev_status.get('uptime', -1)
+            if cmd_name == 'ptt' and 'state' not in data:
+                # The time-out timer only runs for commands that say which way.
+                data['state'] = not gw._link_ptt_active.get(endpoint_name, False)
+            data.pop('owner', None)
             gw.link_server.send_command_to(endpoint_name, data)
             if cmd_name == 'status':
                 import time as _time
@@ -437,6 +441,9 @@ def handle_catcmd(handler, parent):
         if cmd == 'SET_TX_RADIO' and gw:
             radio = data.get('radio', '').lower()
             if radio in ('th9800', 'd75', 'kv4p'):
+                if gw.ptt_active:
+                    gw.manual_ptt_mode = False
+                    gw.set_ptt_state(False)
                 gw.config.TX_RADIO = radio
                 result = {'ok': True, 'radio': radio}
             else:
@@ -462,27 +469,10 @@ def handle_catcmd(handler, parent):
             print(f"\n  [CAT] Serial disconnect: {resp}")
             result = {'ok': resp and 'disconnected' in resp, 'status': resp or ''}
         elif cmd == 'SERIAL_CONNECT' and gw and gw.cat_client:
-            # serial connect takes ~4s (startup sequence with sleeps)
-            cat = gw.cat_client
-            cat._pause_drain()
-            try:
-                with cat._sock_lock:
-                    cat._sock.sendall(b"!serial connect\n")
-                    cat._last_activity = time.monotonic()
-                    resp = cat._recv_line(timeout=10.0)
-            finally:
-                cat._drain_paused = False
-            ok = resp and 'connected' in resp
-            already = ok and 'already' in resp
-            if ok:
-                cat._serial_connected = True
-                try:
-                    cat.set_rts(True)
-                except Exception:
-                    log_exc()
-
+            resp = gw.cat_client.open_serial()      # ~4 s
             print(f"\n  [CAT] Serial connect: {resp}")
-            result = {'ok': ok, 'status': resp or ''}
+            result = {'ok': gw.cat_client._serial_connected,
+                      'status': resp or 'no reply from the CAT server'}
         elif cmd == 'SETUP_RADIO' and gw and gw.cat_client:
             # Run setup_radio (channels, volume, power) from config
             cat = gw.cat_client

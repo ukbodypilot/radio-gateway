@@ -363,6 +363,20 @@ class _LifecycleMixin:
         # inside _shutdown_step's try, as it did inside the old try blocks.
         step = self._shutdown_step
 
+        # Radios first: everything below can take seconds, and once the CAT
+        # client and the link server are gone an unkey has no way out.
+        if getattr(self, 'bus_manager', None):
+            step('buses', lambda: self.bus_manager.stop())
+        if self.ptt_active:
+            step('PTT release', lambda: self.set_ptt_state(False))
+        if getattr(self, 'th9800_plugin', None):
+            def _release_th9800():
+                if self.th9800_plugin.ptt_active:
+                    self.th9800_plugin.execute({'cmd': 'ptt', 'state': False})
+            step('TH-9800 PTT release', _release_th9800)
+        if getattr(self, 'link_server', None):
+            step('endpoint PTT release', lambda: self.link_server.release_all_ptt())
+
         # Reap supervised child processes first (respects per-entry
         # persist_across_restart so cloudflared stays running)
         if getattr(self, 'process_supervisor', None):
@@ -402,9 +416,6 @@ class _LifecycleMixin:
         # Close stream output pipe first (before stopping other things)
         if getattr(self, 'stream_output', None):
             step('stream output', lambda: self.stream_output.cleanup(), done='Stream output closed')
-
-        if self.ptt_active:
-            step('PTT release', lambda: self.set_ptt_state(False))
 
         # Close Mumble connection first (stops audio callbacks), and let it
         # fully stop

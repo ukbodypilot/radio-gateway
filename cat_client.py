@@ -42,8 +42,9 @@ class RadioCATClient:
        If the radio is in VFO mode, set_channel() returns False and the user must
        switch manually.
 
-    6. RTS: Set once at startup to USB Controlled.  Do not use save/restore
-       patterns (_with_usb_rts) as they can disrupt the serial connection.
+    6. RTS: Set once at startup to USB Controlled.  Only PTT switches it, in
+       plugins/th9800.py, and puts it back on every unkey.  Copies of that
+       switching elsewhere left it in Radio Controlled, with CAT dead.
 
     7. SOCKET CONTENTION: The background drain thread and command senders share
        one TCP socket.  Before sending any command, call _pause_drain() which
@@ -93,6 +94,7 @@ class RadioCATClient:
         self._cmd_no_response = 0  # commands with no radio response
         self._last_no_response = ''  # description of last no-response event
         self._last_radio_rx = 0  # monotonic time of last radio packet received
+        self._open_serial = False  # open the serial port at the next reopen()
         self._sock_dead = False  # server closed the link; reopen() brings it back
         self._radio_tx = None    # the RADIO's own TX state (None = not known)
         self._ptt_wanted = False # last !ptt we sent
@@ -160,6 +162,17 @@ class RadioCATClient:
                 pass
             self._log = None
 
+    @property
+    def connected(self):
+        return self._sock is not None and not self._sock_dead
+
+    def retry_in_background(self, open_serial=True):
+        """After a failed connect(): let the drain thread keep trying, and with
+        *open_serial* open the radio's serial port once the server answers."""
+        self._stop = False
+        self._sock_dead = True
+        self._open_serial = open_serial
+
     def reopen(self):
         """Replace a dead TCP link in place (same object, same drain thread).
 
@@ -190,7 +203,24 @@ class RadioCATClient:
         print("  CAT: reconnected to the CAT server")
         resp = self._send_cmd("!serial status")
         self._serial_connected = bool(resp and resp.endswith('serial connected'))
+        if self._open_serial and not self._serial_connected:
+            self._open_serial = False
+            print(f"  CAT: {self.open_serial() or 'no reply to serial connect'}")
         return True
+
+    def open_serial(self):
+        """Have the server open the radio's serial port (~4 s). Returns its reply."""
+        paused = self._drain_paused
+        self._pause_drain()
+        try:
+            resp = self._send_cmd("!serial connect", timeout=10.0)
+        finally:
+            self._drain_paused = paused
+        self._serial_connected = bool(resp and (
+            resp.endswith('serial connected') or resp.endswith('already connected')))
+        if self._serial_connected:
+            self.set_rts(True)
+        return resp
 
     def ptt(self, state_on):
         """Key or unkey by CAT. Returns the server's reply line, or None."""
@@ -226,7 +256,7 @@ class RadioCATClient:
             if word.startswith('radio='):
                 self._radio_tx = {'true': True, 'false': False}.get(word[6:])
 
-    def _send_cmd(self, cmd):
+    def _send_cmd(self, cmd, timeout=2.0):
         """Send text command and return response line.
         Auto-re-authenticates if server returns 'Unauthorized'.
         Acquires _sock_lock to prevent drain thread from reading concurrently."""
@@ -236,7 +266,7 @@ class RadioCATClient:
             try:
                 self._sock.sendall(f"{cmd}\n".encode())
                 self._last_activity = time.monotonic()
-                resp = self._recv_reply(cmd)
+                resp = self._recv_reply(cmd, timeout)
                 if resp and 'Unauthorized' in resp:
                     self._logmsg(f"  CAT: session lost auth, re-authenticating...", console=True)
                     self._sock.sendall(f"!pass {self._password}\n".encode())
@@ -245,7 +275,7 @@ class RadioCATClient:
                         # Retry the original command
                         self._sock.sendall(f"{cmd}\n".encode())
                         self._last_activity = time.monotonic()
-                        resp = self._recv_reply(cmd)
+                        resp = self._recv_reply(cmd, timeout)
                     else:
                         self._logmsg(f"  CAT: re-auth failed: {auth_resp}", console=True)
                 return resp
@@ -275,17 +305,6 @@ class RadioCATClient:
                 self._logmsg(f"  CAT: skipped stale line {line!r} (want {echo})")
         return None
 
-    def _with_usb_rts(self, func):
-        """Run func() with RTS in USB Controlled mode, restore afterwards if changed."""
-        rts_was = self._rts_usb
-        if rts_was is not True:
-            self.set_rts(True)
-        try:
-            return func()
-        finally:
-            if rts_was is not True and rts_was is not None:
-                self.set_rts(rts_was)
-
     def _recv_line(self, timeout=2.0):
         """Read from socket until newline, with timeout. Parses binary radio packets inline."""
         if not self._sock:
@@ -294,6 +313,7 @@ class RadioCATClient:
         deadline = time.time() + timeout
         while time.time() < deadline:
             # Check for binary packet in buffer
+            partial = False     # its bytes may include a newline: don't split it
             while self.START_BYTES in self._buf:
                 idx = self._buf.index(self.START_BYTES)
                 if idx > 0:
@@ -307,10 +327,12 @@ class RadioCATClient:
                     self._buf = self._buf[idx:]
                 # Need at least 3 bytes for start + length
                 if len(self._buf) < 3:
+                    partial = True
                     break
                 pkt_len = self._buf[2]
                 total = 3 + pkt_len + 1  # start(2) + len(1) + payload + checksum(1)
                 if len(self._buf) < total:
+                    partial = True
                     break
                 pkt_data = self._buf[3:3+pkt_len]
                 self._buf = self._buf[total:]
@@ -320,7 +342,7 @@ class RadioCATClient:
                 self._parse_radio_packet(pkt_data)
 
             # Check for text line in buffer
-            if b'\n' in self._buf:
+            if b'\n' in self._buf and not partial:
                 line_end = self._buf.index(b'\n')
                 line = self._buf[:line_end].decode('ascii', errors='replace').strip()
                 self._buf = self._buf[line_end+1:]
@@ -380,11 +402,6 @@ class RadioCATClient:
         self._logmsg(f"  CAT RTS asked={usb_controlled} now={self._rts_usb}: {resp}")
         return resp
 
-    def query_rts(self):
-        """Query current RTS state from TH9800 (toggle then toggle back would be destructive,
-        so just return cached state)."""
-        return self._rts_usb
-
     def get_rts(self):
         """Return last known RTS state. True = USB Controlled, False = Radio Controlled."""
         return self._rts_usb
@@ -398,7 +415,7 @@ class RadioCATClient:
     def get_radio_state(self):
         """Return full radio state dict for web dashboard."""
         return {
-            'connected': self._sock is not None,
+            'connected': self.connected,
             'serial_connected': self._serial_connected,
             'rts_usb': self._rts_usb,
             'volume': {
@@ -533,38 +550,11 @@ class RadioCATClient:
         self._buf = b''
         self._sock_dead = False
         self._radio_tx = None
-        if self.connect():
-            self.start_background_drain()
-            return True
-        return False
-
-    def serial_reconnect(self):
-        """Disconnect and reconnect the radio serial via CAT server.
-        Returns True if reconnect succeeded."""
-        self._logmsg("  CAT: Auto-recovering serial (disconnect/reconnect)...", console=True)
-        self._pause_drain()
-        try:
-            with self._sock_lock:
-                self._sock.sendall(b"!serial disconnect\n")
-                resp = self._recv_line(timeout=3.0)
-            self._logmsg(f"  CAT: Serial disconnect: {resp}", console=True)
-            time.sleep(1.0)
-            with self._sock_lock:
-                self._sock.sendall(b"!serial connect\n")
-                # connect takes ~3s (startup sequence + sleeps)
-                resp = self._recv_line(timeout=10.0)
-            if resp and 'connected' in resp:
-                self._logmsg("  CAT: Serial reconnected successfully", console=True)
-                self._cmd_no_response = 0
-                return True
-            else:
-                self._logmsg(f"  CAT: Serial reconnect failed: {resp}", console=True)
-                return False
-        except Exception as e:
-            self._logmsg(f"  CAT: Serial reconnect error: {e}", console=True)
-            return False
-        finally:
-            self._drain_paused = False
+        ok = self.connect()
+        if not ok:
+            self.retry_in_background(open_serial=False)
+        self.start_background_drain()
+        return ok
 
     def _pause_drain(self):
         """Pause background drain and wait for it to actually stop reading."""
@@ -580,7 +570,7 @@ class RadioCATClient:
         def _drain_loop():
             _was_paused = False
             _next_reopen = 0.0
-            while self._sock and not self._stop:
+            while (self._sock or self._sock_dead) and not self._stop:
                 if self._sock_dead:
                     self._drain_active = False
                     if time.monotonic() >= _next_reopen:

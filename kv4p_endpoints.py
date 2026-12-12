@@ -115,7 +115,8 @@ def execute(gw, cmd, instance=None):
     if not srv:
         return {"ok": False, "error": "link server not running"}
     try:
-        srv.send_command_to(name, cmd)
+        if srv.send_command_to(name, cmd) is False and cmd.get('state'):
+            return {"ok": False, "error": "locked after the time-out", "endpoint": name}
         return {"ok": True, "endpoint": name}
     except Exception as e:
         return {"ok": False, "error": str(e), "endpoint": name}
