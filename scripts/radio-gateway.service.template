@@ -13,10 +13,12 @@ WorkingDirectory=__GATEWAY_DIR__
 # (requires loginctl enable-linger for user session at boot)
 ExecStartPre=-/bin/bash __GATEWAY_DIR__/scripts/wait-for-audio.sh
 ExecStart=/usr/bin/python3 __GATEWAY_DIR__/radio_gateway.py
-ExecStop=/bin/kill -TERM $MAINPID
-KillMode=process
+# control-group: a gateway that had to be killed must not leave arecord or
+# rtl_airband behind holding the sound card and the SDR. (cloudflared runs in
+# its own scope and survives.) A clean stop takes about 8 s, unkeying first.
+KillMode=control-group
 KillSignal=SIGTERM
-TimeoutStopSec=10
+TimeoutStopSec=15
 
 # Restart on crash, but not on clean exit (Ctrl+C / 'q' key)
 Restart=on-failure

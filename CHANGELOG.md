@@ -28,7 +28,8 @@ All notable changes to Radio Gateway.
   `th9800-cat` to stop, which systemd only does after the gateway has exited. The TH-9800's CAT setup (16 s) runs in
   the background instead of holding up every bus and Mumble; keying that radio is refused until it is done. The service
   waits for PipeWire to answer instead of a fixed 5 s, except in the first two minutes after a boot. Shutdown steps over
-  0.5 s are logged. Existing installs need the new `ExecStartPre` line from `scripts/radio-gateway.service.template`.
+  0.5 s are logged. The service template also allows 15 s to stop (was 10; a clean stop takes about 8) and no longer
+  leaves child processes behind. Existing installs get it by running `scripts/install.sh` again.
 - **TH-9800 filter settings apply at startup.** They were read under names that don't exist, so the defaults were used.
 - Removed: the old AIOC stream recovery (`core/audio_restart.py`), which nothing called; `AIOC_INPUT_DEVICE` and
   `AIOC_OUTPUT_DEVICE`, which only it read; and three copies of the relay (RTS) switching in playback, TTS and smart
