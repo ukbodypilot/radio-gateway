@@ -91,6 +91,7 @@ class RadioCATClient:
         self._rts_usb = None     # True = USB Controlled, False = Radio Controlled, None = unknown
         self._serial_connected = False  # Cached serial state (set by connect/disconnect handlers)
         self._cmd_sent = 0       # total commands sent
+        self._screen_updates = 0  # display packets from the radio, see send_web_command
         self._cmd_no_response = 0  # commands with no radio response
         self._last_no_response = ''  # description of last no-response event
         self._last_radio_rx = 0  # monotonic time of last radio packet received
@@ -511,9 +512,9 @@ class RadioCATClient:
         cmd_bytes, start, end = entry
         is_dial = cmd_name in ('L_DIAL_RIGHT', 'L_DIAL_LEFT', 'R_DIAL_RIGHT', 'R_DIAL_LEFT',
                                'L_DIAL_PRESS', 'R_DIAL_PRESS')
-        pre_channel = dict(self._channel_text) if is_dial else None
         self._cmd_sent += 1
         self._pause_drain()
+        before = self._screen_updates
         try:
             resp1 = self._send_button(cmd_bytes, start, end)
             # Check if serial is not connected before continuing
@@ -529,14 +530,15 @@ class RadioCATClient:
             post_buf = len(self._buf)
         finally:
             self._drain_paused = False
-        # For dial commands, verify radio responded
+        # For dial commands, verify radio responded: it redraws its display. Not
+        # "the channel changed": in the menus and on a VFO the dial moves
+        # something else. Meter and BUSY packets don't count, they come anyway.
         if is_dial:
-            post_channel = dict(self._channel_text)
-            if post_channel == pre_channel:
+            if self._screen_updates == before:
                 self._cmd_no_response += 1
                 self._last_no_response = f"web {cmd_name} @ {time.strftime('%H:%M:%S')}"
                 self._logmsg(f"    Web {cmd_name}: no response (sent={self._cmd_sent} missed={self._cmd_no_response}) "
-                             f"resp1={resp1!r} resp2={resp2!r} buf={pre_buf}->{post_buf} ch={pre_channel}", console=True)
+                             f"resp1={resp1!r} resp2={resp2!r} buf={pre_buf}->{post_buf} ch={self._channel_text}", console=True)
                 return False
             else:
                 # Reset consecutive failure counter on success
@@ -639,6 +641,8 @@ class RadioCATClient:
             return
         pkt_type = data[0]  # First byte is packet type
         vfo_byte = data[1]  # Second byte is VFO indicator
+        if pkt_type in (0x01, 0x02, 0x03):
+            self._screen_updates += 1
 
         if pkt_type == 0x03:  # DISPLAY_CHANGE
             if vfo_byte == 0x43:

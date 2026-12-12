@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **TH-9800 dial presses no longer report "no response" when the radio answered.** Only a new channel number counted, so
+  every press in the radio's menus failed on the web page and went into the dashboard's missed count.
 - **An endpoint radio no longer stays keyed when its link drops.** The only limit on a transmission was the gateway's
   time-out timer, which ended with the connection: an IC-7100 cut off from the gateway while keyed stayed keyed, also
   after the gateway came back. The endpoint now unkeys when the link closes, when it has heard nothing from the gateway
