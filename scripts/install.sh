@@ -547,21 +547,38 @@ echo "       Setting up UDEV rules for USB relay (optional)..."
 
 # Always re-detect relays — hardware or purpose may have changed between runs
 # Find CH340-style USB serial devices (product="USB Serial", vendor 1a86)
+#
+# RELAY_MATCH holds the udev match for each one. It must never contain a
+# KERNELS=="1-1.3:1.0" style path: the leading number is the USB bus, which the
+# kernel assigns at boot, so such a rule stops matching when the buses renumber
+# and /dev/relay_* vanishes with the relay plugged in and healthy.
+#   one device:  its USB vendor/product ID, so it works in any port
+#   several:     ID_PATH (controller + port, no bus number). CH340s have no
+#                serial number, so the port is the only thing telling them apart
 RELAY_PORTS=()
 RELAY_DEVS=()
+RELAY_MATCH=()
 for tty in /dev/ttyUSB*; do
     [ -e "$tty" ] || continue
     prod="$(udevadm info -a -n "$tty" 2>/dev/null | grep -m1 'ATTRS{product}==' | sed 's/.*"\(.*\)"/\1/')"
     mfr="$(udevadm info -a -n "$tty" 2>/dev/null | grep -m1 'ATTRS{manufacturer}==' | sed 's/.*"\(.*\)"/\1/')"
     # CH340 typically shows product="USB Serial" with no manufacturer (or vendor "1a86")
     if [ "$prod" = "USB Serial" ] || echo "$mfr" | grep -qi "1a86"; then
-        kpath="$(udevadm info -a -n "$tty" 2>/dev/null | grep 'KERNELS==' | sed -n '2p' | sed 's/.*"\(.*\)"/\1/')"
-        if [ -n "$kpath" ]; then
-            RELAY_PORTS+=("$kpath")
+        idpath="$(udevadm info -q property -n "$tty" 2>/dev/null | sed -n 's/^ID_PATH=//p')"
+        if [ -n "$idpath" ]; then
+            RELAY_PORTS+=("$idpath")
             RELAY_DEVS+=("$tty")
+            RELAY_MATCH+=("ENV{ID_PATH}==\"$idpath\"")
         fi
     fi
 done
+if [ ${#RELAY_DEVS[@]} -eq 1 ]; then
+    relay_vid="$(udevadm info -q property -n "${RELAY_DEVS[0]}" 2>/dev/null | sed -n 's/^ID_VENDOR_ID=//p')"
+    relay_pid="$(udevadm info -q property -n "${RELAY_DEVS[0]}" 2>/dev/null | sed -n 's/^ID_MODEL_ID=//p')"
+    if [ -n "$relay_vid" ] && [ -n "$relay_pid" ]; then
+        RELAY_MATCH[0]="ATTRS{idVendor}==\"$relay_vid\", ATTRS{idProduct}==\"$relay_pid\""
+    fi
+fi
 
 if [ ${#RELAY_PORTS[@]} -eq 0 ]; then
     echo "  ⚠ No CH340 USB relay detected (skipping — plug in relay and re-run installer)"
@@ -617,20 +634,20 @@ except Exception as e:
                     continue
                     ;;
                 r|R)
-                    printf 'SUBSYSTEM=="tty", KERNELS=="%s", SYMLINK+="relay_radio", MODE="0666"\n' \
-                        "${RELAY_PORTS[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
+                    printf 'SUBSYSTEM=="tty", %s, SYMLINK+="relay_radio", MODE="0666"\n' \
+                        "${RELAY_MATCH[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
                     echo "    → /dev/relay_radio"
                     break
                     ;;
                 c|C)
-                    printf 'SUBSYSTEM=="tty", KERNELS=="%s", SYMLINK+="relay_charger", MODE="0666"\n' \
-                        "${RELAY_PORTS[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
+                    printf 'SUBSYSTEM=="tty", %s, SYMLINK+="relay_charger", MODE="0666"\n' \
+                        "${RELAY_MATCH[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
                     echo "    → /dev/relay_charger"
                     break
                     ;;
                 p|P)
-                    printf 'SUBSYSTEM=="tty", KERNELS=="%s", SYMLINK+="relay_ptt", MODE="0666"\n' \
-                        "${RELAY_PORTS[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
+                    printf 'SUBSYSTEM=="tty", %s, SYMLINK+="relay_ptt", MODE="0666"\n' \
+                        "${RELAY_MATCH[0]}" | sudo tee /etc/udev/rules.d/99-relay-udev.rules > /dev/null
                     echo "    → /dev/relay_ptt"
                     break
                     ;;
@@ -693,7 +710,7 @@ except Exception as e:
                             echo "    Radio relay already assigned — pick another"
                             continue
                         fi
-                        RULES="${RULES}SUBSYSTEM==\"tty\", KERNELS==\"${RELAY_PORTS[$i]}\", SYMLINK+=\"relay_radio\", MODE=\"0666\"\n"
+                        RULES="${RULES}SUBSYSTEM==\"tty\", ${RELAY_MATCH[$i]}, SYMLINK+=\"relay_radio\", MODE=\"0666\"\n"
                         ASSIGNED_RADIO=true
                         echo "    → /dev/relay_radio"
                         break
@@ -703,7 +720,7 @@ except Exception as e:
                             echo "    Charger relay already assigned — pick another"
                             continue
                         fi
-                        RULES="${RULES}SUBSYSTEM==\"tty\", KERNELS==\"${RELAY_PORTS[$i]}\", SYMLINK+=\"relay_charger\", MODE=\"0666\"\n"
+                        RULES="${RULES}SUBSYSTEM==\"tty\", ${RELAY_MATCH[$i]}, SYMLINK+=\"relay_charger\", MODE=\"0666\"\n"
                         ASSIGNED_CHARGER=true
                         echo "    → /dev/relay_charger"
                         break
@@ -713,7 +730,7 @@ except Exception as e:
                             echo "    PTT relay already assigned — pick another"
                             continue
                         fi
-                        RULES="${RULES}SUBSYSTEM==\"tty\", KERNELS==\"${RELAY_PORTS[$i]}\", SYMLINK+=\"relay_ptt\", MODE=\"0666\"\n"
+                        RULES="${RULES}SUBSYSTEM==\"tty\", ${RELAY_MATCH[$i]}, SYMLINK+=\"relay_ptt\", MODE=\"0666\"\n"
                         ASSIGNED_PTT=true
                         echo "    → /dev/relay_ptt"
                         break

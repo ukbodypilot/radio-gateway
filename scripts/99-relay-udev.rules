@@ -1,24 +1,20 @@
-# Udev rules for CH340 USB relay modules — persistent symlinks by physical port
+# Udev rules for CH340 USB relay modules: persistent names under /dev
 #
-# Each relay is identified by its physical USB port path, so swapping
-# which port a relay is plugged into will NOT silently change which
-# device controls what.
+# scripts/install.sh writes these for you. To do it by hand, use ONE of the two
+# forms below. Do not match KERNELS=="1-1.3:1.0" or similar: the leading number
+# is the USB bus, which can change at boot, and the name then disappears.
 #
-# Setup:
-#   1. Plug in one relay at a time
-#   2. Find its port path:
-#        udevadm info -a -n /dev/ttyUSB0 | grep KERNELS
-#      Use the first KERNELS value (e.g. "1-1.2")
-#   3. Replace REPLACE_WITH_PORT_PATH below with that value
-#   4. Copy this file:
-#        sudo cp scripts/99-relay-udev.rules /etc/udev/rules.d/
-#   5. Reload:
-#        sudo udevadm control --reload-rules && sudo udevadm trigger
-#   6. Verify:
-#        ls -l /dev/relay_radio /dev/relay_charger
-#
-# Radio power relay — toggled with 'j' key at runtime
-SUBSYSTEM=="tty", KERNELS=="REPLACE_WITH_PORT_PATH", SYMLINK+="relay_radio"
+# After editing:
+#   sudo cp scripts/99-relay-udev.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=tty
+#   ls -l /dev/relay_radio /dev/relay_charger
 
-# Charger relay — automatic schedule (overnight charging)
-SUBSYSTEM=="tty", KERNELS=="REPLACE_WITH_PORT_PATH", SYMLINK+="relay_charger"
+# One relay: match the chip, so it works in any port. This matches EVERY CH340,
+# so use the second form if another CH340 device is ever plugged in.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="relay_radio", MODE="0666"
+
+# Several relays: match the port each one is plugged into. Find the value with
+#   udevadm info -q property -n /dev/ttyUSB0 | grep ^ID_PATH=
+# then comment out the rule above and uncomment these.
+#SUBSYSTEM=="tty", ENV{ID_PATH}=="REPLACE_WITH_ID_PATH", SYMLINK+="relay_radio", MODE="0666"
+#SUBSYSTEM=="tty", ENV{ID_PATH}=="REPLACE_WITH_ID_PATH", SYMLINK+="relay_charger", MODE="0666"

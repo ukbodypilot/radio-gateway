@@ -4,6 +4,11 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Installer: the relay's `/dev` name survives a reboot.** `install.sh` matched USB relays on a path that starts
+  with the USB bus number, which the kernel can change at boot; `/dev/relay_radio` then vanished with the relay
+  plugged in and working. One relay is now matched by its USB vendor/product ID, several by port without the bus
+  number. Already affected: re-run the installer's relay step, or edit `/etc/udev/rules.d/99-relay-udev.rules` as
+  shown in `scripts/99-relay-udev.rules`.
 - **IC-7100: packet obeys the HF and VHF/UHF antenna checkboxes.** Direwolf's keying went straight to the radio;
   it now passes the same check as the PTT button, and refused key-ups are logged and counted as `blocked` on the
   packet page. Unkeying is never refused.
