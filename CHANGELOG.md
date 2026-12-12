@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Two browsers can no longer both get the web microphone.** It was marked as taken only after the first one had been
+  told it was connected, so a second one arriving in between got in as well. Same for the room monitor.
 - **TH-9800 dial presses no longer report "no response" when the radio answered.** Only a new channel number counted, so
   every press in the radio's menus failed on the web page and went into the dashboard's missed count.
 - **An endpoint radio no longer stays keyed when its link drops.** The only limit on a transmission was the gateway's

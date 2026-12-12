@@ -227,12 +227,20 @@ def end_to_end():
     parent = types.SimpleNamespace(gateway=types.SimpleNamespace(web_mic_source=mic))
     srv = serve(parent)
     port = srv.server_address[1]
+    real = web_routes_stream._ws_handshake
+
+    def slow(handler, key):         # a loaded machine pausing right after the 101
+        sock = real(handler, key)
+        time.sleep(0.3)
+        return sock
+    web_routes_stream._ws_handshake = slow
     s, resp = browser_connect(port, '/ws_mic')
     check("101 with the RFC 6455 accept key",
           b'101' in resp and b's3pPLMBiTxaQ9kYGzzhZRbK+xOo=' in resp, resp.decode(errors='replace'))
     s2, resp2 = browser_connect(port, '/ws_mic')
     check("second mic client refused with 409", b'409' in resp2.split(b'\r\n')[0], resp2[:40])
     s2.close()
+    web_routes_stream._ws_handshake = real
     pcm = os.urandom(1920)
     # Header, mask and payload deliberately sent in separate segments.
     raw = ws_encode(WS_OP_BINARY, pcm, mask=True)

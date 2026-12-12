@@ -31,6 +31,19 @@ def _ws_refuse(handler, code):
     handler.end_headers()
 
 
+_claim_lock = _thr.Lock()
+
+
+def _claim(src):
+    """Take a one-client source, or False if it is in use. Done before the
+    handshake: claiming after it let a second client in during the gap."""
+    with _claim_lock:
+        if src.client_connected:
+            return False
+        src.client_connected = True
+        return True
+
+
 def _ws_handshake(handler, ws_key):
     """Send the 101 and return the raw socket.
 
@@ -175,17 +188,10 @@ def handle_ws_mic(handler, parent):
         _ws_refuse(handler, 503)
         return
     # Reject if another mic client is already connected
-    if _mic_src.client_connected:
+    if not _claim(_mic_src):
         _ws_refuse(handler, 409)  # Conflict
         return
-    _sock = _ws_handshake(handler, ws_key)
     _client_ip = handler.client_address[0]
-    _sock.settimeout(30)
-    _sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    _enable_ws_keepalive(_sock)
-    _mic_src.client_connected = True
-    _mic_src.unkey('new connection')  # never inherit a previous client's key
-    print(f"\n[WS-Mic] Browser mic connected from {_client_ip}")
     # Connecting does NOT transmit. The browser holds the socket open
     # between overs to avoid re-paying handshake latency, and keys with
     # explicit KEY/UNKEY text frames while the operator holds the button.
@@ -210,6 +216,12 @@ def handle_ws_mic(handler, parent):
             _mic_src.push_audio(payload)
 
     try:
+        _mic_src.unkey('new connection')  # never inherit a previous client's key
+        _sock = _ws_handshake(handler, ws_key)
+        _sock.settimeout(30)
+        _sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        _enable_ws_keepalive(_sock)
+        print(f"\n[WS-Mic] Browser mic connected from {_client_ip}")
         _ws_read_loop(_sock, _on_message)
     finally:
         # Order matters: unkey BEFORE clearing client_connected, so the
@@ -237,21 +249,21 @@ def handle_ws_monitor(handler, parent):
     if not _mon_src:
         _ws_refuse(handler, 503)
         return
-    if _mon_src.client_connected:
+    if not _claim(_mon_src):
         _ws_refuse(handler, 409)
         return
-    _sock = _ws_handshake(handler, ws_key)
     _client_ip = handler.client_address[0]
-    _sock.settimeout(30)
-    _sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    _enable_ws_keepalive(_sock)
-    _mon_src.client_connected = True
-    print(f"\n[WS-Monitor] Room monitor connected from {_client_ip}")
+
     def _on_message(opcode, payload):
         if opcode == WS_OP_BINARY:  # PCM audio data
             _mon_src.push_audio(payload)
 
     try:
+        _sock = _ws_handshake(handler, ws_key)
+        _sock.settimeout(30)
+        _sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        _enable_ws_keepalive(_sock)
+        print(f"\n[WS-Monitor] Room monitor connected from {_client_ip}")
         _ws_read_loop(_sock, _on_message)
     finally:
         _mon_src.client_connected = False
