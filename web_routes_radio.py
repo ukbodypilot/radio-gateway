@@ -459,6 +459,7 @@ def handle_catcmd(handler, parent):
             result = {'ok': True}
         elif cmd == 'SERIAL_DISCONNECT' and gw and gw.cat_client:
             _release_th9800(gw)
+            gw.cat_client._open_serial = False      # on purpose: leave it closed
             gw.cat_client._pause_drain()
             try:
                 resp = gw.cat_client._send_cmd("!serial disconnect")

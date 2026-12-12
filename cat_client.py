@@ -94,7 +94,7 @@ class RadioCATClient:
         self._cmd_no_response = 0  # commands with no radio response
         self._last_no_response = ''  # description of last no-response event
         self._last_radio_rx = 0  # monotonic time of last radio packet received
-        self._open_serial = False  # open the serial port at the next reopen()
+        self._open_serial = False  # the radio's serial port should be open: reopen() sees to it
         self._sock_dead = False  # server closed the link; reopen() brings it back
         self._radio_tx = None    # the RADIO's own TX state (None = not known)
         self._ptt_wanted = False # last !ptt we sent
@@ -166,12 +166,10 @@ class RadioCATClient:
     def connected(self):
         return self._sock is not None and not self._sock_dead
 
-    def retry_in_background(self, open_serial=True):
-        """After a failed connect(): let the drain thread keep trying, and with
-        *open_serial* open the radio's serial port once the server answers."""
+    def retry_in_background(self):
+        """After a failed connect(): let the drain thread keep trying."""
         self._stop = False
         self._sock_dead = True
-        self._open_serial = open_serial
 
     def reopen(self):
         """Replace a dead TCP link in place (same object, same drain thread).
@@ -204,8 +202,11 @@ class RadioCATClient:
         resp = self._send_cmd("!serial status")
         self._serial_connected = bool(resp and resp.endswith('serial connected'))
         if self._open_serial and not self._serial_connected:
+            # A restarted server waits to be told. Cleared meanwhile: a server
+            # that dies on this command must not have us back here recursively.
             self._open_serial = False
             print(f"  CAT: {self.open_serial() or 'no reply to serial connect'}")
+            self._open_serial = True
         return True
 
     def open_serial(self):
@@ -216,6 +217,7 @@ class RadioCATClient:
             resp = self._send_cmd("!serial connect", timeout=10.0)
         finally:
             self._drain_paused = paused
+            self._open_serial = True
         self._serial_connected = bool(resp and (
             resp.endswith('serial connected') or resp.endswith('already connected')))
         if self._serial_connected:
@@ -552,7 +554,7 @@ class RadioCATClient:
         self._radio_tx = None
         ok = self.connect()
         if not ok:
-            self.retry_in_background(open_serial=False)
+            self.retry_in_background()
         self.start_background_drain()
         return ok
 

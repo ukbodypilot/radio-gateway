@@ -20,7 +20,8 @@ All notable changes to Radio Gateway.
 - **A bus whose key-up fails retries every second** and holds its audio back, instead of playing into an unkeyed radio.
   Store-and-forward gives up after 10 s and drops the recording.
 - **The TH-9800 starts without the CAT server or the AIOC** and picks each up when it appears. Either one missing at
-  startup used to need a gateway restart.
+  startup used to need a gateway restart. A CAT server restarted on its own also gets the radio's serial port opened
+  again, unless it was disconnected from the web page.
 - **TH-9800 filter settings apply at startup.** They were read under names that don't exist, so the defaults were used.
 - Removed: the old AIOC stream recovery (`core/audio_restart.py`), which nothing called; `AIOC_INPUT_DEVICE` and
   `AIOC_OUTPUT_DEVICE`, which only it read; and three copies of the relay (RTS) switching in playback, TTS and smart

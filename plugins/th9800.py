@@ -878,6 +878,7 @@ class TH9800Plugin:
                 print(f"  TH-9800: CAT connected ({host}:{port})")
             else:
                 print(f"  TH-9800: CAT connection failed -- will keep trying")
+                self._cat_client._open_serial = True
                 self._cat_client.retry_in_background()
             self._cat_client.start_background_drain()
         except Exception as e:

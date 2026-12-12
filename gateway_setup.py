@@ -1018,6 +1018,7 @@ def setup_cat_connect(gw):
               "serial port when it answers")
         return
     print("Connecting TH-9800 serial...")
+    gw.cat_client._open_serial = True       # and again whenever the server restarts
     try:
         with gw.cat_client._sock_lock:
             gw.cat_client._sock.sendall(b"!serial disconnect\n")

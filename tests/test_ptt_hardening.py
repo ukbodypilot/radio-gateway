@@ -315,12 +315,13 @@ def test_tx_radio():
           p.log == [True, False] and len(gw.sent) == 2, f"{p.log} {gw.sent}")
 
 
-def fake_cat_server(port, seen):
+def fake_cat_server(port, seen, conns):
     s = socket.create_server(('127.0.0.1', port))
 
     def run():
         while True:
             c, _ = s.accept()
+            conns.append(c)
             for line in c.makefile():
                 line = line.strip()
                 seen.append(line)
@@ -353,10 +354,21 @@ def test_start_without():
     q = p._processor
     check("filter settings are used", (q.enable_hpf, q.hpf_cutoff, q.enable_lpf, q.lpf_cutoff)
           == (False, 500, True, 2500))
-    fake_cat_server(port, seen)
+    conns = []
+    fake_cat_server(port, seen, conns)
     with quiet():
         ok = until(lambda: c.connected and c._rts_usb, 12)
     check("connects by itself, opens the serial port", ok and '!serial connect' in seen, str(seen))
+    for closed_by_us in (False, True):
+        c._open_serial = not closed_by_us
+        seen.clear()
+        with quiet():
+            conns[-1].shutdown(socket.SHUT_RDWR)        # the server restarts, its port closed
+            until(lambda: '!serial status' in seen, 12)
+            until(lambda: '!serial connect' in seen, 1)
+        check("CAT server restarts: " + ("serial port left closed if the operator closed it" if closed_by_us
+                                         else "serial port opened again"),
+              '!serial status' in seen and ('!serial connect' in seen) != closed_by_us, str(seen))
     with quiet():
         p.teardown()
 
