@@ -93,6 +93,9 @@ class RadioCATClient:
         self._cmd_no_response = 0  # commands with no radio response
         self._last_no_response = ''  # description of last no-response event
         self._last_radio_rx = 0  # monotonic time of last radio packet received
+        self._sock_dead = False  # server closed the link; reopen() brings it back
+        self._radio_tx = None    # the RADIO's own TX state (None = not known)
+        self._ptt_wanted = False # last !ptt we sent
 
     def _logmsg(self, msg, console=False):
         """Write debug message to cat_debug.log. Only prints to console if verbose or console=True."""
@@ -157,17 +160,83 @@ class RadioCATClient:
                 pass
             self._log = None
 
+    def reopen(self):
+        """Replace a dead TCP link in place (same object, same drain thread).
+
+        The server releasing PTT when its client vanishes makes this safe to do
+        at any time; before it existed, a CAT server restart left the gateway
+        unable to key or unkey until the gateway was restarted too.
+        """
+        with self._sock_lock:
+            if self._stop or not self._sock_dead:
+                return self._sock is not None and not self._sock_dead
+            try:
+                self._sock.close()
+            except Exception:
+                pass
+            sock = None
+            try:
+                sock = socket.create_connection((self._host, self._port), timeout=2.0)
+                self._sock, self._buf = sock, b''
+                sock.sendall(f"!pass {self._password}\n".encode())
+                resp = self._recv_line(timeout=2.0)
+                if not resp or 'Login Successful' not in resp:
+                    raise OSError(f"auth failed: {resp}")
+            except Exception as e:
+                self._logmsg(f"  CAT reopen failed: {e}")
+                return False
+            self._sock_dead = False
+            self._radio_tx = None
+        print("  CAT: reconnected to the CAT server")
+        resp = self._send_cmd("!serial status")
+        self._serial_connected = bool(resp and resp.endswith('serial connected'))
+        return True
+
+    def ptt(self, state_on):
+        """Key or unkey by CAT. Returns the server's reply line, or None."""
+        self._ptt_wanted = bool(state_on)
+        cmd = "!ptt on" if state_on else "!ptt off"
+        paused = self._drain_paused     # already paused during an AIOC key
+        self._pause_drain()
+        self._radio_tx = None           # an old "transmitting" must not outlive this
+        try:
+            resp = self._send_cmd(cmd)
+            if resp is None and self._sock_dead and self.reopen():
+                resp = self._send_cmd(cmd)
+        finally:
+            self._drain_paused = paused
+        self._note_radio_word(resp)
+        if resp:
+            self._serial_connected = 'serial not connected' not in resp
+        return resp
+
+    def query_radio_tx(self):
+        """Ask the server whether the radio is transmitting (True/False/None)."""
+        paused = self._drain_paused
+        self._pause_drain()
+        try:
+            resp = self._send_cmd("!pttstate")
+        finally:
+            self._drain_paused = paused
+        self._note_radio_word(resp)
+        return self._radio_tx
+
+    def _note_radio_word(self, resp):
+        for word in (resp or '').lower().split():
+            if word.startswith('radio='):
+                self._radio_tx = {'true': True, 'false': False}.get(word[6:])
+
     def _send_cmd(self, cmd):
         """Send text command and return response line.
         Auto-re-authenticates if server returns 'Unauthorized'.
         Acquires _sock_lock to prevent drain thread from reading concurrently."""
-        if not self._sock:
+        if not self._sock or self._sock_dead:
             return None
         with self._sock_lock:
             try:
                 self._sock.sendall(f"{cmd}\n".encode())
                 self._last_activity = time.monotonic()
-                resp = self._recv_line(timeout=2.0)
+                resp = self._recv_reply(cmd)
                 if resp and 'Unauthorized' in resp:
                     self._logmsg(f"  CAT: session lost auth, re-authenticating...", console=True)
                     self._sock.sendall(f"!pass {self._password}\n".encode())
@@ -176,13 +245,35 @@ class RadioCATClient:
                         # Retry the original command
                         self._sock.sendall(f"{cmd}\n".encode())
                         self._last_activity = time.monotonic()
-                        resp = self._recv_line(timeout=2.0)
+                        resp = self._recv_reply(cmd)
                     else:
                         self._logmsg(f"  CAT: re-auth failed: {auth_resp}", console=True)
                 return resp
             except Exception as e:
                 self._logmsg(f"  CAT send error: {e}")
+                self._sock_dead = True
                 return None
+
+    def _recv_reply(self, cmd, timeout=2.0):
+        """Read the reply to THIS command, skipping any other line.
+
+        Replies echo the command. One that arrived after its own timeout used to
+        be taken as the answer to the next command, so every later PTT was
+        checked against the one before it.
+        """
+        name, _, arg = cmd.lstrip('!').partition(' ')
+        echo = f"CMD{{{name}[{arg}]}}" if arg else f"CMD{{{name}}}"
+        deadline = time.monotonic() + timeout
+        while not self._sock_dead:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            line = self._recv_line(timeout=left)
+            if line and line.startswith(echo):
+                return line
+            if line:
+                self._logmsg(f"  CAT: skipped stale line {line!r} (want {echo})")
+        return None
 
     def _with_usb_rts(self, func):
         """Run func() with RTS in USB Controlled mode, restore afterwards if changed."""
@@ -241,12 +332,14 @@ class RadioCATClient:
                 self._sock.settimeout(remaining)
                 data = self._sock.recv(1024)
                 if not data:
+                    self._sock_dead = True
                     return None
                 self._buf += data
                 self._last_activity = time.monotonic()
             except socket.timeout:
                 break
             except Exception:
+                self._sock_dead = True
                 return None
         return None
 
@@ -266,11 +359,13 @@ class RadioCATClient:
                 try:
                     data = self._sock.recv(4096)
                     if not data:
+                        self._sock_dead = True
                         break
                     self._buf += data
                 except socket.timeout:
                     pass
                 except Exception:
+                    self._sock_dead = True
                     break
             # Process any buffered packets
             self._recv_line(timeout=0.1)
@@ -278,12 +373,11 @@ class RadioCATClient:
     def set_rts(self, usb_controlled):
         """Set RTS state. True = USB Controlled, False = Radio Controlled."""
         resp = self._send_cmd(f"!rts {usb_controlled}")
-        # Response format: "CMD{rts[True]} True" — check for 'true' anywhere
-        if resp:
-            self._rts_usb = 'true' in resp.lower()
-        else:
-            self._rts_usb = usb_controlled
-        self._logmsg(f"  CAT RTS set to {'USB' if self._rts_usb else 'Radio'} Controlled: {resp}")
+        # Reply: "CMD{rts[True]} True". Only the last word is the state; the echo
+        # says what was asked. No reply or no serial link: the position is unknown.
+        word = resp.split()[-1].lower() if resp else ''
+        self._rts_usb = {'true': True, 'false': False}.get(word)
+        self._logmsg(f"  CAT RTS asked={usb_controlled} now={self._rts_usb}: {resp}")
         return resp
 
     def query_rts(self):
@@ -390,14 +484,8 @@ class RadioCATClient:
                 self._drain_paused = False
             return True
         if cmd_name == 'MIC_PTT':
-            self._pause_drain()
-            try:
-                resp = self._send_cmd("!ptt")
-                if resp and 'serial not connected' in resp:
-                    return 'serial not connected'
-            finally:
-                self._drain_paused = False
-            return True
+            # A blind toggle here is how the page and the radio got out of step.
+            return 'PTT goes through the TH-9800 plugin'
         entry = self.WEB_COMMANDS.get(cmd_name)
         if not entry:
             return False
@@ -443,6 +531,8 @@ class RadioCATClient:
         time.sleep(0.5)
         self._stop = False
         self._buf = b''
+        self._sock_dead = False
+        self._radio_tx = None
         if self.connect():
             self.start_background_drain()
             return True
@@ -489,7 +579,15 @@ class RadioCATClient:
         """Start background thread that continuously reads radio packets for live state updates."""
         def _drain_loop():
             _was_paused = False
+            _next_reopen = 0.0
             while self._sock and not self._stop:
+                if self._sock_dead:
+                    self._drain_active = False
+                    if time.monotonic() >= _next_reopen:
+                        self.reopen()
+                        _next_reopen = time.monotonic() + 5.0
+                    time.sleep(0.1)
+                    continue
                 if self._drain_paused:
                     self._drain_active = False
                     _was_paused = True
@@ -618,7 +716,11 @@ class RadioCATClient:
                     b = data[4]
                     icons['NEG'] = bool(b & 0x02)
                     icons['POS'] = bool(b & 0x08)
-                    icons['TX'] = bool(b & 0x20)
+                    # The radio never sets TX here, so while keyed a clear bit
+                    # means nothing; after a release it backs up the 0x15 icon.
+                    if b & 0x20 or not self._ptt_wanted:
+                        icons['TX'] = bool(b & 0x20)
+                        self._note_tx_icons()
                     icons['MAIN'] = bool(b & 0x80)
                 # Index 4: PREF, SKIP, ENC, DEC
                 if len(data) > 5:
@@ -674,6 +776,8 @@ class RadioCATClient:
             if name:
                 target = 'COMMON' if name in ('SET', 'KEY2', 'LOCK', 'APO') else vfo
                 self._icons[target][name] = icon_on
+                if name == 'TX':
+                    self._note_tx_icons()
                 # Update power from individual icon commands
                 if name == 'PWR_LOW' and icon_on:
                     self._power[vfo] = 'L'
@@ -686,6 +790,10 @@ class RadioCATClient:
             self._logmsg(f"    [pkt] ICON 0x{pkt_type:02X} vfo={vfo} on={icon_on} name={name}", console=False)
         else:
             self._logmsg(f"    [pkt] type=0x{pkt_type:02X} vfo=0x{vfo_byte:02X} data={data.hex()}", console=False)
+
+    def _note_tx_icons(self):
+        self._radio_tx = bool(self._icons[self.LEFT].get('TX')
+                              or self._icons[self.RIGHT].get('TX'))
 
     def _build_packet(self, payload):
         """Build full AA FD <len> <payload> <checksum> packet, return hex string."""

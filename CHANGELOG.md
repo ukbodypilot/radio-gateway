@@ -4,6 +4,19 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **TH-9800: PTT on the page is the radio's real state.** The page, the web route, the plugin and the CAT server each
+  kept their own "keyed" flag, and none asked the radio; a time-out, a bus or a failed key put them out of step. The
+  CAT server now waits for the radio's own TX icon (and resends if it does not come), the button asks for a definite
+  on or off, and the page shows the gateway's state with a note when the radio disagrees. Needs the matching
+  TH9800_CAT; with an older one it works as before and shows "not reported".
+- **TH-9800: an unkey that fails is retried until it gets through.** It was sent once, after the time-out timer had
+  been cancelled. Now the timer keeps running and the radio counts as keyed until the release is confirmed. The CAT
+  link is reopened by itself, so restarting the CAT server no longer needs a gateway restart to get PTT back (press
+  Connect for the serial side). Toggle RTS is refused while transmitting: it cuts the line the unkey travels on.
+- **TH-9800: the AIOC crashing mid-transmission unkeys the radio.** If it leaves USB, re-enumerates, or stops taking
+  audio while keyed, the radio is released at once, through CAT when the AIOC's own PTT line is stuck on. Keying is
+  refused while it is missing. TX audio and the PTT handle are reopened when it returns; before, both stayed dead
+  until a gateway restart. Removed the old second copy of the PTT code in `core/ptt.py`.
 - **Installer: the relay's `/dev` name survives a reboot.** `install.sh` matched USB relays on a path that starts
   with the USB bus number, which the kernel can change at boot; `/dev/relay_radio` then vanished with the relay
   plugged in and working. One relay is now matched by its USB vendor/product ID, several by port without the bus

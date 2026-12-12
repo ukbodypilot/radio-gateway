@@ -570,6 +570,7 @@
           <button id="ptt-btn" class="ptt-pad" onclick="togglePTT()" aria-label="Push to talk">
             <span class="ptt-idle">Push to talk</span><span class="ptt-live">On air</span>
           </button>
+          <span id="ptt-note" class="ptt-hint" role="status"></span>
           <span class="ptt-hint"><span class="ptt-idle">Click once to key the radio, again to release.</span><span class="ptt-live">Click to release. The transmit timeout still applies.</span></span>
         </div>
       </div>
@@ -632,7 +633,8 @@
 <script src="/pages/common.js"></script>
 <script>
 var _volTimer = {};
-var _pttActive = false;
+var _pttActive = false;   // what the button shows; only the gateway's word changes it
+var _pttSeq = 0, _pttBusy = 0, _pttSeen = Date.now();
 var _lastIconState = {};
 var _sliderActive = {};
 
@@ -655,12 +657,47 @@ function catCmd(cmd) {
     }).catch(function(){});
 }
 
-function togglePTT() {
-  var btn = document.getElementById('ptt-btn');
-  catCmd('MIC_PTT');
-  _pttActive = !_pttActive;
-  btn.classList.toggle('on', _pttActive);
+var PTT_NOTES = {
+  unconfirmed: 'Keyed. The radio has not reported transmitting.',
+  dropped: 'Keyed, but the radio says it is not transmitting.',
+  failed: 'Key failed.',
+  stuck: 'RELEASE NOT CONFIRMED. The radio may still be transmitting. Retrying.',
+  elsewhere: 'The radio is transmitting, but not keyed from here.'
+};
+
+function showPTT(p) {
+  _pttActive = !!p.on;
+  _pttSeen = Date.now();
+  document.getElementById('ptt-btn').classList.toggle('on', _pttActive);
+  var note = PTT_NOTES[p.state] || '';
+  if (p.error && (note || p.error.indexOf('unkeyed:') === 0)) note += (note ? ' ' : '') + '(' + p.error + ')';
+  setText(document.getElementById('ptt-note'), note);
 }
+
+function togglePTT() {
+  // Ask for a definite state, never "the other one": if this page is out of
+  // date the worst a click can do is repeat what is already so.
+  var want = !_pttActive, seq = ++_pttSeq;
+  _pttActive = want;      // so a second click during the request means "undo"
+  _pttBusy++;
+  setText(document.getElementById('ptt-note'), want ? 'Keying...' : 'Releasing...');
+  postJson('/catcmd', {cmd: 'MIC_PTT', state: want})
+    .then(function(d) {
+      _pttBusy--;
+      if (seq !== _pttSeq) return;
+      if (d.ptt) showPTT(d.ptt);
+      else document.getElementById('ptt-btn').classList.toggle('on', want);
+      if (!d.ok && d.error) showError(d.error);
+    }).catch(function() {
+      _pttBusy--;
+      if (seq === _pttSeq) showError('No answer from the gateway. PTT state unknown.');
+    });
+}
+
+setInterval(function() {
+  if (Date.now() - _pttSeen > 5000 && _pttActive)
+    setText(document.getElementById('ptt-note'), 'No answer from the gateway. PTT state unknown.');
+}, 1000);
 
 function catConnect() {
   var btn = document.getElementById('cat-connect-btn');
@@ -740,6 +777,7 @@ function setIcon(id, on) {
 
 createPoller('/catstatus', 1000, function(d) {
     var _e = _radioEls;
+    if (d.ptt && !_pttBusy) showPTT(d.ptt);
     if (!d.connected) {
       if (_e['cat-offline']) _e['cat-offline'].style.display = 'block';
       if (_e['radio-panel']) _e['radio-panel'].style.display = 'none';

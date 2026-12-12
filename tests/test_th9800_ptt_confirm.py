@@ -36,6 +36,11 @@ class FakeCat:
     def _pause_drain(self):
         self._drain_paused = True
 
+    _radio_tx = None
+
+    def ptt(self, on):
+        return self._send_cmd('!ptt on' if on else '!ptt off')
+
     def _send_cmd(self, cmd):
         self.sent.append(cmd)
         r = self.reply

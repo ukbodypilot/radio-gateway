@@ -418,6 +418,13 @@ def handle_linkcmd(handler, parent):
         pass
     return
 
+def _release_th9800(gw):
+    """Unkey before taking the CAT link away; afterwards the unkey can't arrive."""
+    th = getattr(gw, 'th9800_plugin', None)
+    if th is not None and th.ptt_active:
+        th._set_ptt(False)
+
+
 def handle_catcmd(handler, parent):
     """POST /catcmd"""
     length = int(handler.headers.get('Content-Length', 0))
@@ -437,12 +444,14 @@ def handle_catcmd(handler, parent):
         elif cmd == 'GET_TX_RADIO' and gw:
             result = {'ok': True, 'radio': str(getattr(gw.config, 'TX_RADIO', 'th9800')).lower()}
         elif cmd == 'CAT_DISCONNECT' and gw and gw.cat_client:
+            _release_th9800(gw)
             gw.cat_client._stop = True
             gw.cat_client.close()
             gw.cat_client = None
             print("\n  [CAT] Disconnected via web")
             result = {'ok': True}
         elif cmd == 'SERIAL_DISCONNECT' and gw and gw.cat_client:
+            _release_th9800(gw)
             gw.cat_client._pause_drain()
             try:
                 resp = gw.cat_client._send_cmd("!serial disconnect")
@@ -487,27 +496,28 @@ def handle_catcmd(handler, parent):
             resp = gw.cat_client._send_cmd("!serial status")
             result = {'ok': True, 'status': resp or 'unknown'}
         elif cmd == 'MIC_PTT' and gw:
-            # Key/unkey TH-9800 via configured PTT_METHOD, regardless of TX_RADIO
-            gw._web_th9800_ptt = not getattr(gw, '_web_th9800_ptt', False)
-            state = gw._web_th9800_ptt
-            # Prefer the plugin: it owns _ptt_lock, so this button can't
-            # interleave its RTS-switch/HID-write sequence with a bus PTT
-            # worker or the SDR-rebroadcast path (the gw._ptt_* helpers key
-            # the same AIOC device on a different lock domain — i.e. none).
-            # The plugin dispatches on the same PTT_METHOD config value.
+            # Key/unkey TH-9800 via configured PTT_METHOD, regardless of TX_RADIO.
+            # The page says which state it wants. Without one (an old page) flip
+            # what the plugin really has, never a private flag: that drifted
+            # whenever a bus, the time-out or a failure changed PTT.
             _th = getattr(gw, 'th9800_plugin', None)
-            if _th is not None:
-                _th._set_ptt(state)
+            if _th is None:
+                result = {'ok': False, 'error': 'TH-9800 is not running'}
             else:
-                method = str(getattr(gw.config, 'PTT_METHOD', 'aioc')).lower()
-                if method == 'relay':
-                    gw._ptt_relay(state)
-                elif method == 'software':
-                    gw._ptt_software(state)
-                else:
-                    gw._ptt_aioc(state)
-            result = {'ok': True}
+                state = data.get('state')
+                state = (not _th.ptt_active) if state is None else bool(state)
+                r = _th.execute({'cmd': 'ptt', 'state': state})
+                err = r.get('error')
+                if state and err and _th._ptt_active:
+                    _th._set_ptt(False)     # nobody is left holding a failed key
+                result = {'ok': r['ok'], 'ptt': _th.ptt_view()}
+                if err:
+                    result['error'] = err
+        elif (cmd == 'TOGGLE_RTS' and gw and getattr(gw, 'th9800_plugin', None)
+                and gw.th9800_plugin.ptt_active):
+            result = {'ok': False, 'error': 'Transmitting: release PTT before switching RTS'}
         elif cmd == 'CAT_RECONNECT' and gw:
+            _release_th9800(gw)
             if gw.cat_client:
                 ok = gw.cat_client.reconnect()
                 print(f"\n  [CAT] Reconnected via web: {'ok' if ok else 'failed'}")
@@ -521,6 +531,10 @@ def handle_catcmd(handler, parent):
                 if cat.connect():
                     cat.start_background_drain()
                     gw.cat_client = cat
+                    # The plugin keys through its own reference; left on the
+                    # closed client, PTT stayed dead after a reconnect.
+                    if getattr(gw, 'th9800_plugin', None):
+                        gw.th9800_plugin._cat_client = cat
                     print("\n  [CAT] Connected via web")
                     result = {'ok': True}
                 else:

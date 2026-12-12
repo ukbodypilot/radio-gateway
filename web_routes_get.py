@@ -174,6 +174,8 @@ def handle_catstatus(handler, parent):
         if parent.gateway.cat_client:
             data = parent.gateway.cat_client.get_radio_state()
             data['cat_enabled'] = True
+        if getattr(parent.gateway, 'th9800_plugin', None):
+            data['ptt'] = parent.gateway.th9800_plugin.ptt_view()
     try:
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
