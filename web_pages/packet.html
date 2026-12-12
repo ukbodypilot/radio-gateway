@@ -606,10 +606,12 @@ function pollStatus() {
       var pttN = st_.ptt_set || 0;
       var unk  = st_.unknown || 0;
       var err  = st_.errors || 0;
+      var blk  = st_.blocked || 0;  // key-ups refused by the antenna interlock
       rcEl.textContent = 'conn=' + conn + ' ptt=' + pttN +
+                        (blk ? ' blocked=' + blk : '') +
                         (unk ? ' unk=' + unk : '') +
                         (err ? ' err=' + err : '');
-      rcEl.className = 'pkt-val ' + (err || unk ? 'yellow' : 'cyan');
+      rcEl.className = 'pkt-val ' + (err || unk || blk ? 'yellow' : 'cyan');
     } else {
       rcWrap.style.display = 'none';
     }

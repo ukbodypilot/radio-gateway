@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **IC-7100: packet obeys the HF and VHF/UHF antenna checkboxes.** Direwolf's keying went straight to the radio;
+  it now passes the same check as the PTT button, and refused key-ups are logged and counted as `blocked` on the
+  packet page. Unkeying is never refused.
 - **IC-7100: the page says when the radio is off.** The radio's USB chip is bus-powered, so the serial port opens
   with the radio switched off; it showed as connected with its last readings, and logged ~90 timeouts a minute.
   After 3 s of silence the status now has `radio_on: false` and blank readings, the page shows "off or not

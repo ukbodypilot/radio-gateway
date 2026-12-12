@@ -1549,19 +1549,23 @@ class IC7100Rigctld:
     )
 
     def __init__(self, civ_provider, host='127.0.0.1', port=4532,
-                 ptt_settle_ms=200):
+                 ptt_settle_ms=200, tx_block_reason=None):
         """*civ_provider* returns the current CIVController (or None), so a
         reconnect that replaces the controller is picked up. *ptt_settle_ms*
         delays the reply to a key-up so the radio's TX stage is up before
-        direwolf starts sending audio.
+        direwolf starts sending audio. *tx_block_reason* is asked before every
+        key-up and returns why TX is not allowed, or None; unkeying is never
+        refused.
         """
         self._get_civ = civ_provider
+        self._tx_block_reason = tx_block_reason or (lambda: None)
         self._host = host
         self._port = port
         self._server = None
         self._thread = None
         self._running = False
-        self._stats = {'connects': 0, 'ptt_set': 0, 'unknown': 0, 'errors': 0}
+        self._stats = {'connects': 0, 'ptt_set': 0, 'blocked': 0,
+                       'unknown': 0, 'errors': 0}
         # After CI-V acknowledges PTT-on, we hold the rigctld response back
         # by this many milliseconds before letting Direwolf proceed. The
         # rigctld 'RPRT 0' is what gates Direwolf's first audio sample —
@@ -1696,6 +1700,11 @@ class IC7100Rigctld:
             civ = self._get_civ()
             if not civ or not civ.connected:
                 return 'RPRT -6\n'
+            reason = self._tx_block_reason() if state else None
+            if reason:
+                self._stats['blocked'] += 1
+                print(f"[IC7100-Rigctld] {op} PTT refused: {reason}", flush=True)
+                return 'RPRT -9\n'
             ok = civ.set_ptt(state)
             self._stats['ptt_set'] += 1
             # Hold the OK back for ptt_settle_ms on the way up so Direwolf
@@ -2006,7 +2015,8 @@ class IC7100Plugin(RadioPlugin):
         # mode) can connect without a startup race. Port is configurable;
         # default 4532 is hamlib standard.
         rigctld_port = int(config.get('rigctld_port', 4532))
-        self._rigctld = IC7100Rigctld(lambda: self._civ, port=rigctld_port)
+        self._rigctld = IC7100Rigctld(lambda: self._civ, port=rigctld_port,
+                                      tx_block_reason=self._tx_block_reason)
         if not self._rigctld.start():
             print("[IC7100] Rigctld shim failed to start — packet TNC will not "
                   "be available until next setup", flush=True)
@@ -2112,6 +2122,22 @@ class IC7100Plugin(RadioPlugin):
             return {"ok": False, "error": f"unknown command: {action}"}
         return handler(self, cmd)
 
+    def _tx_block_reason(self):
+        """Why keying is not allowed right now, or None if it is.
+
+        Shared by the PTT command and the rigctld shim, so packet obeys the
+        same antenna interlock as the button.
+        """
+        # After a silence the cached frequency may be from another band, so
+        # ask the radio before judging which antenna it would use.
+        if not self._civ.radio_on and self._civ.get_freq() is None:
+            return "radio off or not answering"
+        port = _antenna_port(self._civ.freq_hz)
+        if not self._tx_allow[port]:
+            label = 'HF' if port == 'hf' else 'VHF/UHF'
+            return f"TX blocked — {label} antenna not enabled (safety interlock)"
+        return None
+
     def _cmd_ptt(self, cmd):
         """Key or unkey: {state} sets it, no state toggles.
 
@@ -2129,16 +2155,9 @@ class IC7100Plugin(RadioPlugin):
         if state:
             # Safety interlock — refuse TX if the antenna port for the
             # current frequency has not been enabled by the operator.
-            # After a silence the cached frequency may be from another band, so
-            # ask the radio before judging which antenna it would use.
-            if not self._civ.radio_on and self._civ.get_freq() is None:
-                return {"ok": False, "error": "radio off or not answering"}
-            port = _antenna_port(self._civ.freq_hz)
-            if not self._tx_allow[port]:
-                label = 'HF' if port == 'hf' else 'VHF/UHF'
-                return {"ok": False,
-                        "error": f"TX blocked — {label} antenna not "
-                                 f"enabled (safety interlock)"}
+            reason = self._tx_block_reason()
+            if reason:
+                return {"ok": False, "error": reason}
         ok = self._civ.set_ptt(state)
         if ok:
             self._status_dirty = True

@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(_root, 'tools'))
 
 from ic7100_link_plugin import (
     CIVController,
-    IC7100Plugin,
+    IC7100Plugin, IC7100Rigctld,
     _freq_to_bcd, _bcd_to_freq,
     _tone_to_bcd, _bcd_to_tone,
     _rit_offset_to_bcd, _bcd_to_rit_offset,
@@ -1253,6 +1253,59 @@ class TestWatchdog(unittest.TestCase):
         self.assertGreaterEqual(len(connect_calls), 1,
                                 "Watchdog should have called connect()")
         sim.stop()
+
+
+class TestPacketInterlock(unittest.TestCase):
+    """Direwolf keys over TCP through the rigctld shim, not the PTT command."""
+
+    def setUp(self):
+        self.sim = CIVSimulator()
+        self.sim.freq_hz = 145_050_000
+        self.plugin = IC7100Plugin()
+        self.plugin._settings_file = '/tmp/ic7100-test-settings.json'
+        self.plugin._tx_allow = {'hf': False, 'vu': True}
+        self.plugin._civ = _make_patched_controller(self.sim)
+        self.rig = IC7100Rigctld(lambda: self.plugin._civ, port=0, ptt_settle_ms=0,
+                                 tx_block_reason=self.plugin._tx_block_reason)
+        self.assertTrue(self.rig.start())
+        self.sock = socket.create_connection(self.rig._server.getsockname(), 5)
+        self.sock.settimeout(5)
+
+    def tearDown(self):
+        self.sock.close()
+        self.rig.stop()
+        self.sim.stop()
+
+    def _send(self, line):
+        self.sock.sendall(line.encode() + b'\n')
+        return self.sock.recv(100).decode().strip()
+
+    def test_allowed_band_keys(self):
+        self.assertEqual(self._send('T VFOA 1'), 'RPRT 0')
+        self.assertTrue(self.sim.ptt)
+        self.assertEqual(self._send('T VFOA 0'), 'RPRT 0')
+        self.assertFalse(self.sim.ptt)
+        self.assertEqual(self.rig.stats['blocked'], 0)
+
+    def test_blocked_band_refused(self):
+        self.plugin._civ.set_freq(7.1)
+        for line in ('T VFOA 1', 'T 1', '\\set_ptt 1'):
+            self.assertEqual(self._send(line), 'RPRT -9')
+            self.assertFalse(self.sim.ptt)
+        self.assertEqual(self.rig.stats['blocked'], 3)
+
+    def test_ticking_the_box_allows_it(self):
+        self.plugin._civ.set_freq(7.1)
+        self.assertEqual(self._send('T 1'), 'RPRT -9')
+        self.plugin._tx_allow['hf'] = True
+        self.assertEqual(self._send('T 1'), 'RPRT 0')
+        self.assertTrue(self.sim.ptt)
+
+    def test_unkey_never_refused(self):
+        self.assertEqual(self._send('T 1'), 'RPRT 0')
+        self.plugin._tx_allow['vu'] = False
+        self.assertEqual(self._send('T 0'), 'RPRT 0')
+        self.assertFalse(self.sim.ptt)
 
 
 class TestRadioOff(unittest.TestCase):
