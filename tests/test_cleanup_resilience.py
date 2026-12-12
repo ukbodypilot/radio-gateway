@@ -102,6 +102,16 @@ def main():
           all(any(e.startswith(a + '.') for e in log) for a in SUBSYSTEMS),
           str([a for a in SUBSYSTEMS if not any(e.startswith(a + '.') for e in log)]))
 
+    print("\n3. a slow step is named")
+    h = object.__new__(type('Host', (lifecycle._LifecycleMixin,), {}))
+    h.config = types.SimpleNamespace(VERBOSE_LOGGING=False)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        h._shutdown_step('slow one', lambda: lifecycle.time.sleep(0.6))
+        h._shutdown_step('quick one', lambda: None)
+    check("slow logged, quick not", 'slow one took 0.6s' in out.getvalue() and 'quick' not in out.getvalue(),
+          out.getvalue())
+
     print("\nALL PASS" if not failed else f"\n{failed} FAILED")
     return 1 if failed else 0
 

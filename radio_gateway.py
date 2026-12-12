@@ -258,7 +258,10 @@ def _cleanup_services(config):
     """Post-shutdown cleanup — stop services started by pre-flight."""
     try:
         if getattr(config, 'ENABLE_TH9800', False) or getattr(config, 'ENABLE_CAT_CONTROL', False):
-            subprocess.run(['sudo', '-n', 'systemctl', 'stop', 'th9800-cat.service'],
+            # --no-block: that unit is ordered Before= ours, so when systemd is
+            # stopping us its stop job waits for us to exit. Waiting for it in
+            # turn hung every restart until TimeoutStopSec killed the gateway.
+            subprocess.run(['sudo', '-n', 'systemctl', 'stop', '--no-block', 'th9800-cat.service'],
                            capture_output=True, timeout=10)
     except Exception:
         log_exc()

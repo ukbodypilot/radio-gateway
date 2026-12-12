@@ -9,9 +9,9 @@ User=__USER__
 Group=__USER__
 WorkingDirectory=__GATEWAY_DIR__
 
-# Wait for PipeWire/WirePlumber to be fully ready
+# Wait for PipeWire/WirePlumber to be ready
 # (requires loginctl enable-linger for user session at boot)
-ExecStartPre=/bin/sleep 5
+ExecStartPre=-/bin/bash __GATEWAY_DIR__/scripts/wait-for-audio.sh
 ExecStart=/usr/bin/python3 __GATEWAY_DIR__/radio_gateway.py
 ExecStop=/bin/kill -TERM $MAINPID
 KillMode=process

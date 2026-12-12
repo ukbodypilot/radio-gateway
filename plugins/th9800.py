@@ -144,6 +144,7 @@ class TH9800Plugin:
     _guard_thread = None
     _radio_poll_at = 0.0
     _ptt_holds = None
+    setup_busy = False      # gateway_setup is configuring the radio over CAT
     _failure_logged_at = 0.0
 
     def __init__(self):
@@ -972,7 +973,9 @@ class TH9800Plugin:
         _tot = getattr(self, '_tot', None)
         with self._ptt_lock:
             if state_on:
-                fault = None if self._ptt_active else self._aioc_fault()
+                fault = None if self._ptt_active else (
+                    'radio is still being set up after the restart' if self.setup_busy
+                    else self._aioc_fault())
                 if fault:
                     self._note_ptt_failure(True, fault)
                     return False

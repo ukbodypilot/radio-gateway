@@ -21,6 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 from audio_bus import SimplexRepeaterBus, _PttWorker                 # noqa: E402
 from cat_client import RadioCATClient                                # noqa: E402
 from core.ptt import _PTTMixin                                       # noqa: E402
+import gateway_setup                                                 # noqa: E402
+import radio_gateway                                                 # noqa: E402
 from gateway_link import GatewayLinkClient, GatewayLinkServer        # noqa: E402
 from link_endpoint import PttLease                                   # noqa: E402
 from plugins.th9800 import TH9800Plugin                              # noqa: E402
@@ -396,7 +398,47 @@ def test_split_packet():
     check("reply intact", r == 'CMD{ptt[off]} radio=False False', str(r))
 
 
-for t in (test_link_loss, test_worker, test_owners, test_tx_radio, test_start_without, test_split_packet):
+def test_restart():
+    print("7. a restart doesn't wait for the TH-9800")
+    p, go, log = plugin(), threading.Event(), []
+    real = gateway_setup._cat_connect
+    cat = NS(connected=True)
+
+    def slow(gw, c):
+        log.append(c)
+        go.wait(5)
+        raise OSError('serial gone')
+    gateway_setup._cat_connect = slow
+    with quiet():
+        t0 = time.monotonic()
+        gateway_setup.setup_cat_connect(NS(cat_client=cat, th9800_plugin=p))
+        took = time.monotonic() - t0
+        check_busy = p.execute({'cmd': 'ptt', 'state': True})
+        off = p.execute({'cmd': 'ptt', 'state': False})
+        go.set()
+        until(lambda: not p.setup_busy)
+        after = p.execute({'cmd': 'ptt', 'state': True})
+    gateway_setup._cat_connect = real
+    check("CAT setup runs in the background", took < 1 and log == [cat], f"{took:.1f}s")
+    check("keying refused meanwhile, with the reason",
+          not check_busy['ok'] and 'set up' in check_busy['error'], str(check_busy))
+    check("an unkey is not", off['ok'])
+    check("allowed afterwards, even if the setup failed", after['ok'] and p.log == [True], str(after))
+
+    ran = []
+    real_run = radio_gateway.subprocess.run
+    radio_gateway.subprocess.run = lambda argv, **k: ran.append(argv)
+    try:
+        radio_gateway._cleanup_services(NS(ENABLE_TH9800=True))
+    finally:
+        radio_gateway.subprocess.run = real_run
+    stop = [a for a in ran if 'th9800-cat.service' in a]
+    check("stopping the CAT service never waits (systemd deadlock)",
+          len(stop) == 1 and '--no-block' in stop[0], str(ran))
+
+
+for t in (test_link_loss, test_worker, test_owners, test_tx_radio, test_start_without, test_split_packet,
+          test_restart):
     t()
 print("\nALL PASS" if not failed else f"\n{failed} FAILED")
 sys.stdout.flush()

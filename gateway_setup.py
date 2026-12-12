@@ -21,7 +21,6 @@ in RadioGateway.setup_audio().
 
 from log_util import log_exc
 import re
-import signal
 import threading
 import time
 import traceback
@@ -1006,10 +1005,12 @@ def setup_streaming(gw):
 # ── Phase 22-23: CAT serial connect + startup commands ─────────────────────
 
 def setup_cat_connect(gw):
-    """Reconnect TH-9800 serial and send CAT startup commands.
+    """Reconnect TH-9800 serial and send CAT startup commands, in a thread.
 
-    Must run after TH9800Plugin has set up gw.cat_client. Sends a sequence
-    via the cat_client's socket to reach the radio over the network bridge.
+    Must run after TH9800Plugin has set up gw.cat_client. It takes about 16 s
+    and only concerns the TH-9800, so the buses and Mumble don't wait for it.
+    Keying that radio is refused meanwhile: reopening the serial port drops
+    PTT, and the setup steps its channels.
     """
     if not gw.cat_client:
         return
@@ -1017,22 +1018,38 @@ def setup_cat_connect(gw):
         print("  CAT server not reachable yet: it keeps trying, and opens the radio's "
               "serial port when it answers")
         return
+    cat, plugin = gw.cat_client, getattr(gw, 'th9800_plugin', None)
+    if plugin:
+        plugin.setup_busy = True        # before the thread, so before any bus
+
+    def _run():
+        try:
+            _cat_connect(gw, cat)
+        except Exception as e:
+            print(f"  CAT setup error: {e}")
+        finally:
+            if plugin:
+                plugin.setup_busy = False
+    threading.Thread(target=_run, daemon=True, name="TH9800-setup").start()
+
+
+def _cat_connect(gw, cat):
     print("Connecting TH-9800 serial...")
-    gw.cat_client._open_serial = True       # and again whenever the server restarts
+    cat._open_serial = True       # and again whenever the server restarts
     try:
-        with gw.cat_client._sock_lock:
-            gw.cat_client._sock.sendall(b"!serial disconnect\n")
-            gw.cat_client._recv_line(timeout=3.0)
+        with cat._sock_lock:
+            cat._sock.sendall(b"!serial disconnect\n")
+            cat._recv_line(timeout=3.0)
         time.sleep(2)
-        with gw.cat_client._sock_lock:
-            gw.cat_client._sock.sendall(b"!serial connect\n")
-            gw.cat_client._last_activity = time.monotonic()
-            connect_resp = gw.cat_client._recv_line(timeout=10.0)
+        with cat._sock_lock:
+            cat._sock.sendall(b"!serial connect\n")
+            cat._last_activity = time.monotonic()
+            connect_resp = cat._recv_line(timeout=10.0)
         if connect_resp and 'serial connected' in connect_resp:
-            gw.cat_client._serial_connected = True
+            cat._serial_connected = True
             print(f"  Serial connected: {connect_resp}")
             try:
-                gw.cat_client.set_rts(True)
+                cat.set_rts(True)
             except Exception:
                 log_exc()
         else:
@@ -1045,18 +1062,6 @@ def setup_cat_connect(gw):
         return
 
     print("Sending CAT startup commands...")
-    _cat_ref = gw.cat_client
-    _prev_handler = signal.getsignal(signal.SIGINT)
-
-    def _cat_sigint(sig, frame):
-        _cat_ref._stop = True
-
-    signal.signal(signal.SIGINT, _cat_sigint)
-    try:
-        gw.cat_client.setup_radio(gw.config)
-    except KeyboardInterrupt:
-        gw.cat_client._stop = True
-    finally:
-        signal.signal(signal.SIGINT, _prev_handler)
-    if gw.cat_client._stop:
+    cat.setup_radio(gw.config)
+    if cat._stop:
         print("\n  CAT setup interrupted")

@@ -314,7 +314,9 @@ class _LifecycleMixin:
     def _shutdown_step(self, what, fn, done=None, quiet=False):
         """Run one shutdown step. A failure is reported (or, with quiet,
         swallowed: ALSA and PyAudio grumble on every close) and the
-        remaining steps still run."""
+        remaining steps still run. Slow ones are logged: systemd kills us
+        at TimeoutStopSec, and a restart is silence on every bus."""
+        t0 = time.monotonic()
         try:
             fn()
             if done and self.config.VERBOSE_LOGGING:
@@ -322,6 +324,9 @@ class _LifecycleMixin:
         except Exception as e:
             if not quiet:
                 print(f"  [Warning] shutdown: {what} failed: {type(e).__name__}: {e}")
+        took = time.monotonic() - t0
+        if took > 0.5:
+            print(f"  [Shutdown] {what} took {took:.1f}s")
 
     def _close_stream(self, stream, settle):
         # Stop before close (prevents ALSA mmap errors), then let ALSA settle.
@@ -362,6 +367,7 @@ class _LifecycleMixin:
         # Each step is a lambda so that even the attribute lookup happens
         # inside _shutdown_step's try, as it did inside the old try blocks.
         step = self._shutdown_step
+        t0 = time.monotonic()
 
         # Radios first: everything below can take seconds, and once the CAT
         # client and the link server are gone an unkey has no way out.
@@ -485,7 +491,7 @@ class _LifecycleMixin:
         if self.aioc_device:
             step('AIOC device', lambda: self.aioc_device.close(), quiet=True)
 
-        print("Shutdown complete")
+        print(f"Shutdown complete ({time.monotonic() - t0:.1f}s)")
 
     def _on_tunnel_url_changed(self, new_url):
         """Called by CloudflareTunnel when the tunnel is relaunched with a new URL."""
