@@ -234,6 +234,7 @@ def ic7100_status() -> str:
     """
     Get IC-7100 status: link-endpoint connection, frequency, mode, S-meter,
     TX/RX state, RF/mic gain, CTCSS, TX antenna-port interlocks, audio levels.
+    radio_on false means the radio is off or not answering; readings are blank.
     """
     return json.dumps(_get('/ic7100status'), indent=2)
 

@@ -4,6 +4,12 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **IC-7100: the page says when the radio is off.** The radio's USB chip is bus-powered, so the serial port opens
+  with the radio switched off; it showed as connected with its last readings, and logged ~90 timeouts a minute.
+  After 3 s of silence the status now has `radio_on: false` and blank readings, the page shows "off or not
+  answering", and the plugin checks quietly every 3 s and re-reads everything when the radio returns. Keying
+  after a silence re-reads the frequency first, so the antenna interlock never judges an old one. A radio that
+  goes quiet while keyed is still reported as transmitting.
 - **IC-7100: tones are read and set correctly.** TONE and T-SQL were swapped (CI-V `16 42` is TONE, `16 43` is
   T-SQL), and tone frequencies are three BCD bytes, not two, so 100.0 Hz showed as 1.0. Found by Brandon Barclay
   (AK6MJ) in ic7100-remote, which shares this code.

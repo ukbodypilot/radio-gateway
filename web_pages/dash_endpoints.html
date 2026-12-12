@@ -150,11 +150,12 @@ function _epStatusRow(le) {
   var _ver=(est.code_version||'').substring(0,8);
   if(_ver) it.push(stItem('Ver', stVal(esc(_ver), 'white')));
   if(est.serial_connected!==undefined) it.push(stItem('Serial', stYesNo(est.serial_connected)));
+  if(est.radio_on!==undefined) it.push(stItem('Radio', stVal(est.radio_on?'On':'Off', est.radio_on?'green':'yellow')));
   if(est.bluetooth!==undefined) it.push(stItem('BT', stYesNo(est.bluetooth)));
   if(est.audio_connected!==undefined) it.push(stItem('Audio', stYesNo(est.audio_connected)));
   if(est.transmitting!==undefined) it.push(stItem('TX', stOnOff(est.transmitting)));
   if(est.battery_level!==undefined) it.push(stItem('Batt', stVal(est.battery_level, est.battery_level>1?'green':'red')));
-  if(est.mode!==undefined) it.push(stItem('Mode', stVal(est.mode==='audio'?'Audio':'Data', est.mode==='audio'?'green':'yellow')));
+  if(est.mode!=null) it.push(stItem('Mode', stVal(est.mode==='audio'?'Audio':'Data', est.mode==='audio'?'green':'yellow')));
   if(est.hid_connected!==undefined) it.push(stItem('HID', stVal(est.hid_connected?'Yes':'No', est.hid_connected?'green':est.mode==='data'?'yellow':'red')));
   if(est.ptt_active!==undefined) it.push(stItem('PTT', stOnOff(est.ptt_active)));
   if(est.tx_allow_hf!==undefined) it.push(stItem('HF TX', stVal(est.tx_allow_hf?'Enabled':'Blocked', est.tx_allow_hf?'green':'red')));

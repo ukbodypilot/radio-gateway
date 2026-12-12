@@ -419,7 +419,7 @@
 <!-- Offline state ------------------------------------------------------- -->
 <div id="ic-offline" class="ic-offline" style="display:none;">
   <div class="head">
-    <span class="msg">IC-7100 Not Connected</span>
+    <span id="ic-offline-msg" class="msg">IC-7100 Not Connected</span>
     <span id="ic-status-detail" class="detail"></span>
   </div>
   <div class="checklist">
@@ -430,6 +430,10 @@
     <div>
       <span id="ic-chk-civ" class="dot pending">&#x25cf;</span>
       CI-V Serial: <span id="ic-chk-civ-text" class="ic-val dim">checking...</span>
+    </div>
+    <div>
+      <span id="ic-chk-radio" class="dot pending">&#x25cf;</span>
+      Radio: <span id="ic-chk-radio-text" class="ic-val dim">checking...</span>
     </div>
     <div>
       <span id="ic-chk-audio" class="dot pending">&#x25cf;</span>
@@ -1648,7 +1652,7 @@ function icCatSend() {
 }
 
 // ── Status polling ─────────────────────────────────────────────────────
-function setOfflineFlags(connected, civ, audio) {
+function setOfflineFlags(connected, civ, audio, radioOff) {
   var apply = function(id, ok, text) {
     document.getElementById('ic-chk-' + id).className = 'dot ' + (ok === null ? 'pending' : (ok ? 'ok' : 'err'));
     document.getElementById('ic-chk-' + id + '-text').textContent = text;
@@ -1656,6 +1660,9 @@ function setOfflineFlags(connected, civ, audio) {
   };
   apply('link', connected, connected ? 'connected' : 'no IC-7100 endpoint registered');
   apply('civ', connected ? civ : null, civ ? 'connected' : (connected ? 'waiting (check USB cable + power)' : 'pending link'));
+  var radioOk = connected && civ && !radioOff;
+  apply('radio', connected && civ ? radioOk : null,
+        radioOk ? 'answering' : (connected && civ ? 'off or not answering' : 'pending CI-V'));
   apply('audio', connected ? audio : null, audio ? 'streaming' : (connected ? 'waiting (check USB audio device)' : 'pending link'));
 }
 
@@ -1690,13 +1697,20 @@ function pollStatus() {
     var connected = !!s.connected;
     var civ = !!s.serial_connected;
     var audio = !!(s.audio_rx || s.input_active);
-    setOfflineFlags(connected, civ, audio);
-    if (!connected) {
-      offline.style.display = '';
+    // The USB port opens with the radio switched off, so "connected" isn't
+    // enough. Older endpoints don't send radio_on; treat that as unknown.
+    var radioOff = connected && s.radio_on === false;
+    setOfflineFlags(connected, civ, audio, radioOff);
+    document.getElementById('ic-offline-msg').textContent =
+      radioOff ? 'IC-7100 is off or not answering' : 'IC-7100 Not Connected';
+    document.getElementById('ic-status-detail').textContent =
+      radioOff ? 'This page comes back by itself when the radio is switched on.' : '';
+    offline.style.display = (!connected || radioOff) ? '' : 'none';
+    // If it went quiet while keyed, keep the panel up: PTT must stay in reach.
+    if (!connected || (radioOff && !s.transmitting)) {
       panel.style.display = 'none';
       return;
     }
-    offline.style.display = 'none';
     panel.style.display = '';
 
     // Status bar

@@ -259,7 +259,18 @@ class CIVController:
 
     All public methods are safe to call from a single thread.
     The read loop runs internally only during _transact().
+
+    ``connected`` only says the serial port is open. The radio's USB chip is
+    bus-powered, so the port opens with the radio switched off. ``radio_on``
+    says the radio is answering and the cache has been read since it was last
+    silent; use that before trusting any cached reading.
     """
+
+    # Silence that counts as "radio off": this many unanswered commands in a
+    # row, spanning at least this long. One slow or unsupported opcode, or a
+    # burst of user commands, must not trip it.
+    _OFF_AFTER_MISSES = 5
+    _OFF_AFTER_S      = 3.0
 
     def __init__(self, port: str, baud: int = 19200, civ_addr: int = 0x88,
                  timeout: float = 1.0):
@@ -283,6 +294,13 @@ class CIVController:
         self._serial = None
         self._lock = threading.Lock()
         self.connected = False
+
+        # Is the radio answering? See the class docstring.
+        self.responding: bool = True
+        self._needs_sync: bool = True    # cache predates the last silence
+        self._misses: int = 0            # unanswered commands in a row
+        self._first_miss_mono: float = 0.0
+        self._off_since_mono: float = 0.0
 
         # Cached radio state (updated by periodic poll + command responses)
         self.freq_hz: int = 0
@@ -375,6 +393,49 @@ class CIVController:
             pass
         self._serial = None
 
+    # -- Is the radio answering? --
+
+    @property
+    def radio_on(self) -> bool:
+        """True when the radio is answering and the cache is fresh."""
+        return self.connected and self.responding and not self._needs_sync
+
+    def _note_reply(self):
+        """Record that the radio answered (with data, OK or NG)."""
+        self._misses = 0
+        if not self.responding:
+            self.responding = True
+            off_s = time.monotonic() - self._off_since_mono
+            print(f"[IC7100-CIV] Radio answering again after {off_s:.0f} s",
+                  flush=True)
+
+    def _note_timeout(self, cmd: int):
+        """Record an unanswered command; enough of them means the radio is off."""
+        now = time.monotonic()
+        if self._misses == 0:
+            self._first_miss_mono = now
+        self._misses += 1
+        if not self.responding:
+            return               # already reported once; don't flood the log
+        print(f"[IC7100-CIV] Timeout on cmd 0x{cmd:02x}", flush=True)
+        if (self._misses >= self._OFF_AFTER_MISSES
+                and now - self._first_miss_mono >= self._OFF_AFTER_S):
+            self._mark_off()
+
+    def _mark_off(self):
+        """Treat the radio as off until it answers again.
+
+        ``transmitting`` is deliberately left alone: RF getting into the USB
+        link can silence CI-V while the radio is still keyed, and reporting
+        "not transmitting" then would be a dangerous guess.
+        """
+        self._needs_sync = True
+        if self.responding:
+            self.responding = False
+            self._off_since_mono = time.monotonic()
+            print("[IC7100-CIV] Radio off or not answering — checking quietly "
+                  "until it comes back", flush=True)
+
     # -- Low-level framing --
 
     def _build_frame(self, cmd: int, subcmd: int | None = None,
@@ -428,11 +489,12 @@ class CIVController:
                                buf[idx+2] == _CTRL_ADDR:
                                 end = buf.find(b'\xfd', idx + 4)
                                 if end != -1:
+                                    self._note_reply()
                                     return buf[idx+4:end]
                             idx += 1
                     else:
                         time.sleep(0.002)   # 2 ms idle wait — cheap
-                print(f"[IC7100-CIV] Timeout on cmd 0x{frame[4]:02x}", flush=True)
+                self._note_timeout(frame[4])
                 return None
             except Exception as e:
                 print(f"[IC7100-CIV] Transact error: {e}", flush=True)
@@ -1228,10 +1290,10 @@ class CIVController:
         source of truth — it remembers its own setup — so on connect we read
         the radio and let the GUI slave to it. If the first read fails the
         radio isn't actually responding (off, or wrong port); bail rather
-        than burn a 1 s timeout on every remaining command."""
+        than burn a 1 s timeout on every remaining command. Also run by the
+        poll loop when a silent radio starts answering again."""
         if self.get_freq() is None:
-            print("[IC7100-CIV] No response to connect snapshot — "
-                  "radio off or wrong port?", flush=True)
+            self._mark_off()
             return
         self.get_mode()
         self.get_ptt()
@@ -1242,6 +1304,8 @@ class CIVController:
         # grab them once here so the GUI shows the right values on connect.
         # (get_dtcs_code returns both code and polarity in one frame.)
         self.get_dtcs_code()
+        if self.responding:
+            self._needs_sync = False
 
 
 # ---------------------------------------------------------------------------
@@ -1818,6 +1882,7 @@ class IC7100Plugin(RadioPlugin):
 
     _RECONNECT_DELAY = 10  # seconds between CI-V reconnect attempts
     _POLL_INTERVAL   = 5   # seconds between background state polls
+    _OFF_PROBE_INTERVAL = 3  # seconds between checks while the radio is off
     # The settings group (AGC/NB/NR/preamp/atten/IF-shift/levels/CTCSS/DTCS)
     # is read every Nth poll cycle — front-panel knob/menu changes are far
     # rarer than tuning, and the group costs ~20 CI-V round-trips. 2 → ~10 s.
@@ -2064,6 +2129,10 @@ class IC7100Plugin(RadioPlugin):
         if state:
             # Safety interlock — refuse TX if the antenna port for the
             # current frequency has not been enabled by the operator.
+            # After a silence the cached frequency may be from another band, so
+            # ask the radio before judging which antenna it would use.
+            if not self._civ.radio_on and self._civ.get_freq() is None:
+                return {"ok": False, "error": "radio off or not answering"}
             port = _antenna_port(self._civ.freq_hz)
             if not self._tx_allow[port]:
                 label = 'HF' if port == 'hf' else 'VHF/UHF'
@@ -2645,6 +2714,17 @@ class IC7100Plugin(RadioPlugin):
 
     # -- Status --
 
+    # Status keys read from the radio, meaningless while it is off.
+    _RADIO_READINGS = (
+        "mode", "filter", "ctcss_tx_hz", "ctcss_rx_hz", "ctcss_tx_on",
+        "ctcss_rx_on", "split", "rit_hz", "rit_on", "xit_on", "agc", "nb_on",
+        "nb_level", "nr_on", "nr_level", "preamp", "atten", "if_shift",
+        "squelch", "rf_power", "mic_gain", "af_level", "data_mode",
+        "data_mode_filter", "dtcs_on", "dtcs_code", "dtcs_polarity",
+        "squelch_type", "tx_port", "active_vfo", "memory_mode",
+        "memory_channel",
+    )
+
     def get_status(self):
         """Return the status dict pushed to the gateway: radio state from the
         CI-V cache, gains, TX interlocks, TNC and rigctld state, host stats.
@@ -2653,6 +2733,7 @@ class IC7100Plugin(RadioPlugin):
         if self._civ:
             status.update({
                 "serial_connected": self._civ.connected,
+                "radio_on":         self._civ.radio_on,
                 "freq":             round(self._civ.freq_hz / 1e6, 6) if self._civ.freq_hz else 0,
                 "mode":             self._civ.mode,
                 "filter":           self._civ.filter_idx,
@@ -2712,6 +2793,12 @@ class IC7100Plugin(RadioPlugin):
                 "memory_mode":      self._civ.memory_mode,
                 "memory_channel":   self._civ.memory_channel,
             })
+            if not self._civ.radio_on and not self._civ.transmitting:
+                # Blank, not omitted: the gateway merges each status into its
+                # cached copy, so a missing key would keep its old value.
+                status.update(dict.fromkeys(self._RADIO_READINGS))
+                status.update(freq=0, smeter=0, po=0, swr=0, alc=0,
+                              squelch_open=False)
         status.update({
             "audio_device":  self._audio_device,
             # TX antenna-port safety interlock
@@ -2775,11 +2862,23 @@ class IC7100Plugin(RadioPlugin):
         if self._civ:
             self._civ._tls.in_poll = True
         cycle = 0
+        was_on = None
         while self._running:
-            time.sleep(self._POLL_INTERVAL)
+            on = bool(self._civ and self._civ.radio_on)
+            if on != was_on:             # on/off changed: tell the gateway now
+                was_on = on
+                self._status_dirty = True
+            time.sleep(self._POLL_INTERVAL if on else self._OFF_PROBE_INTERVAL)
             if not self._running:
                 break
             if not (self._civ and self._civ.connected):
+                continue
+            if not self._civ.radio_on:
+                # One frequency read; if it's answered, re-read everything.
+                try:
+                    self._civ._poll_state()
+                except Exception as e:
+                    print(f"[IC7100] Poll error: {e}", flush=True)
                 continue
             try:
                 before = self._poll_signature()
@@ -2826,7 +2925,7 @@ class IC7100Plugin(RadioPlugin):
         web TX meters track SSB drive in near-real-time. Idle on RX."""
         while self._running:
             tx = bool(self._civ and self._civ.connected
-                      and self._civ.transmitting)
+                      and self._civ.responding and self._civ.transmitting)
             if tx:
                 try:
                     self._civ.get_po()
@@ -2846,6 +2945,7 @@ class IC7100Plugin(RadioPlugin):
                     self._civ.po = self._civ.swr = self._civ.alc = 0
                     self._status_dirty = True
                 if self._civ and self._civ.connected \
+                        and self._civ.responding \
                         and not self._user_cmd_pending.is_set():
                     prev_sq = self._civ.squelch_open
                     prev_sm = self._civ.smeter

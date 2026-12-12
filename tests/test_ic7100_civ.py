@@ -14,6 +14,8 @@ Run:
     python3 tests/test_ic7100_civ.py
 """
 
+import contextlib
+import io
 import sys
 import os
 import threading
@@ -65,6 +67,7 @@ class CIVSimulator:
     def __init__(self):
         # Simulated radio state
         self.freq_hz  = 146_520_000
+        self.silent   = False # True = switched off: port open, no replies
         self.mode     = 0x05  # FM
         self.filter   = 0x01
         self.ptt      = False
@@ -193,7 +196,7 @@ class CIVSimulator:
                     frame, buf = self._extract_frame(buf)
                     if frame is None:
                         break
-                    resp = self._handle(frame)
+                    resp = None if self.silent else self._handle(frame)
                     if resp:
                         # Echo the frame back (IC-7100 echoes its own transmissions)
                         self._sock_radio.sendall(frame)
@@ -1250,6 +1253,116 @@ class TestWatchdog(unittest.TestCase):
         self.assertGreaterEqual(len(connect_calls), 1,
                                 "Watchdog should have called connect()")
         sim.stop()
+
+
+class TestRadioOff(unittest.TestCase):
+    """The USB port stays open with the radio off: silence must not look like
+    a connected radio with live readings."""
+
+    def setUp(self):
+        self.sim = CIVSimulator()
+        self.sim.freq_hz = 147_435_000
+        self.plugin = IC7100Plugin()
+        self.plugin._settings_file = '/tmp/ic7100-test-settings.json'
+        self.plugin._tx_allow = {'hf': False, 'vu': True}
+        self.civ = self.plugin._civ = _make_patched_controller(self.sim)
+        self.civ._timeout = self.civ._poll_timeout = 0.05
+        self.civ._OFF_AFTER_S = 0.2
+        self.plugin._POLL_INTERVAL = self.plugin._OFF_PROBE_INTERVAL = 0.1
+
+    def tearDown(self):
+        self.plugin._running = False
+        time.sleep(0.4)
+        self.sim.stop()
+
+    def _start(self):
+        self.plugin._running = True
+        for fn in (self.plugin._poll_loop, self.plugin._meter_loop):
+            threading.Thread(target=fn, daemon=True).start()
+
+    def _wait(self, cond, secs=6):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_on_then_off_then_on(self):
+        self._start()
+        self.assertTrue(self.plugin.get_status()['radio_on'])
+        self.sim.silent = True
+        self.assertTrue(self._wait(lambda: not self.civ.radio_on))
+        st = self.plugin.get_status()
+        self.assertTrue(st['serial_connected'])
+        self.assertIs(st['radio_on'], False)
+        self.assertEqual((st['freq'], st['smeter']), (0, 0))
+        # present but blank: the gateway merges statuses, so a missing key
+        # would leave the old reading on show
+        for k in ('mode', 'squelch_type', 'ctcss_tx_hz'):
+            self.assertIn(k, st)
+            self.assertIsNone(st[k])
+        # changed at the front panel / while off, then switched on
+        self.sim.freq_hz = 7_200_000
+        self.sim.ctcss_tx_hz = 100.0
+        self.sim.silent = False
+        self.assertTrue(self._wait(lambda: self.civ.radio_on))
+        st = self.plugin.get_status()
+        self.assertAlmostEqual(st['freq'], 7.2)
+        self.assertAlmostEqual(st['ctcss_tx_hz'], 100.0)
+
+    def test_one_missed_reply_is_not_off(self):
+        self.civ._note_timeout(0x03)
+        self.assertTrue(self.civ.radio_on)
+        self.civ.get_freq()
+        self.assertEqual(self.civ._misses, 0)
+
+    def test_burst_of_misses_is_not_off(self):
+        for _ in range(10):
+            self.civ._note_timeout(0x03)
+        self.assertTrue(self.civ.radio_on)
+
+    def test_off_is_logged_once(self):
+        self.sim.silent = True
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for _ in range(30):
+                self.civ.get_freq()
+        self.assertEqual(out.getvalue().count('off or not answering'), 1)
+        self.assertLess(out.getvalue().count('Timeout'), 12)
+
+    def test_off_at_connect(self):
+        self.sim.silent = True
+        self.civ._poll_state()
+        self.assertFalse(self.civ.radio_on)
+
+    def test_keyed_when_lost_still_reports_tx(self):
+        self.assertTrue(self.plugin.execute({'cmd': 'ptt', 'state': True})['ok'])
+        self.sim.silent = True
+        self.civ._mark_off()
+        st = self.plugin.get_status()
+        self.assertFalse(st['radio_on'])
+        self.assertTrue(st['transmitting'])
+        self.assertTrue(st['ptt_active'])
+        # unkey is still sent, not short-circuited
+        self.sim.silent = False
+        self.assertTrue(self.plugin.execute({'cmd': 'ptt', 'state': False})['ok'])
+        self.assertFalse(self.sim.ptt)
+
+    def test_key_up_uses_fresh_frequency_after_silence(self):
+        """Cached 2 m (allowed), radio comes back on HF (blocked)."""
+        self.civ._mark_off()
+        self.sim.freq_hz = 7_200_000
+        res = self.plugin.execute({'cmd': 'ptt', 'state': True})
+        self.assertFalse(res['ok'])
+        self.assertIn('HF', res['error'])
+        self.assertFalse(self.sim.ptt)
+
+    def test_key_up_while_off_says_so(self):
+        self.sim.silent = True
+        self.civ._mark_off()
+        res = self.plugin.execute({'cmd': 'ptt', 'state': True})
+        self.assertEqual(res['error'], 'radio off or not answering')
 
 
 # ---------------------------------------------------------------------------
