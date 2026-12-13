@@ -4,6 +4,7 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **The Pi panel's level bars move about 20 times a second**, up from about 5. That is as often as the levels change.
 - **A squelch closing no longer counts as link audio underruns.** Every time an endpoint's audio stopped, the gateway
   added about 40 to `rg_link_audio_underruns_total` before deciding the source was quiet, so normal use of the IC-7100
   looked like a fault in the daily report. A gap now counts only if audio resumes within 2 s.

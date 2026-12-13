@@ -37,6 +37,7 @@ SINK = '@DEFAULT_AUDIO_SINK@'
 DIM_FILE = os.path.expanduser('~/.config/rgpanel-brightness')
 DIM_LEVELS = (25, 35, 50, 65, 80, 100)   # the lowest is still readable
 HOLD_MS = 600
+METER_MS = 50      # the gateway's levels change once per 50 ms audio tick; faster shows nothing new
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_FILES = [os.path.join(HERE, name) for name in ('rgpanel.py', 'listen.py')]
 STATUS_FILE = '/tmp/rgpanel.status.json'      # read by display_link_plugin.py
@@ -66,6 +67,7 @@ def get_muted():
 
 def poller(interval, key, fn):
     while True:
+        started = time.monotonic()
         try:
             value = fn()
             with lock:
@@ -74,7 +76,8 @@ def poller(interval, key, fn):
         except Exception as e:  # the age check below shows the outage on screen
             print(key, e, flush=True)
             time.sleep(2)
-        time.sleep(interval)
+        # the request's own time counts towards the interval, but always leave a pause
+        time.sleep(max(interval / 4, interval - (time.monotonic() - started)))
 
 
 def read_text(path):
@@ -245,6 +248,7 @@ class Panel:
         self.loaded = self.seen_stamp = code_stamp()
         self.resume()
         self.tick()
+        self.meters()
         self.housekeeping()
 
     # ── reporting and self-update ────────────────────────────────
@@ -352,6 +356,8 @@ class Panel:
         c.tag_bind('quit', '<ButtonRelease-1>', lambda e: self.close())
 
         self.rows = []
+        self.covered = set()              # channels showing a word instead of a level
+        self.drawn = {}                   # bar item -> the (width, colour) it has now
         for i, (label, *_) in enumerate(CHANNELS):
             x, y = 6 + (i % 2) * 237, 40 + (i // 2) * 42
             box = c.create_rectangle(x, y, x + 231, y + 38, fill=PANEL, outline=BORDER, width=2)
@@ -549,6 +555,27 @@ class Panel:
         box = self.c.bbox(item)
         return box[2] + 7 if box else x
 
+    @staticmethod
+    def is_keyed(levels, lid, tx):
+        return bool(tx and levels.get('_ptt', {}).get(tx)) or bool(
+            lid.startswith('usrp') and levels.get(tx, 0) > 0)
+
+    def meters(self):
+        """Move the level bars. Apart from tick() so that they can run at the
+        gateway's audio rate without redrawing everything else as often."""
+        with lock:
+            levels = state['levels']
+        for (_, lid, tx, _), (x, y, _, _, _, bar, _) in zip(CHANNELS, self.rows):
+            keyed = self.is_keyed(levels, lid, tx)
+            level = levels.get(tx if keyed else lid, 0) or 0
+            width = 0 if lid in self.covered else round(123 * min(max(level, 0), 100) / 100)
+            want = (width, ERR if keyed else OK)
+            if self.drawn.get(bar) != want:
+                self.drawn[bar] = want
+                self.c.coords(bar, x + 100, y + 9, x + 100 + width, y + 29)
+                self.c.itemconfig(bar, fill=want[1])
+        self.root.after(METER_MS, self.meters)
+
     def tick(self):
         c = self.c
         with lock:
@@ -560,12 +587,11 @@ class Panel:
         have_status = live and now - seen.get('status', -99) < 8
         if not live:
             levels, taps = {}, {}
-        ptt = levels.get('_ptt', {})
         endpoints = {e.get('source_id'): e for e in status.get('link_endpoints', [])}
         any_tx = bool(status.get('ptt_active')) and have_status
 
-        for (label, lid, tx, ep), (x, y, box, led, name, bar, note) in zip(CHANNELS, self.rows):
-            keyed = bool(tx and ptt.get(tx)) or bool(lid.startswith('usrp') and levels.get(tx, 0) > 0)
+        for (label, lid, tx, ep), (_, _, box, led, name, _, note) in zip(CHANNELS, self.rows):
+            keyed = self.is_keyed(levels, lid, tx)
             any_tx = any_tx or keyed
             text = ''
             if not live:
@@ -577,10 +603,8 @@ class Panel:
             elif muted.get(lid):
                 text = 'muted'
             level = levels.get(tx if keyed else lid, 0) or 0
-            width = 0 if text else 123 * min(max(level, 0), 100) / 100
+            (self.covered.add if text else self.covered.discard)(lid)
             colour = ERR if keyed else OK
-            c.coords(bar, x + 100, y + 9, x + 100 + width, y + 29)
-            c.itemconfig(bar, fill=colour)
             c.itemconfig(led, fill=colour if keyed or (not text and level > 2) else MUTE)
             c.itemconfig(name, fill=MUTE if text in ('offline', 'radio off', 'no data') else TEXT)
             c.itemconfig(note, text=text, fill=WARN if text == 'muted' else MUTE)
@@ -625,7 +649,7 @@ class Panel:
 
 
 def main():
-    for args in ((0.2, 'levels', lambda: fetch('/routing/levels')),
+    for args in ((METER_MS / 1000, 'levels', lambda: fetch('/routing/levels')),
                  (1.0, 'status', lambda: fetch('/status')),
                  (2.0, 'muted', get_muted),
                  (2.0, 'taps', tap_states),
