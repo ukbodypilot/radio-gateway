@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **A squelch closing no longer counts as link audio underruns.** Every time an endpoint's audio stopped, the gateway
+  added about 40 to `rg_link_audio_underruns_total` before deciding the source was quiet, so normal use of the IC-7100
+  looked like a fault in the daily report. A gap now counts only if audio resumes within 2 s.
 - **Two browsers can no longer both get the web microphone.** It was marked as taken only after the first one had been
   told it was connected, so a second one arriving in between got in as well. Same for the room monitor.
 - **TH-9800 dial presses no longer report "no response" when the radio answered.** Only a new channel number counted, so

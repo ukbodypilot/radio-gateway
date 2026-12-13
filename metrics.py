@@ -115,7 +115,7 @@ link_endpoint_up = Gauge(
 
 link_audio_underruns_total = Counter(
     'rg_link_audio_underruns_total',
-    'Link audio jitter-buffer underrun events',
+    'Link audio ticks lost to gaps that audio resumed from within 2 s',
     ['endpoint'],
     registry=REGISTRY,
 )

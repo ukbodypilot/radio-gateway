@@ -690,6 +690,7 @@ class LinkAudioSource(AudioSource):
         self.sink_id = None        # routing TX sink ID, e.g. "d75_tx", "ftm_150_tx"
         self.plugin_type = None    # device class from REGISTER, e.g. "d75", "aioc", "audio"
         self._jitter_primed = False
+        self._gap_ticks = 0        # empty reads in the current gap, not yet counted
 
     def _clamp_prefill(self, value):
         """Keep prefill in [1, queue_maxlen-1].
@@ -729,6 +730,7 @@ class LinkAudioSource(AudioSource):
         self._chunk_queue.clear()
         self._sub_buffer = b''
         self._jitter_primed = False
+        self._gap_ticks = 0
         self._last_push_mono = time.monotonic()
 
     def push_audio(self, pcm):
@@ -760,11 +762,13 @@ class LinkAudioSource(AudioSource):
     def get_audio(self, chunk_size):
         _st = getattr(self, '_stream_trace', None)
         if not self.enabled or self.muted:
+            self._gap_ticks = 0
             self.audio_level = max(0, int(self.audio_level * 0.7))
             return None, False
         if not self.server_connected:
             self.audio_level = max(0, int(self.audio_level * 0.7))
             self._jitter_primed = False
+            self._gap_ticks = 0
             return None, False
 
         # Jitter buffer: wait for prefill before starting to drain
@@ -779,21 +783,29 @@ class LinkAudioSource(AudioSource):
             except IndexError:
                 self.audio_level = max(0, int(self.audio_level * 0.7))
                 # If no audio has arrived for >2s, the source went legitimately
-                # quiet (e.g. squelch gating). Drop the primed flag so we stop
-                # counting underruns until audio resumes and re-primes.
+                # quiet (e.g. squelch gating). Drop the primed flag so audio
+                # re-primes when it resumes, and forget the gap: the end of
+                # a transmission is not a dropout.
                 if time.monotonic() - self._last_push_mono > 2.0:
                     self._jitter_primed = False
+                    self._gap_ticks = 0
                     self._sub_buffer = b''
                     return None, False
                 if _st and _st.active:
                     _st.record(f'{self.endpoint_name}_rx', 'get_audio', None,
                                0, 'UNDERRUN')
-                try:
-                    import metrics as _m
-                    _m.link_audio_underruns_total.labels(endpoint=self.endpoint_name).inc()
-                except Exception:
-                    log_exc()
+                # Not counted yet: only audio coming back tells a dropout from
+                # a squelch closing (which used to add ~40 counts every time).
+                self._gap_ticks += 1
                 return None, False
+
+        if self._gap_ticks:
+            gap, self._gap_ticks = self._gap_ticks, 0
+            try:
+                import metrics as _m
+                _m.link_audio_underruns_total.labels(endpoint=self.endpoint_name).inc(gap)
+            except Exception:
+                log_exc()
 
         raw = self._sub_buffer[:cb]
         self._sub_buffer = self._sub_buffer[cb:]
