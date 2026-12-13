@@ -60,7 +60,8 @@ routing_config.json.bak*
 endpoints_state.json
 .transcribe_settings.json
 gateway_config_local.txt
-windows_audio_client.json
+windows_client/build/
+windows_client/dist/
 web_cert.pem
 web_key.pem
 certs/

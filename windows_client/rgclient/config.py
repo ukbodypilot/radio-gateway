@@ -58,15 +58,15 @@ def from_old(old):
 class Settings:
     """Dict-like, thread-safe, saved shortly after a change."""
 
-    def __init__(self, folder=None, legacy_dirs=()):
+    def __init__(self, folder=None):
         self.path = os.path.join(folder or data_dir(), 'settings.json')
         self._lock = threading.RLock()
         self._timer = None
         self.warning = ''
         self._data = dict(DEFAULTS)
-        self._load([os.path.dirname(self.path), *legacy_dirs])
+        self._load()
 
-    def _load(self, old_dirs):
+    def _load(self):
         try:
             with open(self.path, encoding='utf-8') as f:
                 saved = json.load(f)
@@ -82,14 +82,12 @@ class Settings:
             except OSError:
                 pass
             return
-        for folder in old_dirs:
-            try:
-                with open(os.path.join(folder, OLD_NAME), encoding='utf-8') as f:
-                    self._data.update(from_old(json.load(f)))
-                self.save()
-                return
-            except (OSError, ValueError):
-                continue
+        try:
+            with open(os.path.join(os.path.dirname(self.path), 'app', OLD_NAME), encoding='utf-8') as f:
+                self._data.update(from_old(json.load(f)))
+            self.save()
+        except (OSError, ValueError):
+            pass
 
     def __getitem__(self, key):
         with self._lock:

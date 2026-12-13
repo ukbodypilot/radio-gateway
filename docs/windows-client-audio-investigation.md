@@ -1,5 +1,7 @@
 # Windows Audio Client → Gateway: Choppy-Audio Investigation
 
+> History: this is about the client before version 2, `windows_audio_client.py`, since removed.
+
 **Status:** Client side fixed. Gateway side likely has occasional drops remaining that need investigation by the gateway team.
 
 This is a handover doc for whoever owns the gateway's RX audio path. Read this end-to-end before changing anything on the gateway side — the symptoms looked like a single bug but had two distinct root causes.

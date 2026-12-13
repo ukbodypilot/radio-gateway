@@ -121,7 +121,8 @@ lst = devices.listing(FakeSD())
 check('only the WASAPI entries are listed', [n for _, n in lst['in']] == ['CABLE Output (VB-Audio Virtual Cable)', 'Mic (USB)'])
 
 folder = tempfile.mkdtemp()
-with open(os.path.join(folder, config.OLD_NAME), 'w') as f:
+os.mkdir(os.path.join(folder, 'app'))
+with open(os.path.join(folder, 'app', config.OLD_NAME), 'w') as f:
     json.dump({'gateway_host': '10.0.0.9', 'tx_device_name': 'CABLE Output (VB-Audio Point)',
                'rx_device_name': 'Microsoft Sound Mapper - Output', 'mic_vol': 200, 'duck_pct': 40, 'ptt_latch': True}, f)
 s = config.Settings(folder)

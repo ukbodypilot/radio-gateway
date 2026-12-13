@@ -22,7 +22,7 @@ Pick the path that matches what you're trying to do.
 | [speaker-id.md](speaker-id.md) | Who is talking: voice fingerprints, callsign evidence, the Speakers page, nightly re-cluster |
 | [audio-routing.md](audio-routing.md) | Bus mixer, processing chain, streaming, speaker modes |
 | [radio-plugins.md](radio-plugins.md) | TH-9800 / TH-D75 / KV4P / SDR / link endpoints (FTM-150, IC-7100) |
-| [windows-client.md](windows-client.md) | Windows operator position — program feed + mic, live device switching, self-update |
+| [windows-client.md](windows-client.md) | Windows client — choose a radio to hear and talk to, program feed + mic, self-update |
 | [allstar_bridge.md](allstar_bridge.md) | AllStarLink bridge node + in-gateway USRP plugin + `/usrp` panel |
 | [packet-radio.md](packet-radio.md) | Packet TNC + APRS + Winlink email |
 | [loop-recorder.md](loop-recorder.md) | Per-bus rolling buffer + scrubback |
@@ -47,7 +47,7 @@ Pick the path that matches what you're trying to do.
 | [history/mixer-v2-progress.md](history/mixer-v2-progress.md) | v2 mixer build log + decision history |
 | [history/ftm150-reverse-engineering.md](history/ftm150-reverse-engineering.md) | FTM-150 control head RE notes (project shelved) |
 | [history/mega-plan.md](history/mega-plan.md) | The 2026-05 observability / monolith-split / plugin-system plan, as executed (complete) |
-| [windows-client-audio-investigation.md](windows-client-audio-investigation.md) | Why the Windows client produced silent chunks, and the 44.1 kHz + soxr fix |
+| [windows-client-audio-investigation.md](windows-client-audio-investigation.md) | Why the first Windows client produced silent chunks, and the 44.1 kHz + soxr fix (history) |
 | [../CHANGELOG.md](../CHANGELOG.md) | Versioned release notes |
 
 ## 🎨 Conventions for these docs

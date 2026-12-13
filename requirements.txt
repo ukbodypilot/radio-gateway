@@ -80,9 +80,3 @@ onnx-asr[cpu,hub]
 moonshine-voice
 silero-vad
 onnxruntime
-
-# ── Windows audio client (windows_audio_client.py only) ──────
-# No extra packages needed beyond numpy + scipy (already required above):
-# keys are read from the console input buffer (focus-local, no global hook),
-# and the voice effects (n/m) are in-process DSP. A few effects (telephone/
-# megaphone/underwater) use scipy filters and degrade to clean mic if absent.

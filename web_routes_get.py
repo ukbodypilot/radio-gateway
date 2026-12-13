@@ -1688,38 +1688,20 @@ def handle_endpoint_files(handler, parent):
 
 # ── Windows audio client self-update API ──
 
-# Deliberately SEPARATE from _ENDPOINT_FILES rather than an addition to it.
-# That list is hashed as a unit and its copy in tools/link_endpoint.py must
-# stay byte-identical; adding the Windows client there would change the shared
-# version hash and make every Linux endpoint download a bundle containing a
-# file it has no use for.
-_WINCLIENT_FILES = [
-    'windows_audio_client.py',
-    'windows_audio_gui.py',
-]
-
+# Not part of _ENDPOINT_FILES: that list is hashed as a unit, so adding these
+# would make every Linux endpoint download a client it has no use for.
 
 def _winclient_bundle():
-    """Read the Windows client files. Returns {name: bytes} for what exists."""
-    _dir = os.path.dirname(os.path.abspath(__file__))
-    out = {}
-    for fname in _WINCLIENT_FILES:
-        path = os.path.join(_dir, fname)
-        if os.path.isfile(path):
-            with open(path, 'rb') as f:
-                out[fname] = f.read()
-    return out
+    """({path: bytes}, version) of the Windows client."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'windows_client', 'bundle.py')
+    spec = importlib.util.spec_from_file_location('windows_client_bundle', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.files()
 
 
-def handle_winclient_version(handler, parent):
-    """GET /api/winclient/version — hash of the Windows client for update check."""
-    import hashlib
-    h = hashlib.sha256()
-    files = {}
-    for fname, content in _winclient_bundle().items():
-        h.update(content)
-        files[fname] = len(content)
-    data = {'version': h.hexdigest()[:16], 'files': files}
+def _winclient_reply(handler, data):
     body = json_mod.dumps(data).encode()
     handler.send_response(200)
     handler.send_header('Content-Type', 'application/json')
@@ -1728,17 +1710,18 @@ def handle_winclient_version(handler, parent):
     handler.wfile.write(body)
 
 
+def handle_winclient_version(handler, parent):
+    """GET /api/winclient/version: what the Windows client should be running."""
+    files, version = _winclient_bundle()
+    _winclient_reply(handler, {'format': 2, 'version': version, 'files': len(files)})
+
+
 def handle_winclient_files(handler, parent):
-    """GET /api/winclient/files — Windows client files as a base64 JSON bundle."""
+    """GET /api/winclient/files: {path: base64}. Clients from before format 2
+    look for their own two file names, find neither, and start as they are."""
     import base64
-    bundle = {fname: base64.b64encode(content).decode()
-              for fname, content in _winclient_bundle().items()}
-    body = json_mod.dumps(bundle).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    files, _version = _winclient_bundle()
+    _winclient_reply(handler, {name: base64.b64encode(data).decode() for name, data in files.items()})
 
 
 # ── Google Drive + Tunnel URL API ──

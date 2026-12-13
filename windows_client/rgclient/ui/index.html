@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Gateway</title>
+<link rel="stylesheet" href="rig.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="rig-top">
+  <span class="rig-brand">Radio Gateway</span>
+  <nav class="rig-tabs" role="tablist">
+    <button id="tab-radio" role="tab" aria-selected="true" aria-controls="radio">Radio</button>
+    <button id="tab-settings" role="tab" aria-selected="false" aria-controls="settings">Settings</button>
+  </nav>
+  <div class="rig-side">
+    <span class="lamp" id="lamp-rec" hidden><i></i><span></span></span>
+    <span class="lamp" id="lamp-link"><i></i><span>Starting</span></span>
+    <button class="rb" id="online"></button>
+  </div>
+</header>
+
+<div id="notes" role="status" aria-live="polite"></div>
+
+<main id="radio" role="tabpanel" aria-labelledby="tab-radio">
+  <section class="deck">
+    <div class="glass" id="glass">
+      <div class="glass-row"><span class="glass-label">Hearing</span><span id="hear-name"></span><span class="glass-mode" id="hear-mode"></span></div>
+      <div class="glass-freq" id="hear-freq"></div>
+      <div class="glass-row"><span class="glass-label">Talking to</span><span id="talk-name"></span><span class="glass-mode" id="talk-freq"></span></div>
+    </div>
+    <button id="talk" type="button"><strong id="talk-word">Talk</strong><span id="talk-hint"></span></button>
+  </section>
+
+  <div class="columns">
+    <section class="panel" id="radios-panel">
+      <h2>Radios</h2>
+      <div id="radios"></div>
+    </section>
+
+    <div class="side">
+      <section class="panel">
+        <h2>Levels</h2>
+        <div class="fader" data-meter="0" data-key="speaker_vol" data-unit="%" data-on="speaker_on">
+          <button class="rb rb-sm fader-on" aria-label="Speaker on"></button>
+          <label for="f-speaker">Speaker</label><output></output>
+          <div class="meter"><i></i></div><input id="f-speaker" type="range" min="0" max="100" step="1">
+        </div>
+        <div class="fader" data-meter="1" data-key="mic_gain_db" data-unit=" dB">
+          <span></span><label for="f-mic">Microphone</label><output></output>
+          <div class="meter"><i></i></div><input id="f-mic" type="range" min="-20" max="20" step="1">
+        </div>
+        <div class="fader" data-meter="2" data-key="program_vol" data-unit="%" data-on="program_on" id="fader-program">
+          <button class="rb rb-sm fader-on" aria-label="Send the program feed"></button>
+          <label for="f-program">Program feed</label><output></output>
+          <div class="meter"><i></i></div><input id="f-program" type="range" min="0" max="100" step="1">
+        </div>
+      </section>
+      <section class="panel">
+        <h2>Voice effect</h2>
+        <div class="row"><button class="rb" id="effect-on"></button><select id="effect" aria-label="Voice effect"></select></div>
+      </section>
+      <section class="panel">
+        <h2>Recording</h2>
+        <div class="row"><button class="rb" id="record"></button><button class="rb" data-open="recordings">Open folder</button></div>
+        <p class="dim">What you hear and what you send, as two files.</p>
+      </section>
+    </div>
+  </div>
+</main>
+
+<main id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+  <section class="panel">
+    <h2>Gateway</h2>
+    <div class="field"><label for="s-host">Address</label><input id="s-host" data-text="gateway_host" placeholder="192.168.1.10" spellcheck="false" autocomplete="off"></div>
+    <details><summary>Ports</summary>
+      <div class="field"><label for="s-web">Web page</label><input id="s-web" data-text="web_port" inputmode="numeric"></div>
+      <div class="field"><label for="s-tx">Audio to the gateway</label><input id="s-tx" data-text="tx_port" inputmode="numeric"></div>
+      <div class="field"><label for="s-rx">Audio from the gateway</label><input id="s-rx" data-text="rx_port" inputmode="numeric"></div>
+    </details>
+    <button class="rb" data-open="gateway">Open the gateway's web page</button>
+  </section>
+
+  <section class="panel">
+    <h2>Sound devices</h2>
+    <div class="field"><label for="d-speaker">Speaker</label><select id="d-speaker" data-device="speaker"></select><span class="lamp"><i></i><span></span></span></div>
+    <div class="field"><label for="d-mic">Microphone</label><select id="d-mic" data-device="mic"></select><span class="lamp"><i></i><span></span></span></div>
+    <div class="field"><label for="d-program">Program feed</label><select id="d-program" data-device="program"></select><span class="lamp"><i></i><span></span></span></div>
+    <p class="dim">The program feed is optional: audio from another program, through a virtual cable, sent along with your voice.</p>
+    <div class="field"><label for="s-duck">Program level while you talk</label><input id="s-duck" type="range" min="0" max="100" step="5" data-range="duck"><output></output></div>
+    <div class="row"><button class="rb" id="tone">Play a test tone</button><button class="rb" id="rescan">Look for devices again</button></div>
+  </section>
+
+  <section class="panel">
+    <h2>Talk key</h2>
+    <label class="tgl"><input type="checkbox" data-check="latch"> Press once to talk, again to stop</label>
+    <div class="row windows-only"><label class="tgl"><input type="checkbox" data-check="hotkey_on"> Also use a key from any window:</label><button class="rb" id="hotkey"></button></div>
+    <div class="field"><label for="s-limit">Longest single over</label>
+      <select id="s-limit"><option value="60">1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="0">No limit on this PC</option></select></div>
+    <p class="dim">The gateway always stops after 3 minutes.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Program</h2>
+    <label class="tgl"><input type="checkbox" data-check="to_tray"> Keep running in the tray when the window is closed</label>
+    <label class="tgl" id="autostart-row"><input type="checkbox" id="autostart"> Start with Windows</label>
+    <label class="tgl"><input type="checkbox" data-check="updates"> Get updates from the gateway</label>
+    <div class="row"><span id="update" class="dim"></span><button class="rb" id="restart">Restart</button><button class="rb" id="quit">Quit</button></div>
+    <details><summary>Connection details</summary><dl id="stats"></dl></details>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

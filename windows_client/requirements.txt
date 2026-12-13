@@ -1,0 +1,9 @@
+# The Windows client's own packages (build.ps1 installs them into a private venv)
+pyinstaller
+numpy
+scipy
+soxr
+sounddevice
+pywebview
+pystray
+pillow

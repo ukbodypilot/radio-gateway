@@ -340,8 +340,8 @@ endpoint's key (`X-Bundle-Signature`, an HMAC over each file's name and
 SHA-256). An endpoint with a key refuses a bundle that isn't signed with it,
 unless the gateway didn't challenge its last connection (a gateway from before
 5.1, e.g. after a rollback, which can't sign). An endpoint without a key yet
-installs unsigned bundles and says so in its log. `windows_audio_client.py`
-updates are not signed yet; it too writes only the files on its list.
+installs unsigned bundles and says so in its log. Updates of
+the [Windows client](windows-client.md#updates) are not signed.
 The update routes need no web password: they serve only code from this
 repository. See [pi-endpoint-build.md](pi-endpoint-build.md) for how a read-only-root
 Pi persists the update.

@@ -4,6 +4,18 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **The Windows client is new.** It shows the gateway's radios with their frequency and level, and you choose which one
+  to hear and which to talk to. The window has the web pages' look; devices and options moved to a settings page.
+  - Talking stops by itself when the window loses focus or hangs, at a time limit, and when the connection drops. Before,
+    switching windows with space held left the radio keyed. "On air" shows only when the radio really is.
+  - The microphone works without a program feed. A device that stops, is unplugged or won't open is reported and reopened;
+    before, its half of the client went silent while still showing "connected".
+  - After a gateway restart or a stall the audio comes back by itself, without staying a second late.
+  - Every device is listed once with its full name. Saved settings are carried over.
+  - An update that won't start is undone.
+  - The text-only version is gone. **The exe has to be replaced once**: the old one can't update itself to this.
+- **The gateway dials a Windows client as soon as it connects**, instead of up to a minute later.
+
 - **The Pi panel's level bars are quicker and smoother.** They follow the levels 20 times a second, up from about 5, and
   jump up at once but fall gently.
 - **A squelch closing no longer counts as link audio underruns.** Every time an endpoint's audio stopped, the gateway
