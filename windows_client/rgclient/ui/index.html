@@ -27,7 +27,7 @@
   <section class="deck">
     <div class="glass" id="glass">
       <div class="glass-row"><span class="glass-label">Hearing</span><span id="hear-name"></span><span class="glass-mode" id="hear-mode"></span></div>
-      <div class="glass-freq" id="hear-freq"></div>
+      <div class="glass-freq"><span id="hear-freq"></span><small id="hear-unit">MHz</small></div>
       <div class="glass-row"><span class="glass-label">Talking to</span><span id="talk-name"></span><span class="glass-mode" id="talk-freq"></span></div>
     </div>
     <button id="talk" type="button"><strong id="talk-word">Talk</strong><span id="talk-hint"></span></button>
@@ -106,7 +106,8 @@
     <label class="tgl"><input type="checkbox" data-check="to_tray"> Keep running in the tray when the window is closed</label>
     <label class="tgl" id="autostart-row"><input type="checkbox" id="autostart"> Start with Windows</label>
     <label class="tgl"><input type="checkbox" data-check="updates"> Get updates from the gateway</label>
-    <div class="row"><span id="update" class="dim"></span><button class="rb" id="restart">Restart</button><button class="rb" id="quit">Quit</button></div>
+    <span id="update" class="dim"></span>
+    <div class="row"><button class="rb" id="restart">Restart</button><button class="rb" id="quit">Quit</button></div>
     <details><summary>Connection details</summary><dl id="stats"></dl></details>
   </section>
 </main>

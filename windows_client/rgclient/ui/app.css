@@ -23,6 +23,7 @@ main { padding: var(--s-4); width: 100%; max-width: 1180px; margin: 0 auto; }
 .glass-label { color: color-mix(in srgb, var(--t-accent) 62%, var(--t-glass)); flex: none; }
 .glass-mode { margin-left: auto; white-space: nowrap; }
 .glass-freq { font-family: var(--font-display); font-weight: 700; font-size: clamp(28px, 5.2vw, 48px); line-height: 1.1; white-space: nowrap; overflow: hidden; }
+.glass-freq small { font-family: var(--font-base); font-weight: 500; font-size: var(--f-lg); margin-left: var(--s-2); }
 .glass-freq.words { font-family: var(--font-base); font-weight: 500; font-size: var(--f-xl); opacity: .75; }
 
 #talk { font: inherit; color: var(--t-text); background: var(--t-btn); border: 2px solid var(--t-border-hi); border-radius: var(--r-md); min-height: 148px; padding: var(--s-3); display: grid; align-content: center; gap: var(--s-1); cursor: pointer; box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 3px 0 #0d0f10; touch-action: none; }

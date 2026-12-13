@@ -132,8 +132,9 @@ function deck() {
   text($('#hear-mode'), h ? h.mode : '');
   const f = $('#hear-freq');
   const words = !(h && h.freq);
-  f.classList.toggle('words', words);
-  text(f, !S.gw.online ? 'Offline' : !words ? h.freq + ' MHz' : h ? h.note || 'No frequency' : S.hear_bus ? 'A mix of sources' : S.gw.api === 'ok' ? 'Choose a radio below' : '');
+  f.parentElement.classList.toggle('words', words);
+  $('#hear-unit').hidden = words || !S.gw.online;
+  text(f, !S.gw.online ? 'Offline' : !words ? h.freq : h ? h.note || 'No frequency' : S.hear_bus ? 'A mix of sources' : S.gw.api === 'ok' ? 'Choose a radio below' : '');
   text($('#talk-name'), t.length ? t.map(r => r.name).join(', ') : S.talk_to.length ? S.talk_to.join(', ') : 'No radio');
   text($('#talk-freq'), t.length === 1 ? unit(t[0]) : '');
 
