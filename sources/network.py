@@ -277,8 +277,24 @@ class RemoteAudioServer:
                         pass
                     self._socket = None
             if self._running:
-                time.sleep(delay)
+                self._wait_retry(delay)
                 delay = min(delay * 2, self._RECONNECT_MAX)
+
+    def _wait_retry(self, delay):
+        """Sleep before the next attempt, but no longer once the client has
+        connected to us: the backoff reaches a minute while the PC is off, and
+        its speaker would stay silent that long after it came back."""
+        def peer():
+            try:
+                return self.peer_host_fn() if self.peer_host_fn else None
+            except Exception:
+                return None
+        had = peer()
+        end = time.monotonic() + delay
+        while self._running and time.monotonic() < end:
+            time.sleep(min(0.5, max(0.0, end - time.monotonic())))
+            if not had and peer():
+                return
 
     def send_audio(self, pcm_data):
         """Send length-prefixed PCM to connected client.
@@ -405,11 +421,27 @@ class RemoteAudioSource(AudioSource):
         # live, sending only a tiny keepalive ~1/s). Timings below handle that:
         self._last_chunk_mono = 0.0   # last REAL audio chunk (not keepalive)
         self.keepalives = 0           # tiny frames seen (liveness only)
+        # Talk key, from control frames (see _control). Older clients send
+        # none: they stay as they were, keying on audio level only.
+        self._talk_lock = threading.Lock()
+        self._talk = False            # the client says its operator is talking
+        self._talk_since = 0.0
+        self._talk_deadline = 0.0
+        self._talk_stop = ''          # why audio is withheld: '', 'lost', 'limit'
+        self.talk_count = 0
+        self.talk_lost = 0            # overs ended because refreshes stopped
+        self.talk_limited = 0         # overs ended by MAX_TALK_S
 
     # A length-prefixed frame shorter than this is a keepalive: it proves the
     # link is alive (resets the read timeout) but is NOT audio, so it must not
     # enter the queue, move the level meter, or count as a jitter-buffer push.
     KEEPALIVE_MAX_BYTES = 256
+    # A keepalive-sized frame starting with this carries JSON: {"talk": bool}.
+    # The client repeats it twice a second while talking. Gateways without
+    # this code take it for an ordinary keepalive.
+    CONTROL_MAGIC = b'RGC1'
+    TALK_TIMEOUT_S = 1.5      # refreshes stopped: the PC froze or the network went
+    MAX_TALK_S = 180.0        # longest single over; releasing the key resets it
     # Idle read timeout. Must exceed the sender's keepalive interval (~1 s)
     # with margin for Wi-Fi hiccups; a stalled peer is still dropped.
     IDLE_TIMEOUT_S = 5.0
@@ -469,6 +501,8 @@ class RemoteAudioSource(AudioSource):
 
                     if msg_len < self.KEEPALIVE_MAX_BYTES:
                         self.keepalives += 1
+                        if payload.startswith(self.CONTROL_MAGIC):
+                            self._control(payload[len(self.CONTROL_MAGIC):])
                         continue  # liveness only; read timeout already reset
 
                     # Track level in reader thread (works even when not on a bus)
@@ -502,6 +536,7 @@ class RemoteAudioSource(AudioSource):
                 self.server_connected = False
                 self.peer_host = None
                 self._conn = None
+                self._set_talk(False)
                 if conn:
                     try:
                         conn.close()
@@ -541,10 +576,61 @@ class RemoteAudioSource(AudioSource):
             data += chunk
         return data
 
+    # ── talk key ────────────────────────────────────────────────────────
+    def _control(self, body):
+        """A control frame from the client (reader thread)."""
+        import json
+        try:
+            msg = json.loads(body)
+        except ValueError:
+            return
+        if isinstance(msg, dict) and 'talk' in msg:
+            self._set_talk(bool(msg['talk']))
+
+    def _set_talk(self, on):
+        now = time.monotonic()
+        with self._talk_lock:
+            if not on:
+                self._talk = False
+                self._talk_stop = ''
+                return
+            if not self._talk:
+                self._talk = True
+                self._talk_since = now
+                self.talk_count += 1
+            self._talk_deadline = now + self.TALK_TIMEOUT_S
+            if self._talk_stop == 'lost':
+                self._talk_stop = ''
+
+    def _talking(self):
+        """Evaluate both limits on the bus thread, so that neither depends on
+        the client or its connection still working."""
+        now = time.monotonic()
+        with self._talk_lock:
+            if not self._talk:
+                return False
+            if not self._talk_stop:
+                if now - self._talk_since > self.MAX_TALK_S:
+                    self._talk_stop = 'limit'
+                    self.talk_limited += 1
+                elif now > self._talk_deadline:
+                    self._talk_stop = 'lost'
+                    self.talk_lost += 1
+                if self._talk_stop:
+                    print(f"\n[SDRSV] Talk ended by the gateway ({self._talk_stop})")
+            return not self._talk_stop
+
+    def talk_status(self):
+        """For GET /routing/client."""
+        return {'connected': self.server_connected, 'peer': self.peer_host,
+                'talking': self._talk and not self._talk_stop, 'stopped': self._talk_stop,
+                'overs': self.talk_count, 'lost': self.talk_lost, 'limited': self.talk_limited}
+
     def get_audio(self, chunk_size):
         """Drain queue, slice sub-buffer, level metering, audio boost."""
         if not self.enabled:
             return None, False
+        talking = self._talking()
 
         # Skip queue lock entirely when not connected — nothing to drain.
         # Un-prime so the next connection starts with a fresh prefill cushion.
@@ -592,7 +678,10 @@ class RemoteAudioSource(AudioSource):
         self._sub_buffer = self._sub_buffer[cb:]
 
         # Muted: keep draining but discard
-        should_discard = self.muted or (self.gateway.tx_muted and self.gateway.rx_muted)
+        # Audio without a live talk key is withheld too: on a radio's bus its
+        # level alone would key the radio again.
+        should_discard = (self.muted or bool(self._talk_stop)
+                          or (self.gateway.tx_muted and self.gateway.rx_muted))
         if should_discard:
             self.audio_level = max(0, int(self.audio_level * 0.7))
             return None, False
@@ -609,7 +698,7 @@ class RemoteAudioSource(AudioSource):
                 arr = np.clip(farr * audio_boost, -32768, 32767).astype(np.int16)
                 raw = arr.tobytes()
 
-        return raw, False  # Never triggers PTT
+        return raw, talking
 
     def is_active(self):
         return self.enabled and not self.muted and self.server_connected

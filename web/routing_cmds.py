@@ -9,6 +9,7 @@ further.
 from log_util import log_exc
 import os
 
+import pc_client
 from audio_util import AudioProcessor
 from routing_rules import (find_sink_conflicts, describe_conflicts,
                            strip_retired_sinks, RETIRED_SINKS)
@@ -136,7 +137,33 @@ class _RoutingCmdsMixin:
             b['sources'] = upd.get('sources', [])
             b['sinks'] = [s for s in upd.get('sinks', []) if s not in RETIRED_SINKS]
         self._save_routing_config(busses, new_connections, layout=layout)
+        return self._reload_routing()
 
+    def _routing_cmd_client_route(self, data, busses, connections):
+        """What the Windows client hears and talks to (see pc_client.py).
+        'hear' is a radio id, 'talk' a *_tx sink id; null means none, and a
+        missing key leaves that half alone."""
+        new = connections
+        try:
+            if 'hear' in data:
+                new = pc_client.plan_hear(busses, new, data['hear'] or None)
+            if 'talk' in data:
+                new = pc_client.plan_talk(busses, new, data['talk'] or None)
+        except ValueError as e:
+            return {'ok': False, 'error': str(e)}
+        def edges(conns):
+            return {(c['type'], c['from'], c['to']) for c in conns}
+        if edges(new) == edges(connections):
+            return {'ok': True}      # a reload interrupts every bus for nothing
+        busses = pc_client.apply_plan(busses, new)
+        _conflicts = find_sink_conflicts(new)
+        if _conflicts:
+            return {'ok': False, 'error': describe_conflicts(_conflicts)}
+        self._save_routing_config(busses, new)
+        return self._reload_routing()
+
+    def _reload_routing(self):
+        """Rebuild the buses from the saved config."""
         if self.gateway and hasattr(self.gateway, 'bus_manager') and self.gateway.bus_manager:
             try:
                 self.gateway.bus_manager.reload()
@@ -398,6 +425,7 @@ class _RoutingCmdsMixin:
         'connect':         _routing_cmd_connect,
         'disconnect':      _routing_cmd_disconnect,
         'save_all':        _routing_cmd_save_all,
+        'client_route':    _routing_cmd_client_route,
         'toggle_proc':     _routing_cmd_toggle_proc,
         'set_dfn_mix':     _routing_cmd_set_dfn_mix,
         'set_dfn_bypass':  _routing_cmd_set_dfn_bypass,

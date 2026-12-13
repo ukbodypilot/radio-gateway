@@ -385,6 +385,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/pat':                   'g:handle_pat_proxy',
         '/routing/status':        'g:handle_routing_status',
         '/routing/levels':        'g:handle_routing_levels',
+        '/routing/client':        'g:handle_routing_client',
         '/packet/status':         'g:handle_packet_status',
         '/packet/packets':        'g:handle_packet_packets',
         '/packet/aprs_stations':  'g:handle_packet_aprs_stations',

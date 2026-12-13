@@ -1443,6 +1443,23 @@ def handle_routing_status(handler, parent):
         pass
 
 
+def handle_routing_client(handler, parent):
+    """GET /routing/client — radios, and what the Windows client hears and talks to."""
+    import pc_client
+    _busses, connections, _layout = parent._load_routing_config()
+    data = pc_client.client_state(parent.gateway, connections) if parent.gateway else {}
+    body = json_mod.dumps(data).encode('utf-8')
+    try:
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'application/json')
+        handler.send_header('Cache-Control', 'no-cache')
+        handler.send_header('Content-Length', str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    except BrokenPipeError:
+        pass
+
+
 def handle_routing_levels(handler, parent):
     """GET /routing/levels"""
     # Return RX and TX audio levels separately
