@@ -37,7 +37,9 @@ SINK = '@DEFAULT_AUDIO_SINK@'
 DIM_FILE = os.path.expanduser('~/.config/rgpanel-brightness')
 DIM_LEVELS = (25, 35, 50, 65, 80, 100)   # the lowest is still readable
 HOLD_MS = 600
-METER_MS = 50      # the gateway's levels change once per 50 ms audio tick; faster shows nothing new
+LEVELS_MS = 50     # the gateway's levels change once per 50 ms audio tick; faster shows nothing new
+METER_MS = 33      # the bars are drawn more often than that, so that they fall smoothly
+FALL_S = 0.25      # time constant of the fall; a rise is shown at once
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_FILES = [os.path.join(HERE, name) for name in ('rgpanel.py', 'listen.py')]
 STATUS_FILE = '/tmp/rgpanel.status.json'      # read by display_link_plugin.py
@@ -78,6 +80,11 @@ def poller(interval, key, fn):
             time.sleep(2)
         # the request's own time counts towards the interval, but always leave a pause
         time.sleep(max(interval / 4, interval - (time.monotonic() - started)))
+
+
+def fall(shown, level, dt):
+    """Bar position dt seconds after 'shown': straight up, gently down."""
+    return level if level >= shown else level + (shown - level) * math.exp(-dt / FALL_S)
 
 
 def read_text(path):
@@ -358,6 +365,8 @@ class Panel:
         self.rows = []
         self.covered = set()              # channels showing a word instead of a level
         self.drawn = {}                   # bar item -> the (width, colour) it has now
+        self.shown = {}                   # bar item -> (level on screen, keyed)
+        self.metered = time.monotonic()
         for i, (label, *_) in enumerate(CHANNELS):
             x, y = 6 + (i % 2) * 237, 40 + (i // 2) * 42
             box = c.create_rectangle(x, y, x + 231, y + 38, fill=PANEL, outline=BORDER, width=2)
@@ -561,14 +570,22 @@ class Panel:
             lid.startswith('usrp') and levels.get(tx, 0) > 0)
 
     def meters(self):
-        """Move the level bars. Apart from tick() so that they can run at the
-        gateway's audio rate without redrawing everything else as often."""
+        """Move the level bars. Apart from tick() so that they can move smoothly
+        without redrawing everything else as often."""
+        now = time.monotonic()
+        dt, self.metered = now - self.metered, now
         with lock:
             levels = state['levels']
         for (_, lid, tx, _), (x, y, _, _, _, bar, _) in zip(CHANNELS, self.rows):
             keyed = self.is_keyed(levels, lid, tx)
-            level = levels.get(tx if keyed else lid, 0) or 0
-            width = 0 if lid in self.covered else round(123 * min(max(level, 0), 100) / 100)
+            level = min(max(levels.get(tx if keyed else lid, 0) or 0, 0), 100)
+            before, was_keyed = self.shown.get(bar, (0, keyed))
+            if lid in self.covered:
+                level = 0
+            elif keyed == was_keyed:          # RX and TX levels do not blend into each other
+                level = fall(before, level, dt)
+            self.shown[bar] = (level, keyed)
+            width = round(123 * level / 100)
             want = (width, ERR if keyed else OK)
             if self.drawn.get(bar) != want:
                 self.drawn[bar] = want
@@ -649,7 +666,7 @@ class Panel:
 
 
 def main():
-    for args in ((METER_MS / 1000, 'levels', lambda: fetch('/routing/levels')),
+    for args in ((LEVELS_MS / 1000, 'levels', lambda: fetch('/routing/levels')),
                  (1.0, 'status', lambda: fetch('/status')),
                  (2.0, 'muted', get_muted),
                  (2.0, 'taps', tap_states),
