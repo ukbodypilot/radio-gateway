@@ -12,6 +12,7 @@ All notable changes to Radio Gateway.
     before, its half of the client went silent while still showing "connected".
   - After a gateway restart or a stall the audio comes back by itself, without staying a second late.
   - Every device is listed once with its full name. Saved settings are carried over.
+  - Voice effects have a mix from 0% (plain voice) to 100% (effect alone).
   - An update that won't start is undone.
   - The text-only version is gone. **The exe has to be replaced once**: the old one can't update itself to this.
 - **The gateway dials a Windows client as soon as it connects**, instead of up to a minute later.

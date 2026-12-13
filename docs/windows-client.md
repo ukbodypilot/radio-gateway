@@ -32,6 +32,7 @@ window opens as an Edge app window instead.
   radio keyed; "Talking" means your voice reaches the gateway and no further.
 - The **program feed** transmits for as long as it is on and a radio is chosen,
   without the talk key. The client asks first.
+- **Voice effect** has a mix: 0% is your plain voice, 100% the effect alone.
 - Recording writes two WAV files: what you heard and what you sent.
 - Closing the window leaves the client in the tray. Change that in Settings.
 

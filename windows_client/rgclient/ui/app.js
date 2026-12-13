@@ -220,6 +220,7 @@ $$('.fader').forEach(f => {
   };
 });
 slider($('#s-duck'), 'duck');
+slider($('#effect-mix'), 'effect_mix');
 $$('[data-check]').forEach(c => c.onchange = () => set({[c.dataset.check]: c.checked}));
 $$('[data-text]').forEach(i => {
   i.onchange = () => set({[i.dataset.text]: i.inputMode === 'numeric' ? +i.value : i.value});
@@ -264,6 +265,9 @@ function controls() {
   options($('#effect'), S.effects.map(n => [n, n === 'Raw' ? 'None' : n]), S.set.effect);
   const fx = S.set.effect_on && S.set.effect !== 'Raw';
   $('#effect-on').classList.toggle('rb-active', fx); $('#effect-on').setAttribute('aria-pressed', fx); text($('#effect-on'), fx ? 'On' : 'Off');
+  $('#mix').classList.toggle('off', !fx);
+  if (sliding !== $('#effect-mix')) $('#effect-mix').value = S.set.effect_mix;
+  text($('#mix-value'), S.set.effect_mix + '%');
   $('#record').classList.toggle('on', S.rec.on);
   text($('#record'), S.rec.on ? 'Stop recording' : 'Record');
 

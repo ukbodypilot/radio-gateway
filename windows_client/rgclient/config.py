@@ -13,7 +13,7 @@ DEFAULTS = {
     'speaker': '', 'mic': '', 'program': None,
     'speaker_vol': 100, 'speaker_on': True,
     'program_vol': 100, 'program_on': False, 'duck': 25,
-    'mic_gain_db': 0.0, 'effect': 'Raw', 'effect_on': False,
+    'mic_gain_db': 0.0, 'effect': 'Raw', 'effect_on': False, 'effect_mix': 100,
     'latch': False, 'hotkey_on': False, 'hotkey_vk': 120, 'hotkey_name': 'F9',
     'talk_limit_s': 180,                     # 0 = no limit here; the gateway has its own
     'record_dir': '', 'updates': True, 'to_tray': True, 'window': None,

@@ -67,6 +67,10 @@ main { padding: var(--s-4); width: 100%; max-width: 1180px; margin: 0 auto; }
 .fader output { color: var(--t-accent); }
 #effect { flex: 1; min-height: var(--h-ctl); }
 #effect-on { min-height: var(--h-ctl); min-width: 44px; }
+.mix { display: grid; grid-template-columns: 44px 1fr 38px; gap: var(--s-2); align-items: center; margin-top: var(--s-3); }
+.mix input { width: 100%; margin: 0; }
+.mix output { color: var(--t-accent); text-align: right; }
+.mix.off { opacity: .45; }
 #record.on { background: var(--t-err); border-color: var(--t-err); color: #1a0c0a; }
 
 /* Settings */

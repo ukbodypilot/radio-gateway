@@ -173,6 +173,7 @@ class Mixer(threading.Thread):
         self.mic_gaps = 0
         self.record = None              # Recorder while recording
         self._fx_name, self._fx = None, None
+        self._mix = settings['effect_mix'] / 100
         self._gain = {'program': 0.0, 'mic': 0.0}
         self._tail = 0
         self._mic_ready = False
@@ -282,7 +283,10 @@ class Mixer(threading.Thread):
             self._fx_name, self._fx = name, fx.make(name, RATE)
         if name == 'Raw' or not len(voice):
             return voice
-        return (self._fx.process(voice * 32768) / 32768).astype(np.float32)
+        wet = (self._fx.process(voice * 32768) / 32768).astype(np.float32)
+        before, self._mix = self._mix, self.s['effect_mix'] / 100
+        mix = np.linspace(before, self._mix, len(voice), dtype=np.float32)      # no click while dragging
+        return wet * mix + voice * (1 - mix)
 
     def _ramp(self, which, gain):
         before, self._gain[which] = self._gain[which], gain

@@ -174,6 +174,21 @@ for name in fx.NAMES:
         check(f'effect {name}', False)
 check('every effect copes with any block size', True)
 
+s = settings(effect='Ring Mod' if 'Ring Mod' in fx.NAMES else fx.NAMES[1], effect_on=True, effect_mix=100)
+m = audio.Mixer(s, None, None)
+v = (0.3 * np.sin(np.arange(960) / 20)).astype(np.float32)
+ref = fx.make(s['effect'], 48000)
+wet = [ref.process(v * 32768) / 32768 for _ in range(4)]
+got = [m._effect(v)]
+s.set(effect_mix=0); m._effect(v); got.append(m._effect(v))
+s.set(effect_mix=50); got.append(None); ramp = m._effect(v)
+half = m._effect(v)
+wet.append(ref.process(v * 32768) / 32768)
+check('effect mix: 100% is the effect alone', np.allclose(got[0], wet[0], atol=1e-4))
+check('0% is the plain voice', np.allclose(got[1], v, atol=1e-6))
+check('50% is half of each', np.allclose(half, (wet[4] + v) / 2, atol=1e-4) and not np.allclose(half, v, atol=1e-2))
+check('moving it makes no jump', abs(ramp[0] - v[0]) < 1e-3)
+
 clock = [0.0]
 p = audio.Player(clock=lambda: clock[0])
 

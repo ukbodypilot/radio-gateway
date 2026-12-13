@@ -115,7 +115,7 @@ class Client:
             error = f'{type(e).__name__}: {e}'
         return {'ok': not error, 'error': error or ''}
 
-    LIMITS = {'speaker_vol': (0, 100), 'program_vol': (0, 100), 'duck': (0, 100), 'mic_gain_db': (-20, 20),
+    LIMITS = {'speaker_vol': (0, 100), 'program_vol': (0, 100), 'duck': (0, 100), 'effect_mix': (0, 100), 'mic_gain_db': (-20, 20),
               'talk_limit_s': (0, 3600), 'hotkey_vk': (1, 254), 'tx_port': (1, 65535), 'rx_port': (1, 65535),
               'web_port': (1, 65535)}
 
