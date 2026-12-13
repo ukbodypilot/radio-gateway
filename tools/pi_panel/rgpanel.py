@@ -25,9 +25,9 @@ LIT = '#22352a'
 
 # label, level id, TX sink id, link endpoint source id
 CHANNELS = [
-    ('SDR1', 'sdr1', None, None),        ('SDR2', 'sdr2', None, None),
     ('TH-9800', 'aioc', 'aioc_tx', None), ('D75', 'd75', 'd75_tx', 'd75'),
     ('CM5', 'cm5_aioc', 'cm5_aioc_tx', 'cm5_aioc'), ('IC-7100', 'ic7100', 'ic7100_tx', 'ic7100'),
+    ('SDR1', 'sdr1', None, None),        ('SDR2', 'sdr2', None, None),
     ('AllStar 1', 'usrp', 'usrp_tx', None), ('AllStar 2', 'usrp2', 'usrp2_tx', None),
 ]
 BUTTONS = [('MP3', 'mp3'), ('PCM', 'pcm'), ('AS1', 'as1'), ('AS2', 'as2'),
