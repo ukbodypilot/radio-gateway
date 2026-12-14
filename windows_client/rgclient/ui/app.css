@@ -58,6 +58,7 @@ main { padding: var(--s-4); width: 100%; max-width: 1180px; margin: 0 auto; }
 .meter { height: 7px; background: var(--t-well); border-radius: 2px; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 100%; transform-origin: left; transform: scaleX(0); background: var(--t-ok); }
 .meter.hot i { background: var(--t-warn); }
+.meter.tx i { background: var(--t-err); }
 
 .fader { display: grid; grid-template-columns: 44px 1fr auto; gap: 2px var(--s-2); align-items: center; padding: var(--s-2) 0; }
 .fader + .fader { border-top: 1px solid var(--t-border); }

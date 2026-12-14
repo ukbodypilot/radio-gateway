@@ -142,16 +142,16 @@ def radios(gw):
     """Everything the client can hear or talk to, with live levels."""
     out = []
 
-    def add(rid, name, level, online=True, freq='', mode='', sink=None, keyed=False, note='', tx_muted=False):
+    def add(rid, name, level, online=True, freq='', mode='', sink=None, keyed=False, note='', tx_muted=False, tx_level=0):
         out.append({'id': rid, 'name': name, 'level': int(level or 0), 'online': bool(online),
                     'freq': freq, 'mode': mode, 'sink': sink, 'keyed': bool(keyed), 'note': note,
-                    'tx_muted': bool(tx_muted)})
+                    'tx_muted': bool(tx_muted), 'tx_level': int(tx_level or 0)})
 
     th = getattr(gw, 'th9800_plugin', None)
     if th:
         freq, mode = _th9800_tune(gw)
         add('aioc', 'TH-9800', th.audio_level, freq=freq, mode=mode, sink='aioc_tx',
-            keyed=getattr(th, 'ptt_active', False), tx_muted=getattr(th, 'tx_muted', False))
+            keyed=getattr(th, 'ptt_active', False), tx_muted=getattr(th, 'tx_muted', False), tx_level=getattr(th, 'tx_audio_level', 0))
     for name, src in list(gw.link_endpoints.items()):
         rid = getattr(src, 'source_id', None)
         if not rid:
@@ -165,7 +165,8 @@ def radios(gw):
             mode='' if off else mode,
             sink=getattr(src, 'sink_id', None) if caps.get('ptt') else None,
             keyed=gw._link_ptt_active.get(name, False), note='Radio off' if off else '',
-            tx_muted=gw.link_endpoint_settings.get(name, {}).get('tx_muted', False))
+            tx_muted=gw.link_endpoint_settings.get(name, {}).get('tx_muted', False),
+            tx_level=(getattr(gw, '_link_tx_levels', None) or {}).get(name, 0))
     sdr = getattr(gw, 'sdr_plugin', None)
     for n, suffix in ((1, ''), (2, '2')):
         tuner = getattr(sdr, f'_tuner{n}', None) if sdr else None
@@ -181,7 +182,8 @@ def radios(gw):
                 getattr(plg, 'audio_level', 0), online=getattr(plg, 'enabled', True),
                 note=f'Node {node}' if node else '',
                 sink=f'{pid}_tx' if 'audio_tx' in caps else None,
-                keyed=getattr(plg, 'ptt_active', False), tx_muted=getattr(plg, 'tx_muted', False))
+                keyed=getattr(plg, 'ptt_active', False), tx_muted=getattr(plg, 'tx_muted', False),
+                tx_level=getattr(plg, 'tx_audio_level', 0))
     return out
 
 

@@ -43,6 +43,13 @@ the microphone, disconnecting, closing the window, the time limit in Settings
 (3 minutes unless changed), and a window that stops responding for 1.2 s. The
 gateway adds its own: talk that isn't confirmed for 1.5 s, and 3 minutes.
 
+## Meters
+
+The same method as the [Pi panel](../tools/pi_panel/rgpanel.py): new levels 20 times a
+second, drawn 30 times, up at once and down with a 250 ms time constant. A radio's
+bar is red and shows the transmit level while it is keyed. In the tray the client
+asks the gateway once a second.
+
 ## Sound devices
 
 Only the WASAPI entries are listed, so each device appears once with its full

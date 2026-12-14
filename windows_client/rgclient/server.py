@@ -101,7 +101,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         client, last, n = self.server.client, None, 0
         try:
             while True:
-                out = f'event: m\ndata: {json.dumps(client.meters())}\n\n'
+                out = f'event: m\ndata: {json.dumps([client.meters(), client.radio_levels()])}\n\n'
                 if n % 3 == 0:
                     state = json.dumps(client.state())
                     if state != last:

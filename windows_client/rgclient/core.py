@@ -63,23 +63,28 @@ class Client:
     def meters(self):
         return [round(v) for v in (self.player.db, self.mixer.db['mic'], self.mixer.db['program'], self.mixer.db['sent'])]
 
+    def radio_levels(self):
+        """{radio: [level 0-100, keyed]}: what it sends while keyed, else what it receives."""
+        return {r['id']: [r.get('tx_level', 0) if r['keyed'] else r['level'] if r['online'] else 0, r['keyed']]
+                for r in self.gateway.data.get('radios', [])}
+
     def state(self):
         s, g, d = self.s, self.gateway, self.gateway.data
         dev = self.devices.view()
         talking_to = d.get('talk') or []
-        keyed = [r['name'] for r in d.get('radios', []) if r.get('keyed')]
         rec = self.recorder
         return {
             'set': s.all(),
             'gw': {'online': bool(self._online()), 'tx': self.sender.connected, 'rx': self.receiver.connected,
                    'api': g.api, 'error': self.sender.error or g.error, 'rx_error': self.receiver.error,
                    'ms': round(g.rtt_ms) if g.rtt_ms is not None else None, 'busy': g.busy},
-            'radios': d.get('radios', []), 'hear': d.get('hear'), 'hear_bus': d.get('hear_bus'), 'talk_to': talking_to,
+            # Levels travel by themselves, or this would be new 20 times a second.
+            'radios': [{k: v for k, v in r.items() if k not in ('level', 'tx_level')} for r in d.get('radios', [])], 'hear': d.get('hear'), 'hear_bus': d.get('hear_bus'), 'talk_to': talking_to,
             'talk': {'on_air': self.mixer.on_air, 'latched': self.talk.held('latch'), 'limited': self.talk.limited,
                      'reason': self.talk.reason, 'seconds': int(self.talk.seconds()), 'blocked': self._blocked(dev),
                      'keyed': any(r.get('keyed') for r in d.get('radios', []) if r.get('sink') in talking_to),
                      'stopped': (d.get('remote') or {}).get('stopped', '')},
-            'keyed': keyed, 'dev': dev,
+            'dev': dev,
             'rec': {'on': bool(rec), 'seconds': int(time.monotonic() - rec.started) if rec else 0,
                     'error': rec.error if rec else ''},
             'update': self.update, 'autostart': self._autostart, 'windows': win.WIN,

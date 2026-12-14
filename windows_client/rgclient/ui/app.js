@@ -21,24 +21,32 @@ const lamp = (el, kind, t) => { el.className = 'lamp ' + kind; text(el.querySele
 const clock = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const el = (tag, cls, t) => { const e = document.createElement(tag); if (cls) e.className = cls; if (t) e.textContent = t; return e; };
 
-/* ── Meters: jump up at once, fall over a quarter second ─────────────── */
-const meters = new Map();                       // element -> {want, at}
-function meter(box, value, hot) {
+/* ── Meters: the Pi panel's way (tools/pi_panel/rgpanel.py). New levels 20
+   times a second, drawn 30 times; a rise shows at once, a fall is gentle. ── */
+const DRAW_MS = 33, FALL_MS = 250;
+const meters = new Map();                       // element -> {want, at, kind}
+function meter(box, value, kind = '') {
   let m = meters.get(box);
-  if (!m) meters.set(box, m = {at: 0, bar: box.firstElementChild});
+  if (!m) meters.set(box, m = {at: 0, kind, bar: box.firstElementChild});
   m.want = Math.max(0, Math.min(1, value));
-  box.classList.toggle('hot', !!hot);
+  if (m.kind !== kind) {
+    if (kind === 'tx' || m.kind === 'tx') m.at = 0;     // sent and received levels do not blend
+    m.kind = kind;
+  }
+  if (box.className !== 'meter ' + kind) box.className = 'meter ' + kind;
 }
-let before = 0;
+let drawn = 0;
 (function frame(now) {
-  const fall = (now - before) / 250;
-  before = now;
+  requestAnimationFrame(frame);
+  const dt = now - drawn;
+  if (dt < DRAW_MS - 3) return;
+  drawn = now;
   for (const [box, m] of meters) {
     if (!box.isConnected) { meters.delete(box); continue; }
-    const next = m.want >= m.at ? m.want : Math.max(m.want, m.at - fall);
-    if (next !== m.at) m.bar.style.transform = `scaleX(${m.at = next})`;
+    let next = m.want >= m.at ? m.want : m.want + (m.at - m.want) * Math.exp(-dt / FALL_MS);
+    if (Math.abs(next - m.want) < 0.002) next = m.want;
+    if (next !== m.at || m.shown === undefined) m.bar.style.transform = `scaleX(${m.shown = m.at = next})`;
   }
-  requestAnimationFrame(frame);
 })(0);
 
 /* ── Talk key ────────────────────────────────────────────────────────── */
@@ -186,9 +194,8 @@ function radios() {
   for (const r of S.radios) {
     const x = strips.get(r.id), to = r.sink && S.talk_to.includes(r.sink);
     x.row.classList.toggle('away', !r.online);
-    lamp(x.l, r.keyed ? 'err' : r.online && r.level > 2 ? 'ok' : '', r.name);
+    text(x.l.lastElementChild, r.name);
     text(x.what, [unit(r), r.mode, r.keyed ? 'Transmitting' : '', r.note || (r.online ? '' : 'Not connected'), r.sink && r.tx_muted ? 'Transmit muted' : ''].filter(Boolean).join(', ') || 'Ready');
-    meter(x.bar, r.online ? r.level / 100 : 0);
     x.hear.classList.toggle('rb-active', S.hear === r.id);
     x.hear.setAttribute('aria-pressed', S.hear === r.id);
     x.say.style.visibility = r.sink ? '' : 'hidden';   // keeps the Hear keys in line
@@ -307,8 +314,14 @@ events.addEventListener('s', e => {
   notes(); head(); deck(); radios(); controls();
 });
 events.addEventListener('m', e => {
-  const db = JSON.parse(e.data);
-  $$('.fader').forEach(f => { const v = db[+f.dataset.meter]; meter(f.querySelector('.meter'), (v + 60) / 57, v > -9); });
+  const [db, levels] = JSON.parse(e.data);
+  for (const [id, [level, keyed]] of Object.entries(levels)) {
+    const x = strips.get(id);
+    if (!x) continue;
+    meter(x.bar, level / 100, keyed ? 'tx' : '');
+    x.l.className = 'lamp ' + (keyed ? 'err' : level > 2 ? 'ok' : '');
+  }
+  $$('.fader').forEach(f => { const v = db[+f.dataset.meter]; meter(f.querySelector('.meter'), (v + 60) / 57, v > -9 ? 'hot' : ''); });
 });
 events.onerror = () => {
   down = false;

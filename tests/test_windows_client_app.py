@@ -57,15 +57,24 @@ check('no launcher in it: the exe could not use one', 'launcher.py' not in files
 class Web(http.server.BaseHTTPRequestHandler):
     version, files, posts, status = info, files, [], 200
 
+    protocol_version = 'HTTP/1.1'
+    gets, connections = 0, 0
+
+    def setup(self):
+        super().setup(); Web.connections += 1
+
     def log_message(self, *_a): pass
 
     def do_GET(self):
+        Web.gets += 1
         data = {'/api/winclient/version': Web.version, '/api/winclient/files': Web.files}.get(self.path, {'radios': []})
-        self.send_response(Web.status); self.end_headers(); self.wfile.write(json.dumps(data).encode())
+        body = json.dumps(data).encode()
+        self.send_response(Web.status); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
 
     def do_POST(self):
         Web.posts.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-        self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok": false, "error": "That bus is a duplex bus"}')
+        body = b'{"ok": false, "error": "That bus is a duplex bus"}'
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
 
 
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Web)
@@ -160,6 +169,15 @@ for status, want in ((200, 'ok'), (404, 'old'), (401, 'login')):
     poll = gateway.GatewayPoll(lambda: BASE); poll.start(); time.sleep(0.4); poll.stop()
     check(f'gateway answer {status} means {want}', poll.api == want, poll.api)
 Web.status = 200
+
+Web.gets = Web.connections = 0
+poll = gateway.GatewayPoll(lambda: BASE); poll.start(); time.sleep(1.0); poll.stop()
+check('levels are asked for 20 times a second, over one connection', 17 <= Web.gets <= 21 and Web.connections == 1, (Web.gets, Web.connections))
+g.data = {'radios': [dict(id='a', level=40, tx_level=70, keyed=False, online=True), dict(id='b', level=40, tx_level=70, keyed=True, online=True),
+                     dict(id='c', level=40, keyed=False, online=False), dict(id='d', level=40, keyed=True, online=True)]}
+check('a keyed radio shows what it sends', c.radio_levels() == {'a': [40, False], 'b': [70, True], 'c': [0, False], 'd': [0, True]}, c.radio_levels())
+check('levels are not part of the state', not any('level' in r for r in c.state()['radios']))
+g.data = {}
 
 k = win.Hotkey(s, c.talk)
 k.step(True); a = c.talk.active(); k.step(False)
