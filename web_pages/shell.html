@@ -89,6 +89,15 @@
     color: var(--t-text) !important;
   }
   .nav-drop a:hover { background: var(--t-btn-hover); }
+  /* A setting inside a menu: flips in place, doesn't navigate. */
+  .nav-drop .nav-set {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+    width: 100%; min-height: 36px; padding: 0 var(--s-4) 0 calc(var(--s-4) + 3px);
+    background: none; border: 0; border-top: 1px solid var(--t-border);
+    color: var(--t-text); font: inherit; font-size: var(--f-base); white-space: nowrap; cursor: pointer;
+  }
+  .nav-drop .nav-set:hover { background: var(--t-btn-hover); }
+  .nav-drop .nav-set b { color: var(--t-accent); font-weight: 500; }
   .nav-drop a.active { background: var(--t-btn-active); color: var(--t-accent) !important; border-left-color: var(--t-accent) !important; }
   .nav-drop a.active::after { display: none; }
 
@@ -250,6 +259,26 @@
     color: var(--t-text-dim);
     font-size: var(--f-sm);
   }
+  /* Glow style: the same level as light behind the gateway name.
+     --act is 0..1, set by updateActivity(). */
+  body.act-glow .id-cluster.shell-id .id-act { display: none; }
+  body.act-glow .id-cluster.shell-id .id-site {
+    position: relative; isolation: isolate;
+    padding: 0 var(--s-2);
+    color: color-mix(in srgb, var(--t-text) calc(var(--act, 0) * 100%), var(--t-text-dim));
+    transition: color 0.5s ease-out;
+  }
+  body.act-glow .id-cluster.shell-id .id-site::before {
+    content: ''; position: absolute; z-index: -1; pointer-events: none;
+    inset: -14px -10px;
+    background: radial-gradient(closest-side, var(--t-accent), color-mix(in srgb, var(--t-accent) 45%, transparent) 50%, transparent);
+    opacity: calc(var(--act, 0) * 0.85);
+    transition: opacity 0.5s ease-out;
+  }
+  body.act-glow .id-cluster.shell-id .id-site.hot::before {
+    background: radial-gradient(closest-side, var(--t-err), color-mix(in srgb, var(--t-err) 45%, transparent) 50%, transparent);
+  }
+  body.act-glow .id-cluster.shell-id .id-site.stale::before { opacity: 0; }
   .id-cluster.shell-id .id-clock {
     font-family: var(--font-display);
     color: var(--t-accent);
@@ -281,7 +310,7 @@
     }
     .nav-group > .nav-label::after { display: none; }
     .nav-drop { min-width: 190px; }
-    .nav-drop a { min-height: 44px; }
+    .nav-drop a, .nav-drop .nav-set { min-height: 44px; }
     /* Right-hand menus open leftwards so they stay on screen. */
     .shell-nav > .nav-group:nth-of-type(n+4) > .nav-drop { left: auto; right: 0; }
     .shell-pcm {
@@ -341,6 +370,7 @@
       <a href="/grafana" target="content" onclick="setActive(this)">Metrics</a>
       <a href="/config" target="content" onclick="setActive(this)">Config</a>
       <a href="/logs" target="content" onclick="setActive(this)">Logs</a>
+      <button id="act-style" type="button" class="nav-set" title="How the header shows overall audio activity (saved in this browser)" onclick="toggleActStyle(event)">Audio activity <b id="act-style-val"></b></button>
     </div></div>
     <span class="shell-pcm">
       <button id="lvl-toggle" type="button" class="rb rb-sm" aria-pressed="true" aria-controls="shell-bars" title="Show or hide the level meters" onclick="toggleLevels()">Levels</button>
@@ -378,6 +408,24 @@ function toggleLevels() {
   var pref = null;
   try { pref = localStorage.getItem('rg.levels'); } catch (e) {}
   _lvlApply(pref === null ? !window.matchMedia('(max-width: 900px)').matches : pref === '1');
+})();
+
+// Overall activity display: glow behind the gateway name (default) or the
+// bar. A per-browser preference, like the level strip.
+function _actApply(glow) {
+  document.body.classList.toggle('act-glow', glow);
+  document.getElementById('act-style-val').textContent = glow ? 'Name glow' : 'Bar';
+}
+function toggleActStyle(ev) {
+  ev.stopPropagation();  // keep the menu open so the change is visible
+  var glow = !document.body.classList.contains('act-glow');
+  _actApply(glow);
+  try { localStorage.setItem('rg.actStyle', glow ? 'glow' : 'bar'); } catch (e) {}
+}
+(function() {
+  var pref = null;
+  try { pref = localStorage.getItem('rg.actStyle'); } catch (e) {}
+  _actApply(pref !== 'bar');
 })();
 
 function setActive(el) {
@@ -495,6 +543,7 @@ setInterval(function() {
   led.title = age > 12000 ? 'Gateway not responding' : age > 4000 ? 'Gateway slow to respond' : 'Gateway healthy';
   document.getElementById('shell-bars').classList.toggle('stale', age > 4000);
   document.getElementById('id-act').classList.toggle('stale', age > 4000);
+  document.getElementById('id-site').classList.toggle('stale', age > 4000);
 }, 1000);
 var _siteName = '';
 function _syncTitle() {
@@ -1195,6 +1244,9 @@ function updateActivity(s) {
   // Fast attack, slow fall so brief bursts stay visible between 1 s polls.
   _actHold = m >= _actHold ? m : Math.max(m, _actHold - 12);
   document.getElementById('id-act-bar').style.clipPath = 'inset(0 ' + (100 - _actHold) + '% 0 0)';
+  var site = document.getElementById('id-site');
+  site.style.setProperty('--act', (_actHold / 100).toFixed(2));
+  site.classList.toggle('hot', _actHold >= 95);
 }
 var _navSeen = {};
 function _navShow(id, on) {
