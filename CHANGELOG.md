@@ -18,6 +18,7 @@ All notable changes to Radio Gateway.
   - An update that won't start is undone.
   - The text-only version is gone. **The exe has to be replaced once**: the old one can't update itself to this.
 - **The gateway dials a Windows client as soon as it connects**, instead of up to a minute later.
+- **The overall audio meter in the header is orange**, so it stands apart from the per-channel bars.
 
 - **The Pi panel's level bars are quicker and smoother.** They follow the levels 20 times a second, up from about 5, and
   jump up at once but fall gently.
