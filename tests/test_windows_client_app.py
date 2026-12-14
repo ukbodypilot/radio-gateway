@@ -151,6 +151,10 @@ check("talk without a connection says why and doesn't key", not r['ok'] and 'Not
 
 c.sender.connected = True; c.devices.slots['mic'].state = 'ok'
 check('talk', cmd(cmd='talk', key='down')['ok'] and c.talk.active())
+check('turning the mic off lets go', cmd(cmd='set', values={'mic_on': False})['ok'] and not c.talk.active())
+r = cmd(cmd='talk', key='down')
+check('and talk then says why not', r['error'] == 'The microphone is off.' and not c.talk.active() and c.state()['talk']['blocked'] == r['error'], r)
+cmd(cmd='set', values={'mic_on': True}); cmd(cmd='talk', key='down')
 check('changing the latch setting lets go', cmd(cmd='set', values={'latch': True})['ok'] and not c.talk.active())
 cmd(cmd='talk', key='down')
 check('latched', c.talk.active() and c.talk.held('latch'))

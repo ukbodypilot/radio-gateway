@@ -293,6 +293,15 @@ first = next(i for i, fr in enumerate(frames) if fr[0] == 'talk')
 check('no voice before the talk frame', tone(np.frombuffer(b''.join(v for k_, v, _ in frames[:first] if k_ == 'audio'), '<i2') / 32768, 440) < 0.01)
 check('no gaps in the mic', mix.mic_gaps == 0, mix.mic_gaps)
 
+s.set(mic_on=False)
+frames, x = capture(1.0, talking=True)              # straight to the key, as the any-window key does
+check('mic off: the talk key sends no voice', tone(x, 440) < 0.01 and True not in [v for k_, v, _ in frames if k_ == 'talk'], tone(x, 440))
+check('mic off: the program feed goes on, not ducked', abs(tone(x, 1000) - 0.4) < 0.03, tone(x, 1000))
+check('mic off: its level is flat', mix.db['mic'] == -90.0, mix.db['mic'])
+s.set(mic_on=True)
+_, x = capture(1.5, talking=True)
+check('mic on again: voice is back', abs(tone(x[24000:48000], 440) - 0.2) < 0.02, tone(x[24000:48000], 440))
+
 s.set(program_on=False); time.sleep(0.3)
 frames, x = capture(1.3)
 check('nothing live: keepalives only', {k_ for k_, _, _ in frames} == {'idle'}, {k_ for k_, _, _ in frames})

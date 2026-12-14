@@ -212,7 +212,8 @@ class Mixer(threading.Thread):
                 time.sleep(0.1)
 
     def _block(self, master):
-        talking = self.talk.active() and self.alive('mic') and self.may_talk()
+        mic_on = self.s['mic_on']       # checked here too: the any-window key doesn't pass through core
+        talking = self.talk.active() and mic_on and self.alive('mic') and self.may_talk()
         if talking:
             self._tail = TAIL_BLOCKS
         elif self._tail:
@@ -232,10 +233,10 @@ class Mixer(threading.Thread):
             self._mic_ready = True
         voice = self._effect(voice)
         mic_gain = 10 ** (self.s['mic_gain_db'] / 20)
-        if len(voice):
-            self.db['mic'] = level(soft_clip(voice * mic_gain))
-        elif not self.alive('mic'):
+        if not mic_on or not self.alive('mic'):
             self.db['mic'] = -90.0
+        elif len(voice):
+            self.db['mic'] = level(soft_clip(voice * mic_gain))
         if len(voice) < BLOCK:
             voice = np.concatenate([voice, np.zeros(BLOCK - len(voice), np.float32)])
         voice = voice[:BLOCK]

@@ -47,8 +47,9 @@
           <label for="f-speaker">Speaker</label><output></output>
           <div class="meter"><i></i></div><input id="f-speaker" type="range" min="0" max="100" step="1">
         </div>
-        <div class="fader" data-meter="1" data-key="mic_gain_db" data-unit=" dB">
-          <span></span><label for="f-mic">Microphone</label><output></output>
+        <div class="fader" data-meter="1" data-key="mic_gain_db" data-unit=" dB" data-on="mic_on">
+          <button class="rb rb-sm fader-on" aria-label="Microphone on"></button>
+          <label for="f-mic">Microphone</label><output></output>
           <div class="meter"><i></i></div><input id="f-mic" type="range" min="-20" max="20" step="1">
         </div>
         <div class="fader" data-meter="2" data-key="program_vol" data-unit="%" data-on="program_on" id="fader-program">

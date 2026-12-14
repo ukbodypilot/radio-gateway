@@ -103,6 +103,8 @@ class Client:
             return 'You are offline.'
         if not self.sender.connected:
             return 'Not connected to the gateway.'
+        if not self.s['mic_on']:
+            return 'The microphone is off.'
         mic = dev['slots']['mic']
         if mic['state'] != 'ok':
             return 'No microphone chosen.' if mic['state'] == 'off' else f"Microphone: {mic['detail'] or 'starting'}"
@@ -138,7 +140,7 @@ class Client:
         if 'gateway_host' in new:
             host = new['gateway_host'].strip().removeprefix('http://').split('/')[0]
             new['gateway_host'] = host.split(':')[0] if host.count(':') == 1 else host
-        if 'latch' in new or new.get('online') is False or 'gateway_host' in new:
+        if 'latch' in new or 'mic_on' in new or new.get('online') is False or 'gateway_host' in new:
             self.talk.release()
         self.s.set(**new)
         self._volumes()

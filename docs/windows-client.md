@@ -30,6 +30,9 @@ window opens as an Edge app window instead.
 - Hold the large key, the space bar, or a key you choose in Settings that works
   from any window. "On air" in red appears only when the gateway reports the
   radio keyed; "Talking" means your voice reaches the gateway and no further.
+- **Microphone** Off keeps your voice from being sent, whichever talk key is
+  pressed. The program feed is not affected. Windows still shows the microphone
+  in use: the device stays open so that On works at once.
 - The **program feed** transmits for as long as it is on and a radio is chosen,
   without the talk key. The client asks first.
 - **Voice effect** has a mix: 0% is your plain voice, 100% the effect alone.
@@ -39,9 +42,10 @@ window opens as an Edge app window instead.
 ### What ends a transmission
 
 Letting go, leaving the window (not for the any-window key), changing a radio or
-the microphone, disconnecting, closing the window, the time limit in Settings
-(3 minutes unless changed), and a window that stops responding for 1.2 s. The
-gateway adds its own: talk that isn't confirmed for 1.5 s, and 3 minutes.
+the microphone, turning the microphone off, disconnecting, closing the window,
+the time limit in Settings (3 minutes unless changed), and a window that stops
+responding for 1.2 s. The gateway adds its own: talk that isn't confirmed for
+1.5 s, and 3 minutes.
 
 ## Meters
 
