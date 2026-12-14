@@ -259,26 +259,21 @@
     color: var(--t-text-dim);
     font-size: var(--f-sm);
   }
-  /* Glow style: the same level as light behind the gateway name.
-     --act is 0..1, set by updateActivity(). */
+  /* Glow style: the same level as light behind the whole title bar.
+     --act is 0..1, set by updateActivity(). Kept weak enough that the amber
+     active-menu text stays readable at full level. */
   body.act-glow .id-cluster.shell-id .id-act { display: none; }
-  body.act-glow .id-cluster.shell-id .id-site {
-    position: relative; isolation: isolate;
-    padding: 0 var(--s-2);
-    color: color-mix(in srgb, var(--t-text) calc(var(--act, 0) * 100%), var(--t-text-dim));
-    transition: color 0.5s ease-out;
-  }
-  body.act-glow .id-cluster.shell-id .id-site::before {
-    content: ''; position: absolute; z-index: -1; pointer-events: none;
-    inset: -14px -10px;
-    background: radial-gradient(closest-side, var(--t-accent), color-mix(in srgb, var(--t-accent) 45%, transparent) 50%, transparent);
-    opacity: calc(var(--act, 0) * 0.85);
+  body.act-glow #shell-bar { position: relative; }
+  body.act-glow #shell-bar::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(to top, var(--t-accent), color-mix(in srgb, var(--t-accent) 45%, transparent));
+    opacity: calc(var(--act, 0) * 0.32);
     transition: opacity 0.5s ease-out;
   }
-  body.act-glow .id-cluster.shell-id .id-site.hot::before {
-    background: radial-gradient(closest-side, var(--t-err), color-mix(in srgb, var(--t-err) 45%, transparent) 50%, transparent);
+  body.act-glow #shell-bar.hot::before {
+    background: linear-gradient(to top, var(--t-err), color-mix(in srgb, var(--t-err) 45%, transparent));
   }
-  body.act-glow .id-cluster.shell-id .id-site.stale::before { opacity: 0; }
+  body.act-glow #shell-bar.stale::before { opacity: 0; }
   .id-cluster.shell-id .id-clock {
     font-family: var(--font-display);
     color: var(--t-accent);
@@ -410,11 +405,11 @@ function toggleLevels() {
   _lvlApply(pref === null ? !window.matchMedia('(max-width: 900px)').matches : pref === '1');
 })();
 
-// Overall activity display: glow behind the gateway name (default) or the
-// bar. A per-browser preference, like the level strip.
+// Overall activity display: glow behind the title bar (default) or the
+// bar meter. A per-browser preference, like the level strip.
 function _actApply(glow) {
   document.body.classList.toggle('act-glow', glow);
-  document.getElementById('act-style-val').textContent = glow ? 'Name glow' : 'Bar';
+  document.getElementById('act-style-val').textContent = glow ? 'Glow' : 'Bar';
 }
 function toggleActStyle(ev) {
   ev.stopPropagation();  // keep the menu open so the change is visible
@@ -543,7 +538,7 @@ setInterval(function() {
   led.title = age > 12000 ? 'Gateway not responding' : age > 4000 ? 'Gateway slow to respond' : 'Gateway healthy';
   document.getElementById('shell-bars').classList.toggle('stale', age > 4000);
   document.getElementById('id-act').classList.toggle('stale', age > 4000);
-  document.getElementById('id-site').classList.toggle('stale', age > 4000);
+  document.getElementById('shell-bar').classList.toggle('stale', age > 4000);
 }, 1000);
 var _siteName = '';
 function _syncTitle() {
@@ -1244,9 +1239,9 @@ function updateActivity(s) {
   // Fast attack, slow fall so brief bursts stay visible between 1 s polls.
   _actHold = m >= _actHold ? m : Math.max(m, _actHold - 12);
   document.getElementById('id-act-bar').style.clipPath = 'inset(0 ' + (100 - _actHold) + '% 0 0)';
-  var site = document.getElementById('id-site');
-  site.style.setProperty('--act', (_actHold / 100).toFixed(2));
-  site.classList.toggle('hot', _actHold >= 95);
+  var hdr = document.getElementById('shell-bar');
+  hdr.style.setProperty('--act', (_actHold / 100).toFixed(2));
+  hdr.classList.toggle('hot', _actHold >= 95);
 }
 var _navSeen = {};
 function _navShow(id, on) {
