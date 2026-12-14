@@ -266,12 +266,12 @@
   body.act-glow #shell-bar { position: relative; }
   body.act-glow #shell-bar::before {
     content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-    background: linear-gradient(to top, var(--t-accent), color-mix(in srgb, var(--t-accent) 45%, transparent));
+    background: linear-gradient(to bottom, var(--t-accent), color-mix(in srgb, var(--t-accent) 45%, transparent));
     opacity: calc(var(--act, 0) * 0.32);
     transition: opacity 0.5s ease-out;
   }
   body.act-glow #shell-bar.hot::before {
-    background: linear-gradient(to top, var(--t-err), color-mix(in srgb, var(--t-err) 45%, transparent));
+    background: linear-gradient(to bottom, var(--t-err), color-mix(in srgb, var(--t-err) 45%, transparent));
   }
   body.act-glow #shell-bar.stale::before { opacity: 0; }
   .id-cluster.shell-id .id-clock {
