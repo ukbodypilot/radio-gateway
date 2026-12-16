@@ -18,6 +18,16 @@ A short code can be guessed by scanning, the trycloudflare name cannot. So no li
 while WEB_CONFIG_PASSWORD is blank or the default "user": the short link would hand the whole
 gateway to anyone who scans for it.
 
+TUNNEL_SHORT_LINKS_PROXY sends the shortener requests (and nothing else) through an HTTP
+proxy, e.g. a local Cloudflare WARP proxy (free, no account). Needed here
+because the home router's security filter (TP-Link HomeShield) blocks spoo.me by its TLS name:
+it answers the TLS hello with a plain-HTTP redirect to safebrowse.io, which urllib reports as
+"SSL: WRONG_VERSION_NUMBER" (found 2026-12-16). Opening a link away from home is unaffected.
+WARP setup (Arch: pacman -S wgcf wireproxy): `wgcf register --accept-tos && wgcf generate`, then a
+wireproxy config that pulls in wgcf-profile.conf (`WGConfig = ...`) and has an `[http]` section
+with `BindAddress = 127.0.0.1:40080`, run as a service; set TUNNEL_SHORT_LINKS_PROXY =
+http://127.0.0.1:40080.
+
 Network calls are bounded (TIMEOUT per service) and a failure waits RETRY_AFTER before the
 next try, so a dead shortener costs an email a few seconds once, not every time.
 """
@@ -42,7 +52,17 @@ _SERVICES = (
 _lock = threading.Lock()
 _state = {'tunnel': None, 'links': {}}
 _last_fail = {}            # long url -> time of the last failed attempt
-stats = {'made': 0, 'failed': 0, 'cached': 0, 'last_error': '', 'blocked': ''}
+stats = {'made': 0, 'failed': 0, 'cached': 0, 'last_error': '', 'blocked': '', 'proxy': ''}
+_proxy = ['']              # TUNNEL_SHORT_LINKS_PROXY, refreshed from the config on every get()
+
+
+def _urlopen(req):
+    """urlopen through TUNNEL_SHORT_LINKS_PROXY when one is set (CONNECT for https)."""
+    if not _proxy[0]:
+        return urllib.request.urlopen(req, timeout=TIMEOUT)
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({'http': _proxy[0], 'https': _proxy[0]}))
+    return opener.open(req, timeout=TIMEOUT)
 
 
 def enabled(config):
@@ -82,7 +102,7 @@ def _spoo(long_url):
         req = urllib.request.Request('https://spoo.me/', data=data, method='POST',
                                      headers={'Accept': 'application/json', 'User-Agent': 'radio-gateway'})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with _urlopen(req) as r:
                 out = _json.loads(r.read(2000) or b'{}').get('short_url', '')
             if out.startswith(('http://spoo.me/', 'https://spoo.me/')):
                 return 'https://' + out.split('://', 1)[1], ''     # spoo.me serves https too
@@ -102,7 +122,7 @@ def _shorten(long_url):
         try:
             req = urllib.request.Request(api + urllib.parse.quote(long_url, safe=''),
                                          headers={'User-Agent': 'radio-gateway'})
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with _urlopen(req) as r:
                 out = r.read(200).decode('ascii', 'replace').strip()
             if out.startswith('https://') and len(out) < 60 and ' ' not in out:
                 return out
@@ -110,6 +130,8 @@ def _shorten(long_url):
         except Exception as e:
             errs.append(f'{name}: {e}')
     err = '; '.join(errs)
+    if _proxy[0]:
+        err += f' (via proxy {_proxy[0]})'
     stats['last_error'] = err
     print(f"  [ShortLink] could not shorten {long_url}: {err}")
     return None
@@ -144,6 +166,7 @@ def get(config, tunnel_url, path='/'):
     stats['blocked'] = reason
     if reason:
         return None
+    _proxy[0] = stats['proxy'] = str(config.TUNNEL_SHORT_LINKS_PROXY or '').strip()
     tunnel_url = tunnel_url.rstrip('/')
     with _lock:
         if _state['tunnel'] != tunnel_url:          # new tunnel: old links point at a dead hostname
@@ -170,7 +193,8 @@ def get(config, tunnel_url, path='/'):
 
 def current(config, tunnel_url):
     """What /status shows: the links already made for this tunnel (no network), or why none."""
-    out = {'blocked': blocked_reason(config), 'last_error': stats['last_error'], 'links': {}}
+    out = {'blocked': blocked_reason(config), 'last_error': stats['last_error'], 'links': {},
+           'proxy': str(config.TUNNEL_SHORT_LINKS_PROXY or '').strip()}
     if tunnel_url and not out['blocked']:
         tunnel_url = tunnel_url.rstrip('/')
         with _lock:

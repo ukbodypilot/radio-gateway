@@ -244,6 +244,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _CertsMixin):
         'WEB_EXTRA_USERS': 'more logins, hashed: python3 tools/web_user.py add <name>',
         'WEB_TUNNEL_ALLOW_NO_PASSWORD': 'serve the whole UI through the tunnel with no password (not recommended)',
         'TUNNEL_SHORT_LINKS': 'spoo.me short link to the tunnel in emails; needs a non-default web password',
+        'TUNNEL_SHORT_LINKS_PROXY': 'HTTP proxy for the shortener only, e.g. http://127.0.0.1:40080; blank = direct',
         'LINK_BIND': 'interface IP for the link port, blank = all',
         'LINK_SECRET': 'master for endpoint keys; blank = generated (~/.config/radio-gateway/link_secret)',
         'LINK_ENROLL_NEW': 'new endpoint names get their key on first connect; turn off once all are enrolled',

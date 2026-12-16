@@ -40,8 +40,9 @@ def fake_shorten(long_url):
 short_links._shorten = fake_shorten
 
 
-def cfg(on=True, pw='s3cret-pass', apps='Tesla=/tesla/, Family=/family/, LAN=http://10.0.0.1:8480/'):
-    return types.SimpleNamespace(TUNNEL_SHORT_LINKS=on, WEB_CONFIG_PASSWORD=pw, APP_LINKS=apps)
+def cfg(on=True, pw='s3cret-pass', apps='Tesla=/tesla/, Family=/family/, LAN=http://10.0.0.1:8480/', proxy=''):
+    return types.SimpleNamespace(TUNNEL_SHORT_LINKS=on, WEB_CONFIG_PASSWORD=pw, APP_LINKS=apps,
+                                 TUNNEL_SHORT_LINKS_PROXY=proxy)
 
 
 def reset():
@@ -99,6 +100,44 @@ check('second try within RETRY_AFTER does not call out', short_links.get(cfg(), 
 short_links._last_fail[T1 + '/'] -= short_links.RETRY_AFTER + 1
 answer['ok'] = True
 check('retries after the wait', short_links.get(cfg(), T1, '/') == 'https://tinyurl.com/x1')
+
+# --- TUNNEL_SHORT_LINKS_PROXY: the shortener calls go through the proxy (the home router's
+# filter blocks spoo.me by TLS name), and the setting is picked up from the config on get()
+import http.server  # noqa: E402
+import threading  # noqa: E402
+import urllib.request  # noqa: E402
+
+seen = []
+
+
+class _Proxy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append(self.path)                       # a proxy gets the absolute URL
+        body = b'https://tinyurl.com/viaproxy'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = http.server.HTTPServer(('127.0.0.1', 0), _Proxy)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+purl = f'http://127.0.0.1:{srv.server_address[1]}'
+reset()
+answer['ok'] = True
+short_links.get(cfg(proxy=f'  {purl} '), T1, '/')
+check('proxy setting read from the config, trimmed', short_links._proxy[0] == purl and short_links.stats['proxy'] == purl)
+with short_links._urlopen(urllib.request.Request('http://shortener.invalid/api?x=1')) as r:
+    got = r.read()
+check('request goes through the proxy', got == b'https://tinyurl.com/viaproxy'
+      and seen == ['http://shortener.invalid/api?x=1'], str(seen))
+check('/status shows the proxy', short_links.current(cfg(proxy=purl), T1)['proxy'] == purl)
+short_links.get(cfg(), T1, '/')
+check('blank proxy = direct again', short_links._proxy[0] == '')
+srv.shutdown()
 
 # --- display
 check('display drops the scheme', short_links.display('https://tinyurl.com/abc') == 'tinyurl.com/abc')

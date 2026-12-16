@@ -405,6 +405,9 @@ DEFAULTS = {
     # remade whenever the tunnel URL changes. Sends the tunnel URL to the shortener, and a
     # short code can be found by scanning: refused while WEB_CONFIG_PASSWORD is blank/"user".
     'TUNNEL_SHORT_LINKS': False,
+    # HTTP proxy for the shortener requests only, e.g. http://127.0.0.1:40080 (a local
+    # Cloudflare WARP wireproxy). For a router that filters the shortener. Blank = direct.
+    'TUNNEL_SHORT_LINKS_PROXY': '',
     # ProcessSupervisor opt-ins. Default false → existing systemd /
     # manual handling stays in charge. Setting true makes the gateway
     # supervise the service: respawn on death, status in /processes.
@@ -819,6 +822,7 @@ LAYOUT = [
         'WEB_MIC_KEY_TIMEOUT', 'WEB_MIC_MAX_TX',
         'ENABLE_WEB_MONITOR', 'WEB_MONITOR_VOLUME', 'MONITOR_VAD_THRESHOLD',
         'ENABLE_CLOUDFLARE_TUNNEL', 'WEB_TUNNEL_ALLOW_NO_PASSWORD', 'TUNNEL_SHORT_LINKS',
+        'TUNNEL_SHORT_LINKS_PROXY',
         'ENABLE_GDRIVE', 'GDRIVE_REMOTE', 'GDRIVE_FOLDER',
     ]),
     ('transcription', 'Transcription', [

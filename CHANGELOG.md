@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Short links can be made through a proxy.** New `TUNNEL_SHORT_LINKS_PROXY` (blank = direct) sends only the
+  shortener requests through an HTTP proxy, such as a local Cloudflare WARP proxy (setup in `short_links.py`). A TP-Link
+  Deco's HomeShield filter blocks spoo.me by name, which showed as `SSL: WRONG_VERSION_NUMBER` and left emails with no
+  short link. `/status` shows the proxy in use, and a failure names it.
 - **A dead AllStar node now shows as down.** Before, the dashboard's AMI dot was green whenever a login was configured,
   even with nothing answering, and a dead node's card read "No nodes connected" like an idle one: node 683970 was down for
   six days unnoticed. The dot now turns red when the node's Asterisk stops answering, the card says "Node DOWN" and for how
