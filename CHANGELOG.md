@@ -4,6 +4,11 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+## [8.4.0] -- 2026-12-16
+
+> **Windows client users: replace the exe once.** The old client can't update itself to the new one;
+> after this one-time swap it updates itself as before.
+
 - **Short links can be made through a proxy.** New `TUNNEL_SHORT_LINKS_PROXY` (blank = direct) sends only the
   shortener requests through an HTTP proxy, such as a local Cloudflare WARP proxy (setup in `short_links.py`). A TP-Link
   Deco's HomeShield filter blocks spoo.me by name, which showed as `SSL: WRONG_VERSION_NUMBER` and left emails with no
