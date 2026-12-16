@@ -330,6 +330,11 @@ class ManagerEngine:
         except Exception:
             out.append(f'processes_raw: {raw[:300]}')
 
+        # AllStar nodes. Node 683970 (the asl-bridge container on this box)
+        # was down 2026-12-10 → 12-16 and nothing noticed: no check covered
+        # AllStar at all. ami_state is whether Asterisk actually answers.
+        out.extend(self._allstar_lines(_curl))
+
         # Prometheus signals
         out.append('--- prometheus ---')
         prom_queries = [
@@ -353,6 +358,40 @@ class ManagerEngine:
             out.append(f'{label}: {_prom(q)}')
 
         return '\n'.join(out)
+
+    @staticmethod
+    def _allstar_lines(curl):
+        """Snapshot lines for every USRP (AllStar) plugin instance.
+
+        `curl(url)` returns the response body as text. One line per node:
+        `allstar <id>: {...}`, with ami_state up|down|starting|unconfigured.
+        A gateway too old to send ami_state shows ami_state "unknown".
+        """
+        lines = []
+        raw = curl('http://localhost:8080/usrp/nodes')
+        try:
+            insts = json.loads(raw)
+        except Exception:
+            return [f'allstar_nodes_raw: {raw[:300]}']
+        if not insts:
+            return ['allstar: no USRP nodes loaded']
+        for inst in insts:
+            pid = inst.get('id', '?')
+            summary = {'node': inst.get('node'), 'enabled': inst.get('enabled')}
+            sraw = curl('http://localhost:8080' + inst.get('status_url', f'/{pid}/status'))
+            try:
+                s = json.loads(sraw)
+                summary.update({
+                    'ami': s.get('ami'),
+                    'ami_state': s.get('ami_state', 'unknown'),
+                    'ami_down_sec': s.get('ami_down_sec'),
+                    'ami_error': s.get('ami_error') or None,
+                    'links': s.get('links'),
+                })
+            except Exception:
+                summary['status_raw'] = sraw[:200]
+            lines.append(f'allstar {pid}: {json.dumps(summary)}')
+        return lines
 
     def _build_prompt(self, task_type: str, run_id: str, task_content: str) -> str:
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')

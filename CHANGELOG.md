@@ -4,6 +4,13 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **A dead AllStar node now shows as down.** Before, the dashboard's AMI dot was green whenever a login was configured,
+  even with nothing answering, and a dead node's card read "No nodes connected" like an idle one: node 683970 was down for
+  six days unnoticed. The dot now turns red when the node's Asterisk stops answering, the card says "Node DOWN" and for how
+  long, and the node's page shows a red banner with the error. `/usrp/status` has new `ami_state`, `ami_down_sec` and
+  `ami_error` fields; `ami_ready` still means only "configured".
+- **Fleet Manager checks the AllStar nodes.** The hourly snapshot carries each node's state, so a node that stops answering
+  sends the alert email (needs the matching check 10 in the local `hourly.md`).
 - **The Windows client is new.** It shows the gateway's radios with their frequency and level, and you choose which one
   to hear and which to talk to. The window has the web pages' look; devices and options moved to a settings page.
   - Talking stops by itself when the window loses focus or hangs, at a time limit, and when the connection drops. Before,

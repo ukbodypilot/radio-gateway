@@ -308,6 +308,7 @@ _PANEL_HTML = """<!DOCTYPE html>
 </style></head><body>
 <h1>__LABEL__ — node <a class="nodenum" href="https://stats.allstarlink.org/stats/__NODE__" target="_blank" rel="noopener noreferrer" title="AllStarLink stats for this node">__NODE__</a></h1>
 <div class="sub" id="amiline">via USRP bridge</div>
+<div class="card" id="node-down" style="display:none;border-color:var(--t-err);color:var(--t-err);font-weight:600"></div>
 
 <div class="card">
   <div class="row">
@@ -404,13 +405,23 @@ async function dis(node){ $('msg').textContent='disconnecting '+node+'…';
 // current" and then never re-checked, which looked exactly like the original
 // slow load it was meant to fix.
 let _liveLinks = false;   // true once an AMI-backed refresh has painted
+function fmtDownFor(sec){
+  if(sec == null) return 'a while';
+  if(sec < 120) return sec + ' s';
+  if(sec < 7200) return Math.round(sec/60) + ' min';
+  if(sec < 172800) return Math.round(sec/3600) + ' h';
+  return Math.round(sec/86400) + ' days';
+}
 function applyCache(s){
   const note = $('cache-note');
   if(note){
     // Only speak up when the data is NOT current. When it is fresh the
     // existing "updated Ns ago" line already says so.
     const stale = s.links_stale || s.stats_stale;
-    note.textContent = stale ? 'node data not current, refreshing' : '';
+    // "refreshing" reads as a passing hiccup, so say so only while the node
+    // might still answer; when it is down the red banner above explains.
+    note.textContent = !stale ? '' :
+        (s.ami_state === 'down' ? 'node data not current: node is down' : 'node data not current, refreshing');
     note.style.color = stale ? '#c9a227' : '#6b7480';
   }
   if(s.stats && s.stats.ok && !s.stats_stale) renderNodeStats(s.stats);
@@ -472,8 +483,21 @@ async function poll(){
     $('pps').textContent = s.pps_rx != null ? s.pps_rx + ' pps' : '—';
     $('loss').textContent = s.loss_pct != null ? s.loss_pct + '% loss (' + s.pkts_dropped + ' dropped)' : '—';
     $('loss').style.color = (s.loss_pct > 5) ? 'var(--t-err)' : (s.loss_pct > 1) ? 'var(--t-warn)' : '';
-    $('amiline').textContent = 'via USRP bridge — AMI ' +
-        (s.ami_ready ? ('ready ('+s.ami+')') : 'NOT configured');
+    // ami_state says whether Asterisk ANSWERS; ami_ready only means a user is
+    // configured (older gateways send only that).
+    const st = s.ami_state || (s.ami_ready ? 'up' : 'unconfigured');
+    const stTxt = {up:'up', starting:'checking', down:'NOT ANSWERING', unconfigured:'NOT configured'}[st] || st;
+    $('amiline').textContent = 'via USRP bridge — AMI ' + stTxt + (s.ami_ready ? ' ('+s.ami+')' : '');
+    $('amiline').style.color = (st === 'down') ? 'var(--t-err)' : '';
+    const dn = $('node-down');
+    if (st === 'down') {
+      dn.style.display = '';
+      dn.textContent = 'Node DOWN: Asterisk has not answered at ' + s.ami + ' for ' +
+          fmtDownFor(s.ami_down_sec) + (s.ami_error ? ' (' + s.ami_error + ')' : '') +
+          '. Links and stats on this page are out of date.';
+    } else {
+      dn.style.display = 'none';
+    }
     if(s.links_age!=null) $('age').textContent = 'updated '+s.links_age+'s ago';
     applyCache(s);
     renderBook(s.book);
@@ -673,6 +697,14 @@ class UsrpPlugin:
         self._stats_cache_mono = 0.0
         self._ami_thread = None
         self._poll_err = {}            # what -> {n, last, msg} for rate-limited logging
+        # Whether Asterisk actually ANSWERS. Until 2026-12-16 the only signal
+        # was `ami_ready = bool(ami_user)`, i.e. "a username is configured":
+        # the dashboard dot stayed green for six days while the asl-bridge
+        # container was down and nothing listened on 5038. _ami_command stamps
+        # these on every exchange, so any successful login proves the node is up.
+        self._ami_ok_mono = 0.0        # last successful AMI login + command
+        self._ami_err = ''             # last AMI failure text ('' after a success)
+        self._ami_watch_mono = 0.0     # when the poll loop started (startup grace)
         # Browser monitor tap. Filled in the RX path, NOT by a second
         # get_audio() call — that pops _rx_queue and would steal audio from the
         # bus. Filling it here also means the tap works even if this node is
@@ -1040,7 +1072,8 @@ class UsrpPlugin:
             sock.sendall(login.encode())
             buf = self._ami_drain(sock, timeout)
             if 'Success' not in buf:
-                return False, f'AMI login failed: {buf.strip()[:200]}'
+                self._ami_err = f'AMI login failed: {buf.strip()[:200]}'
+                return False, self._ami_err
             sock.sendall((f'Action: Command\r\nCommand: {command}\r\n\r\n').encode())
             out = self._ami_drain(sock, timeout, until='--END COMMAND--')
             try:
@@ -1052,9 +1085,12 @@ class UsrpPlugin:
             # command output, not "Output:" as the first token of every line.
             olines = [l[7:].lstrip(' ') for l in out.splitlines()
                       if l.startswith('Output:')]
+            self._ami_ok_mono = time.monotonic()
+            self._ami_err = ''
             return True, ('\n'.join(olines) if olines else out)
         except (OSError, socket.timeout) as e:
-            return False, f'AMI error: {e}'
+            self._ami_err = f'AMI error: {e}'
+            return False, self._ami_err
         finally:
             if sock:
                 try:
@@ -1482,6 +1518,7 @@ class UsrpPlugin:
         empty panel. Polling here is bounded by the same timeouts and runs on
         its own thread, so a wedged AMI never blocks a page load.
         """
+        self._ami_watch_mono = time.monotonic()
         while not self._stop.is_set():
             if self.ami_user:
                 links_ok = self._poll_step('links', self.link_status)
@@ -1532,9 +1569,28 @@ class UsrpPlugin:
     def _cache_age(self, mono):
         return round(time.monotonic() - mono, 1) if mono else None
 
+    def _ami_health(self):
+        """(state, down_sec) for the panel, the dashboard and Fleet Manager.
+
+        state: 'unconfigured' (no AMI user), 'starting' (no answer yet, but the
+        first polls may still be in flight), 'up' (Asterisk answered within
+        AMI_STALE_SEC), 'down' (it hasn't). down_sec counts from the last
+        answer, or from the start of polling if it never answered.
+        """
+        if not self.ami_user:
+            return 'unconfigured', None
+        now = time.monotonic()
+        if self._ami_ok_mono and now - self._ami_ok_mono <= self.AMI_STALE_SEC:
+            return 'up', None
+        since = self._ami_ok_mono or self._ami_watch_mono
+        if not since or now - since <= self.AMI_STALE_SEC:
+            return 'starting', None
+        return 'down', int(now - since)
+
     def get_status(self):
         with self._tx_lock:
             tx_buf = sum(a.size for a in self._tx8k)
+        ami_state, ami_down_sec = self._ami_health()
         return {
             'plugin': self.PLUGIN_ID,
             'enabled': self.enabled,
@@ -1552,7 +1608,12 @@ class UsrpPlugin:
             'audio_level': self.audio_level,
             'node': self.node,
             'ami': f'{self.ami_host}:{self.ami_port}',
+            # ami_ready only means "configured"; kept for existing readers.
+            # Whether the node is actually UP is ami_state.
             'ami_ready': bool(self.ami_user),
+            'ami_state': ami_state,          # unconfigured|starting|up|down
+            'ami_down_sec': ami_down_sec,    # set only when ami_state == 'down'
+            'ami_error': self._ami_err if ami_state == 'down' else '',
             'last_ctrl': self._last_ctrl,
             'pcm_tap': self.pcm_tap,
             'tap_bus': self.tap_bus,

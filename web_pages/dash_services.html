@@ -258,14 +258,29 @@ function _aslStartPoller(inst) {
     var lbl = document.getElementById('asl-nodelbl-'+inst.id);
     if (lbl) lbl.textContent = (d.node && d.node !== '0') ? 'node '+d.node : '';
     var ami = document.getElementById('asl-ami-'+inst.id);
-    if (ami) { flashDotOnChange(ami, !!d.ami_ready); ami.textContent='●'; ami.classList.toggle('ok',!!d.ami_ready); ami.classList.toggle('err',!d.ami_ready); ami.title=d.ami_ready?('AMI '+(d.ami||'')):'AMI not configured'; }
+    // ami_state = does Asterisk ANSWER (up/down/starting/unconfigured).
+    // ami_ready only means "a user is configured": it stayed green for six
+    // days while node 683970 was down. Fall back to it for older gateways.
+    var st = d.ami_state || (d.ami_ready ? 'up' : 'unconfigured');
+    var amiUp = st === 'up', amiBad = st === 'down' || st === 'unconfigured';
+    if (ami) {
+      flashDotOnChange(ami, amiUp); ami.textContent='●';
+      ami.classList.toggle('ok', amiUp); ami.classList.toggle('err', amiBad);
+      ami.title = st === 'up' ? ('AMI up '+(d.ami||''))
+                : st === 'down' ? ('Asterisk NOT answering at '+(d.ami||'')+(d.ami_error ? ': '+d.ami_error : ''))
+                : st === 'starting' ? 'AMI: checking' : 'AMI not configured';
+    }
     function act(id,on,title){var el=document.getElementById(id);if(!el)return;el.textContent='●';el.classList.toggle('ok',!!on);el.classList.remove('err');el.title=title;}
     act('asl-rx-'+inst.id, d.rx_keyed, d.rx_keyed?'receiving':'idle');
     act('asl-tx-'+inst.id, d.tx_keyed, d.tx_keyed?'transmitting':'idle');
     var pkts = document.getElementById('asl-pkts-'+inst.id);
     if (pkts) setFlash(pkts, (d.pkts_rx||0)+' / '+(d.pkts_tx||0));
     var list = document.getElementById('asl-links-'+inst.id);
-    if (list) { var ns=d.links||[]; list.innerHTML=ns.length?('<span class="dot ok">&#x25cf;</span> Connected: <b>'+ns.join('</b>, <b>')+'</b>'):'<div class="empty"><span class="empty-glyph">&#9675;</span>No nodes connected</div>'; }
+    if (list && st === 'down') {
+      // The link cache is from before it went down: don't show it as current.
+      var s = d.ami_down_sec, dur = s == null ? '' : ' for '+(s < 120 ? s+' s' : s < 7200 ? Math.round(s/60)+' min' : s < 172800 ? Math.round(s/3600)+' h' : Math.round(s/86400)+' days');
+      list.innerHTML = '<span class="dot err">&#x25cf;</span> <b style="color:var(--t-err)">Node DOWN</b>: Asterisk not answering'+dur;
+    } else if (list) { var ns=d.links||[]; list.innerHTML=ns.length?('<span class="dot ok">&#x25cf;</span> Connected: <b>'+ns.join('</b>, <b>')+'</b>'):'<div class="empty"><span class="empty-glyph">&#9675;</span>No nodes connected</div>'; }
   });
 }
 function _aslRefresh() {
