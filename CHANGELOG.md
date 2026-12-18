@@ -4,6 +4,21 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+> **IC-7100 endpoint: copy `tools/ic7100_link_plugin.py` to the MX by hand** (it is not in the self-update bundle),
+> then restart `link-endpoint` there. Hold-to-talk also needs a gateway restart for the new `ptt_hold` command.
+
+- **IC-7100 hold-to-talk.** On the `/ic7100` page, hold the PTT button (or the Space bar) to transmit and let go to stop,
+  as in ic7100-remote v0.4.0. While held the page sends a keepalive every 500 ms. If they stop (page closed, laptop
+  asleep, network or gateway gone) the endpoint unkeys by itself after 2 s and keeps retrying until the radio confirms
+  it, and the gateway drops its own PTT hold 2.5 s after the last keepalive, so a stale operator hold can't stop a bus
+  from releasing the radio later. A keepalive never keys the radio. The gateway's PTT time-out and the antenna interlock
+  still apply. An older endpoint or gateway refuses the new command instead of latching the key, and the button stays a
+  toggle until both are updated.
+- **IC-7100: DATA mode is only switched back off after the radio confirms the unkey.** Before, a lost unkey reply still
+  turned DATA off, which would put the hand mic on air while still keyed. The key/unkey sequence (DATA on, split swaps,
+  the key) now runs under one lock, so the rigctld shim, the PTT command and the hold watchdog never interleave.
+- Link endpoints no longer log every hold-to-talk keepalive.
+
 ## [8.4.0] -- 2026-12-16
 
 > **Windows client users: replace the exe once.** The old client can't update itself to the new one;

@@ -520,7 +520,7 @@
         </div>
       </div>
       <div class="ic-spacer"></div>
-      <button class="rb" onclick="icCmd('ptt')" id="ic-ptt-btn" title="Toggle transmit">PTT</button>
+      <button class="rb" id="ic-ptt-btn" title="Toggle transmit">PTT</button>
     </div>
     <div class="ic-row">
       <span class="ic-label" style="min-width:60px"
@@ -1728,7 +1728,8 @@ function pollStatus() {
     var badge = document.getElementById('ic-tx-badge');
     badge.classList.toggle('on', txOn);
     var pttBtn = document.getElementById('ic-ptt-btn');
-    pttBtn.classList.toggle('active', txOn);
+    _pttHoldSupported = !!s.ptt_hold;
+    pttBtn.classList.toggle('active', txOn || _pttShowHeld);
     // RF Power knob centre LED — pulsing red while transmitting.
     var pwrLed = document.getElementById('ic-pwr-led');
     if (pwrLed) {
@@ -1765,7 +1766,8 @@ function pollStatus() {
     var portAllowed = (s.tx_port === 'vu') ? !!s.tx_allow_vu
                     : (s.tx_port === 'hf') ? !!s.tx_allow_hf : true;
     pttBtn.classList.toggle('blocked', !portAllowed);
-    pttBtn.title = portAllowed ? 'Toggle transmit'
+    pttBtn.title = portAllowed ? (icPttHoldMode() ? 'Hold to transmit (or hold Space)'
+                                                  : 'Toggle transmit')
                  : 'TX blocked — enable the ' +
                    (s.tx_port === 'vu' ? 'VHF/UHF' : 'HF') +
                    ' TX safety checkbox';
@@ -1908,5 +1910,113 @@ _renderFreq();
 _renderRit();
 pollStatus();
 _schedulePoll();
+
+// ── PTT: hold-to-talk, or toggle on an older gateway/endpoint ──────────
+// Hold mode needs the endpoint to say ptt_hold in its status, and a gateway
+// that knows the 'ptt_hold' command (an older one answers "unknown cmd" and
+// keys nothing; then the button falls back to a toggle for this page load).
+// While held: keepalives every 500 ms. The endpoint unkeys by itself 2 s after
+// they stop, and the gateway releases its own PTT hold 2.5 s after.
+var _pttHoldSupported = false, _pttGatewayOld = false, _pttShowHeld = false;
+function icPttHoldMode() { return _pttHoldSupported && !_pttGatewayOld; }
+(function () {
+  var btn = document.getElementById('ic-ptt-btn');
+  if (!btn) return;
+  var held = false, timer = null, kaPending = false;
+  // Requests go out strictly in order (a release can never overtake the
+  // key-down), and at most one keepalive is queued at a time.
+  var chain = Promise.resolve();
+  function send(on, keepalive) {
+    var body = {cmd: 'ptt_hold', state: on};
+    if (keepalive) body.keepalive = true;   // never keys the radio
+    var p = chain.then(function () { return icPost(body); });
+    chain = p.catch(function () {});
+    return p;
+  }
+  function gatewayTooOld(d) {
+    return d && d.ok === false && /unknown cmd/.test(d.error || '');
+  }
+  function show(on) { _pttShowHeld = on; btn.classList.toggle('active', on); }
+  function start() {
+    if (held) return;
+    held = true;
+    show(true);                             // immediate feedback
+    send(true).then(function (d) {
+      if (gatewayTooOld(d)) {
+        _pttGatewayOld = true;
+        dropped('The gateway needs a restart for hold-to-talk. PTT is a toggle until then');
+      } else if (d && d.ok === false) {
+        dropped(d.error || 'The radio did not key');
+      }
+      pollStatus();
+    });
+    timer = setInterval(function () {
+      if (kaPending) return;
+      kaPending = true;
+      send(true, true).then(function (d) {
+        kaPending = false;
+        // ptt:false = the radio is not keyed any more (keepalives arrived
+        // too late, the time-out, or the interlock). It is never re-keyed.
+        if (held && timer && d && (d.ok === false || d.ptt === false)) {
+          dropped('Transmit stopped: ' + (d.error || 'the radio is not keyed') +
+                  '. Release and press again');
+        }
+      });
+    }, 500);
+  }
+  // Still held, but not transmitting: show it and stop the keepalives.
+  // The release still goes out as normal.
+  function dropped(msg) {
+    show(false);
+    clearInterval(timer); timer = null;
+    icFeedback(msg, true);
+  }
+  function stop() {
+    if (!held) return;
+    held = false;
+    clearInterval(timer); timer = null;
+    show(false);
+    send(false).then(function (d) {
+      if (d && d.ok === false && !gatewayTooOld(d)) {
+        icFeedback('Unkey not confirmed: ' + (d.error || '') +
+                   '. The radio unkeys by itself in 2 s; check it', true);
+      }
+      pollStatus();
+    });
+  }
+  btn.addEventListener('pointerdown', function (e) {
+    if (!icPttHoldMode()) return;           // toggle mode: the click handles it
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    start();
+  });
+  btn.addEventListener('pointerup', stop);
+  btn.addEventListener('pointercancel', stop);
+  btn.addEventListener('lostpointercapture', stop);
+  btn.addEventListener('click', function () {
+    if (!icPttHoldMode() && !held) icCmd('ptt');
+  });
+  btn.addEventListener('contextmenu', function (e) {
+    if (icPttHoldMode()) e.preventDefault();
+  });
+  window.addEventListener('blur', stop);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); });
+
+  // Space bar = PTT while held (hold mode only, not while typing in a field).
+  function typing() {
+    var a = document.activeElement;
+    return a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.code !== 'Space' || !icPttHoldMode() || typing()) return;
+    e.preventDefault();   // incl. auto-repeats, or the page scrolls while held
+    if (!e.repeat) start();
+  });
+  document.addEventListener('keyup', function (e) {
+    if (e.code !== 'Space' || !held) return;
+    e.preventDefault();
+    stop();
+  });
+})();
 </script>
 </body></html>

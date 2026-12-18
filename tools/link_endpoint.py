@@ -785,7 +785,9 @@ def main():
         # flood the log if every OK is printed. Print only failures and
         # a small whitelist of "interesting" one-shots so the log stays
         # readable during normal GUI interaction.
-        if not ok or cmd_str in _LOUD_OK_CMDS:
+        # Hold-to-talk keepalives arrive every 500 ms: only log their failures.
+        quiet_ok = isinstance(cmd, dict) and bool(cmd.get('keepalive'))
+        if not ok or (cmd_str in _LOUD_OK_CMDS and not quiet_ok):
             print(f"[Endpoint] Command: {cmd_str} -> {'OK' if ok else result}")
         # Send ACK back to master with the result
         try:

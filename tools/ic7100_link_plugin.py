@@ -293,6 +293,10 @@ class CIVController:
         self._tls = threading.local()    # set by poll thread, read by _transact
         self._serial = None
         self._lock = threading.Lock()
+        # Held around a whole key/unkey (DATA mode, split swaps, the key), so
+        # the hold-to-talk watchdog, the PTT command and the rigctld shim never
+        # interleave. Re-entrant: the plugin holds it around its own checks.
+        self.ptt_lock = threading.RLock()
         self.connected = False
 
         # Is the radio answering? See the class docstring.
@@ -604,6 +608,10 @@ class CIVController:
         # to set it on BOTH sides before keying, and undo on BOTH after,
         # else the swap-on-PTT exposes the still-non-data VFO and we end
         # up with carrier+MIC. Only undo if WE engaged it.
+        with self.ptt_lock:
+            return self._set_ptt_locked(on)
+
+    def _set_ptt_locked(self, on: bool) -> bool:
         if on and not self.data_mode:
             self.set_data_mode(True)
             if self.data_mode:           # only proceed if first set actually took
@@ -616,7 +624,9 @@ class CIVController:
         ok = resp is not None and resp[0:1] == _OK
         if ok:
             self.transmitting = on
-        if not on and self._we_set_data_mode:
+        # Only after a CONFIRMED unkey: DATA off while still keyed would put
+        # the hand mic on air. A failed unkey leaves it for the retry.
+        if ok and not on and self._we_set_data_mode:
             self.set_data_mode(False)
             if self.split and self.swap_vfo():
                 self.set_data_mode(False)
@@ -1890,6 +1900,9 @@ class IC7100Plugin(RadioPlugin):
     }
 
     _RECONNECT_DELAY = 10  # seconds between CI-V reconnect attempts
+    # Hold-to-talk: unkey if no keepalive for this long. The page sends one
+    # every 500 ms through the gateway (one hop more than ic7100-remote's 1.5).
+    _PTT_HOLD_TIMEOUT = 2.0
     _POLL_INTERVAL   = 5   # seconds between background state polls
     _OFF_PROBE_INTERVAL = 3  # seconds between checks while the radio is off
     # The settings group (AGC/NB/NR/preamp/atten/IF-shift/levels/CTCSS/DTCS)
@@ -1906,6 +1919,10 @@ class IC7100Plugin(RadioPlugin):
         self._running = False
         self._watchdog_thread = None
         self._poll_thread = None
+        # Hold-to-talk: monotonic time after which the radio is unkeyed unless
+        # a keepalive arrives (None = no deadline). Also set by an unkey the
+        # radio did not confirm, so the watchdog retries it.
+        self._ptt_deadline = None
         self._rx_gain_db = 0.0
         self._tx_gain_db = 0.0
         # TX antenna-port safety interlock. Defaults to both OFF; setup()
@@ -2029,6 +2046,9 @@ class IC7100Plugin(RadioPlugin):
             target=self._watchdog, daemon=True, name='IC7100-Watchdog')
         self._watchdog_thread.start()
 
+        threading.Thread(target=self._ptt_hold_watchdog, daemon=True,
+                         name='IC7100-PttHold').start()
+
         self._poll_thread = threading.Thread(
             target=self._poll_loop, daemon=True, name='IC7100-Poll')
         self._poll_thread.start()
@@ -2144,27 +2164,96 @@ class IC7100Plugin(RadioPlugin):
     def _cmd_ptt(self, cmd):
         """Key or unkey: {state} sets it, no state toggles.
 
-        Refused while the TX interlock for the current band's antenna port is
-        off.
+        Hold-to-talk sends {state: true, hold: true} to key, then the same
+        with keepalive: true every 500 ms while held; the hold watchdog unkeys
+        if they stop (page closed, network or gateway gone). A keepalive never
+        keys the radio. Refused while the TX interlock for the current band's
+        antenna port is off.
         """
         if not self._civ or not self._civ.connected:
             return {"ok": False, "error": "CI-V not connected"}
-        # Explicit state if provided; otherwise toggle current TX state.
-        # The web GUI button sends a bare {cmd:'ptt'} and expects toggle.
-        if 'state' in cmd:
-            state = bool(cmd['state'])
-        else:
-            state = not bool(self._civ.transmitting)
-        if state:
-            # Safety interlock — refuse TX if the antenna port for the
-            # current frequency has not been enabled by the operator.
-            reason = self._tx_block_reason()
-            if reason:
-                return {"ok": False, "error": reason}
-        ok = self._civ.set_ptt(state)
+        civ = self._civ
+        # Under the PTT lock: the watchdog must never see a half-done key/unkey.
+        with civ.ptt_lock:
+            # Explicit state if provided; otherwise toggle current TX state.
+            # The web GUI button sends a bare {cmd:'ptt'} and expects toggle.
+            if 'state' in cmd:
+                state = bool(cmd['state'])
+            else:
+                state = not bool(civ.transmitting)
+            hold = state and bool(cmd.get('hold'))
+            if hold and civ.transmitting and self._ptt_deadline is not None:
+                # Keepalive for a hold that is keyed: extend the deadline.
+                self._ptt_deadline = time.monotonic() + self._PTT_HOLD_TIMEOUT
+                return {"ok": True, "ptt": True}
+            if hold and cmd.get('keepalive'):
+                # Late keepalive after a release, or the watchdog unkeyed, or
+                # something else unkeyed the radio: never re-key.
+                return {"ok": True, "ptt": False}
+            if state:
+                # Safety interlock — refuse TX if the antenna port for the
+                # current frequency has not been enabled by the operator.
+                reason = self._tx_block_reason()
+                if reason:
+                    return {"ok": False, "error": reason}
+            if hold:
+                # Deadline first: if keying hangs or its reply is lost, the
+                # watchdog still unkeys (it does not trust `transmitting`).
+                self._ptt_deadline = time.monotonic() + self._PTT_HOLD_TIMEOUT
+            ok = civ.set_ptt(state)
+            if hold:
+                if ok:
+                    # Count from when the radio keyed, not from the request:
+                    # DATA on and the split swaps can take a while.
+                    self._ptt_deadline = time.monotonic() + self._PTT_HOLD_TIMEOUT
+                print(f"[IC7100] Hold-to-talk: keyed ok={ok}", flush=True)
+            elif state:
+                self._ptt_deadline = None   # a latched key: no deadline, as before
+            elif ok:
+                if self._ptt_deadline is not None:
+                    print("[IC7100] Hold-to-talk: released", flush=True)
+                self._ptt_deadline = None
+            else:
+                # Unkey not confirmed: the watchdog retries until it is.
+                self._ptt_deadline = time.monotonic()
         if ok:
             self._status_dirty = True
         return {"ok": ok, "ptt": state}
+
+    def _ptt_hold_watchdog(self):
+        """Unkey when a PTT deadline has passed, and keep trying until the
+        radio confirms it.
+
+        The deadline is set by hold-to-talk (keepalives stopped) and by an
+        unkey the radio did not confirm. The unkey is sent whether or not
+        `transmitting` says keyed (it only changes on a confirmed reply, so a
+        key whose reply was lost can read "not keyed"), and the deadline is
+        cleared only after a confirmed unkey.
+        """
+        failing = False
+        while self._running:
+            time.sleep(1.0 if failing else 0.25)
+            civ = self._civ
+            dl = self._ptt_deadline
+            if civ is None or dl is None or time.monotonic() <= dl:
+                continue
+            with civ.ptt_lock:
+                dl = self._ptt_deadline
+                if dl is None or time.monotonic() <= dl:
+                    continue                # a keepalive or a release got in first
+                if not failing:
+                    print("[IC7100] Hold-to-talk: no keepalive, unkeying", flush=True)
+                if civ.set_ptt(False):
+                    self._ptt_deadline = None
+                    self._status_dirty = True
+                    if failing:
+                        print("[IC7100] Hold-to-talk: unkey confirmed by the radio",
+                              flush=True)
+                    failing = False
+                elif not failing:
+                    print("[IC7100] Hold-to-talk: the radio did not confirm the "
+                          "unkey; retrying every second until it does", flush=True)
+                    failing = True
 
     def _cmd_tx_interlock(self, cmd):
         """Enable or disable TX per antenna port: {hf, vu}. Saved to the settings file."""
@@ -2764,6 +2853,8 @@ class IC7100Plugin(RadioPlugin):
                 # (which keys on 'ptt_active') keeps _link_ptt_active fresh
                 # for front-panel PTT changes too — not just ACK-driven ones.
                 "ptt_active":       self._civ.transmitting,
+                # This endpoint understands hold-to-talk (hold/keepalive).
+                "ptt_hold":         True,
                 "smeter":           self._civ.smeter,
                 "po":               self._civ.po,
                 "swr":              self._civ.swr,

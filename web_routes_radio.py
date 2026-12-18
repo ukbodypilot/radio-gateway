@@ -5,6 +5,7 @@
 from log_util import log_exc
 import json as json_mod
 import subprocess
+import threading
 
 from cat_client import RadioCATClient
 
@@ -100,6 +101,93 @@ def handle_d75cmd(handler, parent):
         pass
     return
 
+class _HoldTimer:
+    """The gateway's side of IC-7100 hold-to-talk.
+
+    The endpoint unkeys by itself when keepalives stop, but the gateway's own
+    PTT bookkeeping (the operator's hold, the time-out timer) would stay set,
+    and a stale operator hold stops a bus from releasing the radio later. So
+    when no keepalive has come for TIMEOUT seconds, or the endpoint says it
+    is no longer keyed, the gateway does a normal operator release.
+    """
+
+    TIMEOUT = 2.5   # endpoint unkeys at 2.0 s; this follows it
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._timers = {}     # endpoint name -> threading.Timer
+
+    def arm(self, link, ep):
+        with self._lock:
+            old = self._timers.get(ep)
+            if old:
+                old.cancel()
+            t = threading.Timer(self.TIMEOUT, self._expired, args=(link, ep))
+            t.daemon = True
+            t.name = 'ic7100-hold'
+            self._timers[ep] = t
+            t.start()
+
+    def cancel(self, ep):
+        with self._lock:
+            t = self._timers.pop(ep, None)
+        if t:
+            t.cancel()
+        return t is not None
+
+    def _expired(self, link, ep):
+        with self._lock:
+            if self._timers.get(ep) is not threading.current_thread():
+                return            # re-armed or cancelled meanwhile
+            self._timers.pop(ep, None)
+        print(f"[IC7100] Hold-to-talk: no keepalive from the page for "
+              f"{self.TIMEOUT:g}s, releasing", flush=True)
+        self.release(link, ep)
+
+    @staticmethod
+    def release(link, ep):
+        try:
+            link.send_command_to(ep, {'cmd': 'ptt', 'state': False})
+        except Exception:
+            log_exc()
+
+
+_ic7100_hold = _HoldTimer()
+
+
+def _ic7100_ptt_hold(gw, link, ep, data):
+    """POST /ic7100cmd {cmd:'ptt_hold', state, keepalive}: hold-to-talk.
+
+    A separate command name on purpose: an older gateway answers "unknown
+    cmd" instead of latching the key, and an older endpoint (no ptt_hold in
+    its status) is refused here for the same reason.
+    """
+    status = (getattr(gw, '_link_last_status', {}) or {}).get(ep, {})
+    on = bool(data.get('state'))
+    if on and not status.get('ptt_hold'):
+        return {'ok': False, 'error': 'the IC-7100 endpoint does not support '
+                                      'hold-to-talk yet (update it)'}
+    if not on:
+        _ic7100_hold.cancel(ep)
+        result = link.send_command_to_and_wait(
+            ep, {'cmd': 'ptt', 'state': False}, timeout=2.0)
+        result.setdefault('ptt', False)
+        return result
+    keepalive = bool(data.get('keepalive'))
+    cmd = {'cmd': 'ptt', 'state': True, 'hold': True}
+    if keepalive:
+        cmd['keepalive'] = True
+    _ic7100_hold.arm(link, ep)       # before the send: a lost reply still expires
+    result = link.send_command_to_and_wait(ep, cmd, timeout=2.0)
+    if not result.get('ok') or result.get('ptt') is False:
+        # Not keyed (refused, timed out, or the endpoint already unkeyed):
+        # drop the gateway's hold now rather than in TIMEOUT seconds.
+        _ic7100_hold.cancel(ep)
+        _ic7100_hold.release(link, ep)
+        result.setdefault('ptt', False)
+    return result
+
+
 def handle_ic7100cmd(handler, parent):
     """POST /ic7100cmd — dispatch IC-7100 panel commands to the link endpoint."""
     length = int(handler.headers.get('Content-Length', 0))
@@ -122,6 +210,8 @@ def handle_ic7100cmd(handler, parent):
 
         if not (_ep and _link):
             result = {'ok': False, 'error': 'IC-7100 not connected'}
+        elif cmd == 'ptt_hold':
+            result = _ic7100_ptt_hold(gw, _link, _ep, data)
         elif cmd == 'ptt':
             # Caller may send explicit state, else toggle from cached
             if 'state' in data:
