@@ -976,138 +976,36 @@ def handle_recordingsdownload(handler, parent):
         pass
 
 
+def _down_page(title, hint):
+    return (f'<html><body style="background:#1a1a1a;color:#888;font-family:sans-serif;'
+            f'text-align:center;padding-top:80px"><h3>{title}</h3><p>{hint}</p></body></html>').encode()
+
+
 def handle_prometheus_proxy(handler, parent):
     """GET/POST /prometheus/* — reverse proxy to local Prometheus on :9090.
 
-    Prometheus runs with --web.route-prefix=/prometheus, so it natively
-    expects the prefix and generates correct links. Same rationale as
-    handle_grafana_proxy: same-origin access works over CF tunnel, LAN,
-    and Tailscale without extra port mappings.
+    Prometheus runs with --web.route-prefix=/prometheus, so the path goes through
+    unchanged. Prometheus 3.x redirects /prometheus/ to /query (no prefix); the
+    proxy moves that Location back under /prometheus.
     """
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _target = f'http://127.0.0.1:9090{handler.path}'
-
-    class _NoRedirect(_ureq.HTTPRedirectHandler):
-        def http_error_302(self, req, fp, code, msg, hdrs):
-            return fp
-        http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-    _opener = _ureq.build_opener(_NoRedirect)
-
-    try:
-        _content_len = int(handler.headers.get('Content-Length', 0))
-        _body_in = handler.rfile.read(_content_len) if _content_len > 0 else None
-        _method = handler.command or 'GET'
-        _req = _ureq.Request(_target, data=_body_in, method=_method)
-        for _h in ('Accept', 'Accept-Language', 'Accept-Encoding',
-                   'Content-Type', 'Cookie'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        _req.add_header('Accept-Encoding', 'identity')
-        with _opener.open(_req, timeout=15) as _resp:
-            _body = _resp.read()
-            _status = getattr(_resp, 'status', None) or _resp.getcode()
-            handler.send_response(_status)
-            for _hk, _hv in _resp.headers.items():
-                if _hk.lower() in ('transfer-encoding', 'content-encoding',
-                                   'content-length', 'connection'):
-                    continue
-                # Prometheus 3.x redirects /prometheus/ → /query (drops the
-                # prefix). Re-prepend so browsers stay in the subpath.
-                if _hk.lower() == 'location' and _hv.startswith('/') and not _hv.startswith('/prometheus'):
-                    _hv = '/prometheus' + _hv
-                handler.send_header(_hk, _hv)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            handler.wfile.write(_body)
-    except _uerr.HTTPError as _e:
-        try:
-            _body = _e.read() if hasattr(_e, 'read') else b''
-            handler.send_response(_e.code)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            if _body:
-                handler.wfile.write(_body)
-        except BrokenPipeError:
-            pass
-    except Exception:
-        _err = b'<html><body style="background:#1a1a1a;color:#888;text-align:center;padding-top:80px"><h3>Prometheus not running</h3><p>systemctl status prometheus</p></body></html>'
-        try:
-            handler.send_response(503)
-            handler.send_header('Content-Type', 'text/html')
-            handler.send_header('Content-Length', str(len(_err)))
-            handler.end_headers()
-            handler.wfile.write(_err)
-        except BrokenPipeError:
-            pass
+    from web.proxy import reverse_proxy
+    reverse_proxy(handler, 9090, handler.path, prefix='/prometheus',
+                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie'),
+                  down_page=_down_page('Prometheus not running', 'systemctl status prometheus'))
 
 
 def handle_grafana_proxy(handler, parent):
-    """GET /grafana/* — reverse proxy to local Grafana on :3000.
+    """GET/POST /grafana/* — reverse proxy to local Grafana on :3000.
 
     Grafana is configured with `serve_from_sub_path = true` and
-    `root_url = .../grafana/`, so it natively expects the /grafana
-    prefix and generates correct asset URLs. We just forward bytes.
-
-    This lets the embedded dashboard work over Cloudflare-tunnel and
-    any other reverse proxy that only exposes the gateway port — no
-    extra port to publish, no mixed-content problems.
+    `root_url = .../grafana/`, so it natively expects the /grafana prefix.
+    This lets the embedded dashboard work over the Cloudflare tunnel and any
+    other route that only exposes the gateway port.
     """
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _target = f'http://127.0.0.1:3000{handler.path}'
-    try:
-        _content_len = int(handler.headers.get('Content-Length', 0))
-        _body_in = handler.rfile.read(_content_len) if _content_len > 0 else None
-        _method = handler.command or 'GET'
-        _req = _ureq.Request(_target, data=_body_in, method=_method)
-        # Deliberately drop Accept-Encoding so the upstream returns plain
-        # bytes — we strip Content-Encoding on the response side and would
-        # otherwise forward gzipped bodies with no encoding header, which
-        # the browser renders as binary garbage.
-        for _h in ('Accept', 'Accept-Language',
-                   'Content-Type', 'Cookie', 'Authorization'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        _req.add_header('Accept-Encoding', 'identity')
-        with _ureq.urlopen(_req, timeout=15) as _resp:
-            _body = _resp.read()
-            handler.send_response(_resp.status)
-            for _hk, _hv in _resp.headers.items():
-                if _hk.lower() in ('transfer-encoding', 'content-encoding',
-                                   'content-length', 'connection'):
-                    continue
-                handler.send_header(_hk, _hv)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            handler.wfile.write(_body)
-    except _uerr.HTTPError as _e:
-        try:
-            _body = _e.read() if hasattr(_e, 'read') else b''
-            handler.send_response(_e.code)
-            for _hk, _hv in (_e.headers.items() if _e.headers else []):
-                if _hk.lower() in ('transfer-encoding', 'content-encoding',
-                                   'content-length', 'connection'):
-                    continue
-                handler.send_header(_hk, _hv)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            if _body:
-                handler.wfile.write(_body)
-        except BrokenPipeError:
-            pass
-    except Exception:
-        _err = b'<html><body style="background:#1a1a1a;color:#888;text-align:center;padding-top:80px"><h3>Grafana not running</h3><p>systemctl status grafana</p></body></html>'
-        try:
-            handler.send_response(503)
-            handler.send_header('Content-Type', 'text/html')
-            handler.send_header('Content-Length', str(len(_err)))
-            handler.end_headers()
-            handler.wfile.write(_err)
-        except BrokenPipeError:
-            pass
+    from web.proxy import reverse_proxy
+    reverse_proxy(handler, 3000, handler.path, prefix='/grafana',
+                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'Authorization'),
+                  down_page=_down_page('Grafana not running', 'systemctl status grafana'))
 
 
 FAMILY_LOCATOR_PORT = 8790
@@ -1120,7 +1018,6 @@ def handle_family_redirect(handler, parent):
     handler.send_header('Content-Length', '0')
     handler.end_headers()
 
-
 def handle_family_proxy(handler, parent):
     """GET/POST /family/* — reverse proxy to the Family Locator app (~/Downloads/family-locator, :8790).
 
@@ -1130,52 +1027,16 @@ def handle_family_proxy(handler, parent):
     per client), and Set-Cookie headers are passed back. The app tunnels PUT/PATCH/DELETE as POST with
     X-HTTP-Method-Override because this server only implements GET and POST.
     """
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _target = f'http://127.0.0.1:{FAMILY_LOCATOR_PORT}{handler.path[len("/family"):]}'
-    _client = (handler.headers.get('Cf-Connecting-Ip')
-               or (handler.client_address[0] if handler.client_address else ''))
-
-    def _relay(status, headers, body):
-        handler.send_response(status)
-        for _hk, _hv in headers:
-            if _hk.lower() in ('transfer-encoding', 'content-encoding', 'content-length', 'connection'):
-                continue
-            handler.send_header(_hk, _hv)
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        if body:
-            handler.wfile.write(body)
-
-    try:
-        _content_len = int(handler.headers.get('Content-Length', 0))
-        _body_in = handler.rfile.read(_content_len) if _content_len > 0 else None
-        _req = _ureq.Request(_target, data=_body_in, method=handler.command or 'GET')
-        for _h in ('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent',
-                   'X-HTTP-Method-Override'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        if _client:
-            _req.add_header('X-Forwarded-For', _client)
-        _req.add_header('Accept-Encoding', 'identity')
-        # "Locate now" waits up to ~40 s for a device to answer.
-        with _ureq.urlopen(_req, timeout=90) as _resp:
-            _relay(_resp.status, _resp.headers.items(), _resp.read())
-    except _uerr.HTTPError as _e:
-        try:
-            _relay(_e.code, _e.headers.items() if _e.headers else [], _e.read() if hasattr(_e, 'read') else b'')
-        except BrokenPipeError:
-            pass
-    except BrokenPipeError:
-        pass
-    except Exception:
-        _err = (b'<html><body style="font-family:sans-serif;text-align:center;padding-top:80px">'
-                b'<h3>Family Locator is not running</h3><p>systemctl --user status family-locator</p></body></html>')
-        try:
-            _relay(503, [('Content-Type', 'text/html')], _err)
-        except BrokenPipeError:
-            pass
+    from web.proxy import reverse_proxy
+    client = (handler.headers.get('Cf-Connecting-Ip')
+              or (handler.client_address[0] if handler.client_address else ''))
+    # "Locate now" waits up to ~40 s for a device to answer.
+    reverse_proxy(handler, FAMILY_LOCATOR_PORT, handler.path[len('/family'):], prefix='/family',
+                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent',
+                           'X-HTTP-Method-Override'),
+                  extra_headers={'X-Forwarded-For': client}, timeout=90,
+                  down_page=_down_page('Family Locator is not running',
+                                       'systemctl --user status family-locator'))
 
 
 TESLA_PORT = 9877
@@ -1199,54 +1060,19 @@ def tesla_client_address(handler):
         return handler.headers.get('Cf-Connecting-Ip') or 'unknown'
     return handler.client_address[0] if handler.client_address else 'unknown'
 
-
 def handle_tesla_proxy(handler, parent):
     """GET/POST /tesla/* — reverse proxy to the Tesla page (~/tesla-tools, tesla-poller user service, :9877).
 
     The gateway login applies first. The Tesla app then lets LAN/Tailscale clients straight in and
     asks everyone else for its own password, judged from X-Forwarded-For (tesla_client_address).
     """
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _target = f'http://127.0.0.1:{TESLA_PORT}{handler.path[len("/tesla"):]}'
-
-    def _relay(status, headers, body):
-        handler.send_response(status)
-        for _hk, _hv in headers:
-            if _hk.lower() in ('transfer-encoding', 'content-encoding', 'content-length', 'connection'):
-                continue
-            handler.send_header(_hk, _hv)
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        if body:
-            handler.wfile.write(body)
-
-    try:
-        _content_len = int(handler.headers.get('Content-Length', 0))
-        _body_in = handler.rfile.read(_content_len) if _content_len > 0 else None
-        _req = _ureq.Request(_target, data=_body_in, method=handler.command or 'GET')
-        for _h in ('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent', 'X-Requested-With'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        _req.add_header('X-Forwarded-For', tesla_client_address(handler))
-        _req.add_header('Accept-Encoding', 'identity')
-        with _ureq.urlopen(_req, timeout=40) as _resp:
-            _relay(_resp.status, _resp.headers.items(), _resp.read())
-    except _uerr.HTTPError as _e:
-        try:
-            _relay(_e.code, _e.headers.items() if _e.headers else [], _e.read() if hasattr(_e, 'read') else b'')
-        except BrokenPipeError:
-            pass
-    except BrokenPipeError:
-        pass
-    except Exception:
-        _err = (b'<html><body style="font-family:sans-serif;text-align:center;padding-top:80px">'
-                b'<h3>The Tesla page is not running</h3><p>systemctl --user status tesla-poller</p></body></html>')
-        try:
-            _relay(503, [('Content-Type', 'text/html')], _err)
-        except BrokenPipeError:
-            pass
+    from web.proxy import reverse_proxy
+    reverse_proxy(handler, TESLA_PORT, handler.path[len('/tesla'):], prefix='/tesla',
+                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent',
+                           'X-Requested-With'),
+                  extra_headers={'X-Forwarded-For': tesla_client_address(handler)}, timeout=40,
+                  down_page=_down_page('The Tesla page is not running',
+                                       'systemctl --user status tesla-poller'))
 
 
 RING_PORT = 9878
@@ -1259,164 +1085,53 @@ def handle_ring_redirect(handler, parent):
     handler.send_header('Content-Length', '0')
     handler.end_headers()
 
-
 def handle_ring_proxy(handler, parent):
     """GET /ring/* — reverse proxy to the Ring timeline (~/ring-timeline, ring-timeline user service, :9878).
 
     Read-only page; the gateway login is its only login. Only page/JSON traffic passes through here:
     the clips themselves are signed URLs on Ring's CDN that the browser fetches directly.
     """
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _target = f'http://127.0.0.1:{RING_PORT}{handler.path[len("/ring"):]}'
+    from web.proxy import reverse_proxy
+    # A 24 h window pages through Ring's history (up to ~2 min worst case in the app).
+    reverse_proxy(handler, RING_PORT, handler.path[len('/ring'):], prefix='/ring',
+                  forward=('Accept', 'Accept-Language', 'User-Agent'), timeout=130, allow_body=False,
+                  down_page=_down_page('The Ring timeline is not running',
+                                       'systemctl --user status ring-timeline'))
 
-    def _relay(status, headers, body):
-        handler.send_response(status)
-        for _hk, _hv in headers:
-            if _hk.lower() in ('transfer-encoding', 'content-encoding', 'content-length', 'connection'):
-                continue
-            handler.send_header(_hk, _hv)
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        if body:
-            handler.wfile.write(body)
 
-    try:
-        _req = _ureq.Request(_target, method='GET')
-        for _h in ('Accept', 'Accept-Language', 'User-Agent'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        _req.add_header('Accept-Encoding', 'identity')
-        # A 24 h window pages through Ring's history (up to ~2 min worst case in the app).
-        with _ureq.urlopen(_req, timeout=130) as _resp:
-            _relay(_resp.status, _resp.headers.items(), _resp.read())
-    except _uerr.HTTPError as _e:
-        try:
-            _relay(_e.code, _e.headers.items() if _e.headers else [], _e.read() if hasattr(_e, 'read') else b'')
-        except BrokenPipeError:
-            pass
-    except BrokenPipeError:
-        pass
-    except Exception:
-        _err = (b'<html><body style="font-family:sans-serif;text-align:center;padding-top:80px">'
-                b'<h3>The Ring timeline is not running</h3><p>systemctl --user status ring-timeline</p></body></html>')
-        try:
-            _relay(503, [('Content-Type', 'text/html')], _err)
-        except BrokenPipeError:
-            pass
+def _pat_base_href(body, ctype):
+    """Inject <base href="/pat/"> so relative asset paths resolve through the proxy."""
+    if 'text/html' in ctype and b'<head>' in body:
+        return body.replace(b'<head>', b'<head><base href="/pat/">', 1)
+    return body
 
 
 def handle_pat_proxy(handler, parent):
-    """GET /pat or /pat/* — reverse proxy to Pat Winlink web UI."""
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _pat_port = 8082
+    """GET/POST /pat or /pat/* — reverse proxy to Pat Winlink web UI."""
+    from web.proxy import reverse_proxy
+    port = 8082
     if parent.gateway and parent.gateway.packet_plugin:
-        _pat_port = getattr(parent.gateway.packet_plugin, '_pat_port', 8082)
-    # Strip /pat prefix — /pat → /ui, /pat/ui → /ui, /pat/dist/x → /dist/x
-    _proxy_path = handler.path[4:] or '/ui'
-    if _proxy_path == '/' or _proxy_path == '':
-        _proxy_path = '/ui'
-    # Pass query string through
-    if '?' in handler.path:
-        _qs = handler.path.split('?', 1)[1]
-        _proxy_path = _proxy_path.split('?')[0] + '?' + _qs
-    _target = f'http://127.0.0.1:{_pat_port}{_proxy_path}'
-    try:
-        # Read POST body if present
-        _content_len = int(handler.headers.get('Content-Length', 0))
-        _body = handler.rfile.read(_content_len) if _content_len > 0 else None
-        _method = handler.command or 'GET'
-        _req = _ureq.Request(_target, data=_body, method=_method)
-        for _h in ('Accept', 'Accept-Language', 'Accept-Encoding', 'Content-Type'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        with _ureq.urlopen(_req, timeout=10) as _resp:
-            _body = _resp.read()
-            _ctype = _resp.headers.get('Content-Type', 'application/octet-stream')
-            # Inject <base href="/pat/"> into HTML so relative asset paths resolve
-            # through the proxy (dist/js/app.js → /pat/dist/js/app.js)
-            if 'text/html' in _ctype and b'<head>' in _body:
-                _body = _body.replace(b'<head>', b'<head><base href="/pat/">', 1)
-            handler.send_response(200)
-            handler.send_header('Content-Type', _ctype)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            handler.wfile.write(_body)
-    except _uerr.HTTPError as _e:
-        try:
-            handler.send_response(_e.code)
-            handler.end_headers()
-        except BrokenPipeError:
-            pass
-    except Exception:
-        _err = b'<html><body style="background:#1a1a1a;color:#888;text-align:center;padding-top:80px"><h3>Pat not running</h3><p>Switch to Winlink mode to start Pat.</p></body></html>'
-        try:
-            handler.send_response(503)
-            handler.send_header('Content-Type', 'text/html')
-            handler.send_header('Content-Length', str(len(_err)))
-            handler.end_headers()
-            handler.wfile.write(_err)
-        except BrokenPipeError:
-            pass
+        port = getattr(parent.gateway.packet_plugin, '_pat_port', 8082)
+    # Strip /pat prefix — /pat → /ui, /pat/ui → /ui, /pat/dist/x → /dist/x; keep the query.
+    path, _, qs = handler.path[4:].partition('?')
+    if path in ('', '/'):
+        path = '/ui'
+    reverse_proxy(handler, port, path + ('?' + qs if qs else ''), prefix='/pat',
+                  forward=('Accept', 'Accept-Language', 'Content-Type'), timeout=10,
+                  rewrite_body=_pat_base_href,
+                  down_page=_down_page('Pat not running', 'Switch to Winlink mode to start Pat.'))
 
 
 def handle_adsb_proxy(handler, parent):
-    """GET /adsb or /adsb/*"""
-    # Reverse proxy to dump1090-fa web interface
-    import urllib.request as _ureq
-    import urllib.error as _uerr
-    _adsb_port = int(getattr(parent.config, 'ADSB_PORT', 30080)) if parent.config else 30080
-    # Strip /adsb prefix — /adsb → /, /adsb/foo → /foo
-    _proxy_path = handler.path[5:] or '/'
-    _target = f'http://127.0.0.1:{_adsb_port}{_proxy_path}'
-    try:
-        _req = _ureq.Request(_target)
-        # Forward useful request headers
-        for _h in ('Accept', 'Accept-Language', 'If-Modified-Since', 'If-None-Match', 'Accept-Encoding'):
-            _v = handler.headers.get(_h)
-            if _v:
-                _req.add_header(_h, _v)
-        with _ureq.urlopen(_req, timeout=10) as _resp:
-            _body = _resp.read()
-            _ctype = _resp.headers.get('Content-Type', 'application/octet-stream')
-            _etag = _resp.headers.get('ETag', '')
-            _lmod = _resp.headers.get('Last-Modified', '')
-            handler.send_response(200)
-            handler.send_header('Content-Type', _ctype)
-            handler.send_header('Content-Length', str(len(_body)))
-            if _etag:
-                handler.send_header('ETag', _etag)
-            if _lmod:
-                handler.send_header('Last-Modified', _lmod)
-            handler.end_headers()
-            handler.wfile.write(_body)
-    except _uerr.HTTPError as _e:
-        try:
-            handler.send_response(_e.code)
-            handler.end_headers()
-        except BrokenPipeError:
-            pass
-    except Exception:
-        _adsb_err = (
-            f'<html><head><meta charset="utf-8"></head><body style="background:#1a1a1a;color:#e0e0e0;'
-            f'font-family:-apple-system,sans-serif;text-align:center;padding-top:80px">'
-            f'<h2 style="color:#e74c3c">ADS-B Unavailable</h2>'
-            f'<p style="margin-top:12px">dump1090-fa is not running on port {_adsb_port}</p>'
-            f'<p style="margin-top:8px;color:#888">Start it with:</p>'
-            f'<code style="display:block;margin-top:8px;color:#2ecc71">sudo systemctl start dump1090-fa</code>'
-            f'</body></html>'
-        ).encode('utf-8')
-        try:
-            handler.send_response(503)
-            handler.send_header('Content-Type', 'text/html; charset=utf-8')
-            handler.send_header('Content-Length', str(len(_adsb_err)))
-            handler.end_headers()
-            handler.wfile.write(_adsb_err)
-        except BrokenPipeError:
-            pass
+    """GET /adsb or /adsb/* — reverse proxy to the dump1090-fa web interface."""
+    from web.proxy import reverse_proxy
+    port = int(getattr(parent.config, 'ADSB_PORT', 30080)) if parent.config else 30080
+    reverse_proxy(handler, port, handler.path[5:] or '/', prefix='/adsb',
+                  forward=('Accept', 'Accept-Language', 'If-Modified-Since', 'If-None-Match'),
+                  timeout=10, allow_body=False,
+                  down_page=_down_page('ADS-B unavailable',
+                                       f'dump1090-fa is not running on port {port}. '
+                                       'Start it with: sudo systemctl start dump1090-fa'))
 
 
 def handle_config(handler, parent):

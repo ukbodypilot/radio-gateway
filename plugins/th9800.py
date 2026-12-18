@@ -890,8 +890,11 @@ class TH9800Plugin:
 
     def _init_relays(self):
         """Initialize relay controllers for PTT, radio power, charger."""
-        # PTT relay (alternative to AIOC GPIO)
-        if getattr(self._config, 'ENABLE_PTT_RELAY', False):
+        # PTT relay (alternative to AIOC GPIO). PTT_METHOD = relay is the
+        # documented switch; ENABLE_PTT_RELAY (in no schema or form) used to be
+        # the only one, so choosing 'relay' on the form never opened the relay
+        # and every key-up silently did nothing. It is still honoured.
+        if self._ptt_method == 'relay' or getattr(self._config, 'ENABLE_PTT_RELAY', False):
             try:
                 device = str(self._config.PTT_RELAY_DEVICE)
                 baud = int(getattr(self._config, 'PTT_RELAY_BAUD', 9600))
@@ -915,8 +918,14 @@ class TH9800Plugin:
         # Charger relay (GPIO or serial)
         if getattr(self._config, 'ENABLE_RELAY_CHARGER', False):
             try:
+                # The form sets RELAY_CHARGER_CONTROL (gpio|serial) and
+                # CHARGER_RELAY_GPIO; this used to read RELAY_CHARGER_GPIO, a
+                # name in no schema, so both were ignored. The old name still
+                # wins when a config file sets it.
                 gpio = getattr(self._config, 'RELAY_CHARGER_GPIO', None)
-                if gpio:
+                if not gpio and str(self._config.RELAY_CHARGER_CONTROL).strip().lower() == 'gpio':
+                    gpio = self._config.CHARGER_RELAY_GPIO
+                if gpio not in (None, ''):
                     self._relay_charger = GPIORelayController(int(gpio))
                 else:
                     device = str(self._config.RELAY_CHARGER_DEVICE)

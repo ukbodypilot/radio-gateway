@@ -140,7 +140,9 @@ try:
     _s.close()
 except OSError:
     lan_ip = None
-if lan_ip and not lan_ip.startswith('127.'):
+# Only a private (home-network) address can prove this; cloud CI and
+# sandboxes often have a public or carrier-grade address instead.
+if lan_ip and GatewayRequestHandler._from_home_network(types.SimpleNamespace(client_address=(lan_ip, 1))):
     check(f'home-network peer ({lan_ip}) gets in with no login', get(lan_ip) == 404)
 else:
     print('  SKIP  no LAN address on this machine')

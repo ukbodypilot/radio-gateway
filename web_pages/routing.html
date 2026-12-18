@@ -1297,6 +1297,7 @@ editor.on('connectionCreated', function(info) {
   // (e.g. 'sink node-muted') still validate.
   var fromIsSource = (' ' + fromClass + ' ').indexOf(' source ') >= 0;
   var toIsSink = (' ' + toClass + ' ').indexOf(' sink ') >= 0;
+  var toIsSource = (' ' + toClass + ' ').indexOf(' source ') >= 0;
   // Valid: source→bus or bus→sink
   var valid = (fromIsSource && toIsBus) || (fromIsBus && toIsSink);
   if (!valid) {

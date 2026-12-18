@@ -157,7 +157,10 @@ function runMgr(task) {
   fetch('/manager/run', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({task: task})})
   .then(function(r){return r.json();}).then(function(d){
-    if (d.ok) showToast('Manager ' + task + ' run started', 'info');
+    // The dash.js toast helper isn't loaded on this page (calling it used to
+    // throw). Report in the status line next to the ON/OFF button.
+    var el = document.getElementById('mgr-running');
+    if (el) el.textContent = d.ok ? (task + ' run started') : ('Run failed: ' + (d.error || 'unknown'));
   });
 }
 
