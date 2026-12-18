@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+## [8.5.0] -- 2026-12-17
+
 > **IC-7100 endpoint: copy `tools/ic7100_link_plugin.py` to the MX by hand** (it is not in the self-update bundle),
 > then restart `link-endpoint` there. Hold-to-talk also needs a gateway restart for the new `ptt_hold` command.
 
