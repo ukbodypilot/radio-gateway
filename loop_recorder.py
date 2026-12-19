@@ -578,23 +578,29 @@ class LoopRecorder:
                 cmd += ['-c', 'copy']
             cmd.append(outfile.name)
 
+        ok = False
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=120)
+            ok = os.path.getsize(outfile.name) > 0
         except Exception as e:
             print(f"  [LoopRec] Export failed: {e}")
-            return None
         finally:
             if len(segments) > 1:
                 try:
                     os.unlink(concat_file.name)
                 except Exception:
+                    log_exc()
+            # A failed or timed-out export used to leave its temp file
+            # behind; /tmp is RAM on the gateway.
+            if not ok:
+                try:
+                    os.unlink(outfile.name)
+                except FileNotFoundError:
                     pass
-
-        if os.path.getsize(outfile.name) == 0:
-            os.unlink(outfile.name)
-            return None
-        return outfile.name
+                except Exception:
+                    log_exc()
+        return outfile.name if ok else None
 
     # -- Retention cleanup --------------------------------------------------
 

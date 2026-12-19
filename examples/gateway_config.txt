@@ -1284,6 +1284,21 @@ SIMPLEX_TAIL_TIME = 1.0           # seconds of tail after the input drops
 SIMPLEX_MAX_BUFFER = 30.0         # max seconds recorded before playback is forced
 
 
+[file_only_tunables]
+# Not on the web form. Uncomment to change; the values shown are the defaults.
+# AIOC_DEVICE_NAME = All-In-One     # ALSA card name of the TH-9800's AIOC
+# PACKET_TXDELAY = 120              # ms of carrier before packet data
+# PACKET_PTT_SETTLE_MS = 200        # ms between PTT and the first packet byte
+# PACKET_TX_POWER_PCT = 25          # IC-7100 RF power while sending packet
+# PACKET_AGWPE_TRACE = false        # log every AGWPE frame (noisy)
+# PACKET_DISABLE_FORCED_RESTART = false
+# TTS_PTT_SETTLE_MS = 750           # ms between PTT and the start of TTS audio
+# EMAIL_PERIODIC_HOURS = 24         # status email interval; 0 = off
+# GDRIVE_RCLONE_CONFIG =            # path to an rclone.conf; blank = rclone's default
+# PROMETHEUS_URL = http://127.0.0.1:9090/prometheus
+# ALERT_POLL_INTERVAL = 30          # seconds (alert engine; leave ENABLE_ALERT_ENGINE off)
+
+
 # ============================================================================
 # TROUBLESHOOTING
 # ============================================================================

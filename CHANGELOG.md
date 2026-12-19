@@ -4,6 +4,29 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+> Python changes need a gateway restart. The page fixes are live as soon as the files are pulled.
+
+- **Repeaters and GPS pages: the buttons work again.** Both called `postJson()` from `common.js` without loading it,
+  so tuning a radio to a repeater, switching GPS mode and setting the position threw an error and did nothing.
+- **Manager page: "Run Check Now" / "Run Daily Now" no longer throw** after starting the run (it called a toast helper
+  that only the dashboard pages load). The result now shows next to the ON/OFF button.
+- **Routing editor:** an invalid wire into a source no longer throws before showing its message.
+- **TH-9800: `PTT_METHOD = relay` opens the PTT relay.** It used to need `ENABLE_PTT_RELAY`, a key in no schema or
+  form, so picking "relay" on the form keyed nothing. **The charger relay honours `RELAY_CHARGER_CONTROL` and
+  `CHARGER_RELAY_GPIO`** from the form; it read `RELAY_CHARGER_GPIO` instead and always used serial. The old names
+  still work. Note `RELAY_CHARGER_CONTROL` defaults to `gpio`: set it to `serial` before enabling a serial charger relay.
+- **One reverse proxy for `/family/`, `/tesla/`, `/ring/`, `/grafana/`, `/prometheus/`, `/pat/` and `/adsb/`**
+  (`web/proxy.py`), replacing seven copies (-330 lines). Redirects now reach the browser instead of being followed on
+  the server, so the page lands on the right URL and a `Set-Cookie` on a redirect is kept (Family Locator's
+  `/v/<token>` -> `/v/<token>/` was affected). `/pat` and `/adsb` no longer drop `Content-Encoding`, and `/pat` passes
+  the real status code instead of turning everything into 200.
+- Loop recorder: a failed or timed-out export no longer leaves its temp file in `/tmp` (RAM).
+- Eleven config keys the code read but no schema declared (`PACKET_TXDELAY`, `TTS_PTT_SETTLE_MS`, ...) are now in
+  `config_schema.py` and documented in `examples/gateway_config.txt`. Defaults unchanged.
+- `tests/test_web_users.py` skips the home-network check on a machine whose address isn't private, as cloud
+  sandboxes have. New tests: `test_web_proxy`, `test_page_script_deps`, `test_loop_export_cleanup`,
+  `test_th9800_relay_config`.
+
 ## [8.5.0] -- 2026-12-17
 
 > **IC-7100 endpoint: copy `tools/ic7100_link_plugin.py` to the MX by hand** (it is not in the self-update bundle),

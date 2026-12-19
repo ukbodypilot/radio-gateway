@@ -553,6 +553,28 @@ DEFAULTS.update({
     'TRANSCRIPTION_ALERT_KEYWORDS': '',
 })
 
+# Read by the code with a getattr fallback but declared nowhere, so they were
+# invisible to the schema test and the docs (found 2026-12-18). Same rule:
+# each default is the fallback the code already used.
+DEFAULTS.update({
+    'AIOC_DEVICE_NAME': 'All-In-One',   # ALSA card name the TH-9800 plugin looks for
+    'PACKET_TXDELAY': 120,              # ms, sent to the packet endpoint
+    'PACKET_PTT_SETTLE_MS': 200,
+    'PACKET_TX_POWER_PCT': 25,
+    'PACKET_AGWPE_TRACE': False,
+    'PACKET_DISABLE_FORCED_RESTART': False,
+    'TTS_PTT_SETTLE_MS': 750,
+    'EMAIL_PERIODIC_HOURS': 24,
+    'GDRIVE_RCLONE_CONFIG': '',
+    'PROMETHEUS_URL': 'http://127.0.0.1:9090/prometheus',
+    'ALERT_POLL_INTERVAL': 30,
+})
+_FILE_ONLY_UNDECLARED = (
+    'AIOC_DEVICE_NAME', 'PACKET_TXDELAY', 'PACKET_PTT_SETTLE_MS', 'PACKET_TX_POWER_PCT',
+    'PACKET_AGWPE_TRACE', 'PACKET_DISABLE_FORCED_RESTART', 'TTS_PTT_SETTLE_MS',
+    'EMAIL_PERIODIC_HOURS', 'GDRIVE_RCLONE_CONFIG', 'PROMETHEUS_URL', 'ALERT_POLL_INTERVAL',
+)
+
 # Speaker ID (speaker_id/): voice fingerprints on every transcribed over.
 # Thresholds from the 2026-11-15 bake-off (ERes2Net, 24 h of SDR1, simulated live).
 DEFAULTS.update({
@@ -868,6 +890,7 @@ NOT_IN_FORM = {
     'WEB_EXTRA_USERS': 'password hashes: tools/web_user.py edits it',
 }
 NOT_IN_FORM.update({k: 'file only' for k in _FILE_ONLY_DOCUMENTED})
+NOT_IN_FORM.update({k: 'file only' for k in _FILE_ONLY_UNDECLARED})
 
 _TRUE = ('true', 'yes', '1', 'on')
 _BOOL_WORDS = ('true', 'false', 'yes', 'no', 'on', 'off')
