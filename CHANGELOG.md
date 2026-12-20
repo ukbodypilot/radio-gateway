@@ -20,6 +20,9 @@ All notable changes to Radio Gateway.
   the server, so the page lands on the right URL and a `Set-Cookie` on a redirect is kept (Family Locator's
   `/v/<token>` -> `/v/<token>/` was affected). `/pat` and `/adsb` no longer drop `Content-Encoding`, and `/pat` passes
   the real status code instead of turning everything into 200.
+- **UV-32 pages removed:** `/flasher`, `/wavex/channels.html`, `/uv32-link` and `/wavex-sim`, with their Radios menu
+  entries and the WaveX items in `tools/upstream_watch.py`. They existed for our cross-band-split firmware builds; WaveX
+  9.0 shipped those fixes and wavexradio.com's own flasher and channel editor now handle the splits. Use those.
 - Loop recorder: a failed or timed-out export no longer leaves its temp file in `/tmp` (RAM).
 - Eleven config keys the code read but no schema declared (`PACKET_TXDELAY`, `TTS_PTT_SETTLE_MS`, ...) are now in
   `config_schema.py` and documented in `examples/gateway_config.txt`. Defaults unchanged.

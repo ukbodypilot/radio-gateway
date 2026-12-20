@@ -9,8 +9,6 @@ with NEW, then remembers what it saw, so each change is reported exactly once.
     python3 tools/upstream_watch.py --dry-run  check, report, save nothing
 
 Watched (edit WATCH to change):
-  - WaveX UV-32 releases (9.0 carries our #40/#43; rebuild cross-band-split)
-  - WaveX PRs #40/#43 (closed = the 9.0 source landed with our changes)
   - DipStick releases (first one after our #21 merged 2026-12-10 21:54Z:
     rebuild the SAA-2N port from it)
   - rtl_airband PR #586 (rate_match; if merged, switch to upstream and drop
@@ -29,12 +27,6 @@ TIMEOUT = 30
 
 # (key, label, kind, target, hint printed with a NEW line)
 WATCH = [
-    ('wavex-release', 'WaveX UV-32 latest release', 'release', 'uv32-wavex/wavex-uv32',
-     'rebuild from it; rebase cross-band-split and drop what it covers'),
-    ('wavex-pr40', 'WaveX PR #40 (cross-band splits)', 'pr', 'uv32-wavex/wavex-uv32#40',
-     'closed = merged into 9.0 by the maintainer, with credit'),
-    ('wavex-pr43', 'WaveX PR #43 (flasher fixes)', 'pr', 'uv32-wavex/wavex-uv32#43',
-     'closed = merged into 9.0 by the maintainer, with credit'),
     ('dipstick-release', 'DipStick latest release', 'release', 'HamRadioDude/NanoVNA-DipStick',
      'if published after 2026-12-10 21:54Z it carries our #21: rebuild the SAA-2N port'),
     ('airband-pr586', 'rtl_airband PR #586 (rate_match)', 'pr', 'rtl-airband/RTLSDR-Airband#586',
