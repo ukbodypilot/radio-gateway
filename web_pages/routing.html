@@ -586,7 +586,7 @@ var GROUP_COLORS = ['#4fd6e6', '#e89d3c', '#b98cf0', '#5dc47a', '#f07a8a',
 var NODE_H_FALLBACK = 81;
 
 // Display name of a source/sink node: the title text before its first child
-// element (node.name is the id, e.g. 'cm5_aioc_tx').
+// element (node.name is the id, e.g. 'pi4b_tx').
 function _titleText(el, fallback) {
   var c = el && el.querySelector('.drawflow_content_node');
   var t = c && c.firstChild && c.firstChild.nodeType === 3 ? c.firstChild.textContent.trim() : '';

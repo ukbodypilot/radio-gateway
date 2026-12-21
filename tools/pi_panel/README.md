@@ -5,7 +5,7 @@ Pi 4B with 1 GB of RAM. It used about 40 MB there. No browser, and no changes to
 
 ![The panel](screenshot.png)
 
-- Level meters for TH-9800, D75, CM5, IC-7100, SDR1, SDR2 and both AllStar nodes (green receive,
+- Level meters for TH-9800, D75, Pi4b (the AIOC on the panel's own Pi), IC-7100, SDR1, SDR2 and both AllStar nodes (green receive,
   red transmit), with link and TX lamps.
 - The title bar shows the Pi itself on one line: temperature (yellow from 70 C, red from 80), CPU
   load, free memory, Wi-Fi signal bars (or LAN) and traffic in and out. If the traffic figures get
