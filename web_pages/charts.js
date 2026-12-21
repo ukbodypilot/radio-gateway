@@ -161,7 +161,9 @@
   };
 
   // ── strip (one-row timeline) ───────────────────────────────────────────
-  // cfg: { start, end (ms), bins: [...], paint: function(bin) -> {color, alpha} | null,
+  // cfg: { start, end (ms), bins: [...], paint: function(bin) -> {color, alpha, px, minW} | null,
+  //        (px: draw a centred line this many CSS pixels thick instead of filling the height;
+  //        minW: never narrower than this, so a short event still shows on a phone)
   //        describe: function(bin) -> text }
   // Bins are equal-width slices of start..end; null/undefined bin = no data.
   RGC.strip = function (el, cfg) {
@@ -211,7 +213,8 @@
       g.globalAlpha = p.alpha === undefined ? 1 : p.alpha;
       g.fillStyle = cache[p.color] || (cache[p.color] = p.color.charAt(0) === '-' ? RGC.css(p.color) : p.color);
       var x0 = Math.floor(i * bw), x1 = Math.max(x0 + 1, Math.floor((i + 1) * bw));
-      g.fillRect(x0, 0, x1 - x0, H);
+      var h = p.px ? Math.min(H, Math.round(p.px * dpr)) : H;
+      g.fillRect(x0, Math.round((H - h) / 2), Math.max(x1 - x0, Math.round((p.minW || 0) * dpr)), h);
     }
     g.globalAlpha = 1;
   }

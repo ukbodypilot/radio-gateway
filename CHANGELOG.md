@@ -6,6 +6,9 @@ All notable changes to Radio Gateway.
 
 > Python changes need a gateway restart. The page fixes are live as soon as the files are pulled.
 
+- **Endpoints page: the 24 h link history no longer looks like an RX meter.** It was a green bar in the same box as the
+  audio meters; it is now a thin gray line with red blocks where the link was down.
+- **D75 link: pick the Bluetooth adapter** on a host with two: `--plugin-config-json '{"adapter": "<address>"}'`.
 - **Repeaters and GPS pages: the buttons work again.** Both called `postJson()` from `common.js` without loading it,
   so tuning a radio to a repeater, switching GPS mode and setting the position threw an error and did nothing.
 - **Manager page: "Run Check Now" / "Run Daily Now" no longer throw** after starting the run (it called a toast helper

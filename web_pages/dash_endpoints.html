@@ -298,11 +298,13 @@ epHistLoad(); setInterval(epHistLoad, 300000);
 function epHistDraw(le, sid) {
   var box = document.getElementById('ep-hist-' + sid); if (!box) return;
   var stripEl = box.querySelector('.ep-hist-strip'), u = _epUp[le.name];
+  // A thin gray line with red blocks for outages: a filled green bar here reads as
+  // a second RX meter.
   // Redraw when new data arrived or the card skeleton was rebuilt.
   if (u && (!u.drawn || !stripEl._rgc)) {
     u.drawn = true;
     RGC.strip(stripEl, {start: _epUpWin.start, end: _epUpWin.end, bins: u.bins,
-      paint: function(b){ return b >= 0.5 ? {color: '--t-ok', alpha: 0.55} : {color: '--t-err', alpha: 1}; },
+      paint: function(b){ return b >= 0.5 ? {color: '--t-text-mute', px: 2} : {color: '--t-err', minW: 3}; },
       describe: function(b){ return b >= 0.5 ? 'connected' : 'down'; }});
     setText(box.querySelector('.ep-hist-sum'), u.sum);
   }

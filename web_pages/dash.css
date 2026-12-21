@@ -318,7 +318,9 @@ details.tx-opts .tx-opts-body { display:flex; flex-direction:column; gap:var(--s
            margin-top:var(--s-2); }
 .ep-hist-lbl { color:var(--t-text-dim); font-size:var(--f-xs); letter-spacing: 0.02em; text-transform: none; }
 .ep-hist-sum { color:var(--t-text-dim); font-size:var(--f-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.ep-hist-strip.rgc-strip { height:12px; }
+/* A line, not a box, so it cannot be mistaken for the RX/TX meters below it. The hairline is "no data". */
+.ep-hist-strip.rgc-strip { height:12px; border:0; border-radius:0;
+  background:linear-gradient(var(--t-border),var(--t-border)) center / 100% 1px no-repeat; }
 .ep-hist-ping.rgc-spark { height:20px; }
 @media (max-width:700px) {
   .ep-hist { grid-template-columns:auto minmax(0,1fr) 5.5em; }
