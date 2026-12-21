@@ -202,8 +202,8 @@ definitions fail as `Cannot find specified system node <n>`:
 
 ```
 ; on .140 (~/asl-bridge/etc/rpt.conf — bind-mounted, survives recreation)
-683971 = radio@192.168.2.141:4569/683971,NONE
-; on .141 (inside the container — NOT bind-mounted, lost if recreated)
+683971 = radio@192.168.2.95:4569/683971,NONE
+; on the display Pi, .95 (~/asl-node/etc/rpt.conf — bind-mounted)
 683970 = radio@192.168.2.140:4569/683970,NONE
 ```
 
@@ -234,7 +234,7 @@ every config edit is destroyed the next time the container is recreated:
 | Host | Mount | Recreate script |
 |------|-------|-----------------|
 | .140 `asl-bridge` (podman) | `~/asl-bridge/etc` → `/etc/asterisk` | see section 2 |
-| .141 `asl-node` (docker) | `~/asl-node/etc` → `/etc/asterisk` | `~/asl-node/run.sh` |
+| .95 `asl-node` (docker, on the CM5 .141 until 2026-12-21) | `~/asl-node/etc` → `/etc/asterisk` | `~/asl-node/run.sh` |
 
 .141 ran for weeks with **no** config mount — `~/asl-node/etc` existed but was
 never wired up, so its live config only existed inside the container layer.
