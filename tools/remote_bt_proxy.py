@@ -70,6 +70,50 @@ except Exception:
     def log_exc(*_a, **_k):
         pass
 
+# ── Adapter choice ─────────────────────────────────────────────────────────────
+# Address of the local adapter to use, '' = let the kernel choose. With two
+# adapters the kernel takes the first one that is up, whether or not the radio
+# is paired there. An address, not hciN: the numbers follow detection order.
+_adapter = ''
+
+
+def set_adapter(mac):
+    """Use the local adapter with this address for every connection."""
+    global _adapter
+    _adapter = (mac or '').strip().upper()
+
+
+def _adapter_hci():
+    """hciN of the chosen adapter, '' if none was chosen. Raises if it is missing."""
+    if not _adapter:
+        return ''
+    out = subprocess.run(['hciconfig'], capture_output=True, text=True, timeout=5).stdout
+    dev = ''
+    for line in out.splitlines():
+        if line.startswith('hci'):
+            dev = line.split(':', 1)[0]
+        elif 'BD Address: ' + _adapter in line.upper().replace('BD ADDRESS', 'BD Address'):
+            return dev
+    raise OSError(19, f"Bluetooth adapter {_adapter} not found")
+
+
+def _bind_rfcomm(sock):
+    if _adapter:
+        sock.bind((_adapter, 0))
+
+
+def _bind_sco(sock):
+    """Same libc route as _sco_connect, for the same reason."""
+    if not _adapter:
+        return
+    bdaddr = bytes(reversed([int(x, 16) for x in _adapter.split(':')]))
+    sockaddr = struct.pack('=H6s', _AF_BLUETOOTH, bdaddr)
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.bind(sock.fileno(), sockaddr, ctypes.c_uint32(len(sockaddr))) < 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, os.strerror(errno))
+
+
 def _sco_connect(sock, mac, timeout=8.0):
     """Connect a BTPROTO_SCO socket by calling libc connect() via ctypes.
 
@@ -104,6 +148,13 @@ def _sco_connect(sock, mac, timeout=8.0):
 def ensure_paired(mac):
     """Return True if already paired; print warning if not."""
     try:
+        if _adapter:
+            # bluetoothctl only looks at the default adapter
+            r = subprocess.run(['busctl', 'get-property', 'org.bluez',
+                                f"/org/bluez/{_adapter_hci()}/dev_{mac.upper().replace(':', '_')}",
+                                'org.bluez.Device1', 'Paired'],
+                               capture_output=True, text=True, timeout=5)
+            return r.stdout.strip() == 'b true'
         r = subprocess.run(['bluetoothctl', 'info', mac],
                            capture_output=True, text=True, timeout=5)
         return 'Paired: yes' in r.stdout
@@ -165,6 +216,7 @@ class SerialManager:
         """Connect via raw RFCOMM socket to D75 ch2 (SPP/CAT)."""
         try:
             sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, BTPROTO_RFCOMM)
+            _bind_rfcomm(sock)
             sock.settimeout(8.0)
             sock.connect((self._mac, 2))
             sock.settimeout(1.0)
@@ -598,18 +650,21 @@ class AudioManager:
             print(f"[Audio] Connecting RFCOMM ch1 to {self._mac}...")
             self._rfcomm = socket.socket(socket.AF_BLUETOOTH,
                                          socket.SOCK_STREAM, BTPROTO_RFCOMM)
+            _bind_rfcomm(self._rfcomm)
             self._rfcomm.settimeout(15.0)
             self._rfcomm.connect((self._mac, 1))
             print(f"[Audio] RFCOMM ch1 connected")
             time.sleep(0.3)
 
             # Ensure SCO audio routes over HCI (Pi Broadcom defaults to PCM pins)
+            # On the chosen adapter only: another one may be carrying someone's headset.
             try:
-                r = subprocess.run(['sudo', '-n', 'hcitool', 'cmd', '0x3f', '0x1c', '0x01', '0x02', '0x00', '0x00', '0x00'],
+                _hci = ['-i', _adapter_hci()] if _adapter else []
+                r = subprocess.run(['sudo', '-n', 'hcitool', *_hci, 'cmd', '0x3f', '0x1c', '0x01', '0x02', '0x00', '0x00', '0x00'],
                                    capture_output=True, timeout=3)
                 if r.returncode != 0:
                     # Fallback without sudo (may work if user has BT caps)
-                    subprocess.run(['hcitool', 'cmd', '0x3f', '0x1c', '0x01', '0x02', '0x00', '0x00', '0x00'],
+                    subprocess.run(['hcitool', *_hci, 'cmd', '0x3f', '0x1c', '0x01', '0x02', '0x00', '0x00', '0x00'],
                                    capture_output=True, timeout=3)
             except Exception:
                 log_exc()
@@ -620,6 +675,7 @@ class AudioManager:
                                       socket.SOCK_SEQPACKET, BTPROTO_SCO)
             opt = struct.pack("H", BT_VOICE_CVSD_16BIT)
             self._sco.setsockopt(SOL_BLUETOOTH, BT_VOICE, opt)
+            _bind_sco(self._sco)
             self._sco.settimeout(5.0)
             _sco_connect(self._sco, self._mac)
             print(f"[Audio] SCO connected")

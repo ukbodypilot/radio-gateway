@@ -31,7 +31,7 @@ from gateway_link import RadioPlugin
 
 # Import BT classes from remote_bt_proxy
 from remote_bt_proxy import (
-    SerialManager, AudioManager, ensure_paired,
+    SerialManager, AudioManager, ensure_paired, set_adapter,
     D75_MAC,
 )
 
@@ -119,6 +119,8 @@ class D75Plugin(RadioPlugin):
         mac = config.get('device', '') or self._mac
         if mac and ':' in mac:
             self._mac = mac
+        # --plugin-config-json '{"adapter": "<address>"}' on a host with two adapters
+        set_adapter(config.get('adapter', ''))
 
         saved = self._load_settings()
         if saved:
