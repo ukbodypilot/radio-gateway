@@ -8,6 +8,8 @@ All notable changes to Radio Gateway.
 
 - **Endpoints page: the 24 h link history no longer looks like an RX meter.** It was a green bar in the same box as the
   audio meters; it is now a thin gray line with red blocks where the link was down.
+- **Link endpoints: the local journal stays live after a self-update.** The restart dropped `python -u`, so lines were
+  written in blocks of up to 15 minutes, stamped with the wrong time. The gateway's own copy was always right.
 - **D75 link: pick the Bluetooth adapter** on a host with two: `--plugin-config-json '{"adapter": "<address>"}'`.
 - **Repeaters and GPS pages: the buttons work again.** Both called `postJson()` from `common.js` without loading it,
   so tuning a radio to a repeater, switching GPS mode and setting the position threw an error and did nothing.

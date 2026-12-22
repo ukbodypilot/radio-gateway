@@ -541,6 +541,11 @@ class PttLease:
 
 
 def main():
+    # The units start us with `python3 -u`, but every self-restart (os.execv with sys.argv) loses it, and the journal
+    # then got its lines in ~15 min blocks with the wrong times. Ask for live lines here, however we were started.
+    for _stream in (sys.stdout, sys.stderr):
+        _stream.reconfigure(line_buffering=True)
+
     parser = argparse.ArgumentParser(
         description='Gateway Link Endpoint -- connect to a Radio Gateway master '
                     'and stream duplex audio.',
