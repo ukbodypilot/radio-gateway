@@ -571,9 +571,13 @@ class SDRPlugin:
     # continuous stream drained and underflowed every ~8 min -- the 43 ms
     # drops (proved 2026-11-14 from pulse_latency_ms). rate_match adds or drops
     # one sample (windowed-sinc stretch of a whole batch) to hold the latency.
-    MASTER_DEVICE_STRING = "driver=sdrplay,rspduo_mode=4"
-    SLAVE_DEVICE_STRING = "driver=sdrplay,rspduo_mode=8"
-    SINGLE_DEVICE_STRING = "driver=sdrplay,rspduo_mode=1"
+    # The RSPduo mode is given twice: `rspduo_mode` is what our installed
+    # SoapySDRPlay3 (dual-tuner-submodes branch) reads, `mode` is what upstream
+    # master renamed it to. Each module ignores the other's key, so either one
+    # can be installed. Both tested on the RSPduo 2026-12-22.
+    MASTER_DEVICE_STRING = "driver=sdrplay,rspduo_mode=4,mode=MA"
+    SLAVE_DEVICE_STRING = "driver=sdrplay,rspduo_mode=8,mode=SL"
+    SINGLE_DEVICE_STRING = "driver=sdrplay,rspduo_mode=1,mode=ST"
 
     ANTENNAS = ['Tuner 1 50 ohm', 'Tuner 1 Hi-Z', 'Tuner 2 50 ohm']
     MODULATIONS = ['nfm', 'am']
