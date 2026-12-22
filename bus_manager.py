@@ -73,6 +73,7 @@ class BusManager:
         self.config = gateway.config
         self._busses = {}          # id → AudioBus instance
         self._bus_processors = {}  # id → AudioProcessor instance
+        self._bus_sigs = {}        # id → _bus_signature() it was built from
         self._bus_config = {}      # id → bus config dict (processing, pcm, mp3, loop)
         self._running = False
         self._thread = None
@@ -785,6 +786,65 @@ class BusManager:
             except Exception:
                 log_exc()
 
+    def apply_changes(self):
+        """Match the running buses to routing_config.json, touching only the
+        ones whose wiring changed.
+
+        reload() stops the tick for everybody, so one new wire used to cut the
+        Broadcastify feed, every recording and any transmission. Here the tick
+        keeps running: a changed bus is muted, given two ticks to fall quiet,
+        unkeyed, dropped and rebuilt. Falls back to reload() when nothing is
+        running yet, or when the primary listen bus is involved, whose sources
+        sync_listen_bus() owns.
+        """
+        with self._reload_lock:
+            t = self._thread
+            if not (self._running and t is not None and t.is_alive()):
+                return self.reload()
+            with open(self._config_path) as f:
+                data = json.load(f)
+            cfgs = {b['id']: b for b in data.get('busses', [])}
+            conns = strip_retired_sinks(data.get('connections', []))
+            new = {bid: self._bus_signature(b, conns) for bid, b in cfgs.items()}
+            stale = [bid for bid in self._busses if self._bus_sigs.get(bid) != new.get(bid)]
+            fresh = {bid for bid in cfgs if bid in stale or bid not in self._busses}
+            if any(b.bus_type == 'listen' for i, b in self._busses.items() if i in stale) or \
+                    any(cfgs[i]['type'] == 'listen' for i in fresh):
+                return self.reload()
+
+            for bid in stale:
+                self._bus_config[bid] = {**self._bus_config.get(bid, {}), 'muted': True}
+            if stale:
+                seen, t0 = self._bm_tick_count, time.monotonic()
+                while self._bm_tick_count < seen + 2 and time.monotonic() - t0 < 0.5:
+                    time.sleep(0.01)
+            for bid in stale:
+                bus = self._busses.pop(bid)
+                if hasattr(bus, 'shutdown'):
+                    try:
+                        bus.shutdown()
+                    except Exception:
+                        log_exc()
+                proc = self._bus_processors.pop(bid, None)
+                if proc is not None:
+                    try:
+                        proc._dn_stop_worker()
+                    except Exception:
+                        log_exc()
+                for d in (self._bus_config, self._bus_levels, self._bus_sigs):
+                    d.pop(bid, None)
+            for bid, bus_cfg in cfgs.items():
+                if bid in self._busses:
+                    self._set_processing(bid, bus_cfg.get('name', bid), bus_cfg)
+            if fresh:
+                self._load_and_create_busses(only=fresh)
+            # Config order decides which bus a tuner on two buses is tapped from.
+            self._busses = {bid: self._busses[bid] for bid in cfgs if bid in self._busses}
+            self.sync_listen_bus()
+            if stale or fresh:
+                print(f"  [BusManager] Applied: rebuilt {sorted(fresh)}, removed "
+                      f"{sorted(set(stale) - fresh)}, {len(self._busses) - len(fresh)} untouched")
+
     def _release_all_ptt(self):
         """Send PTT-off to all endpoints with active auto-PTT."""
         gw = self.gateway
@@ -868,8 +928,9 @@ class BusManager:
                     slot.source = new_radio
                     print(f"  [BusManager] Hot-swapped TX source on bus '{bus_id}': {ep_name}")
 
-    def _load_and_create_busses(self):
-        """Read routing_config.json and create bus instances."""
+    def _load_and_create_busses(self, only=None):
+        """Read routing_config.json and create bus instances (all, or the ids
+        in *only*)."""
         try:
             with open(self._config_path) as f:
                 data = json.load(f)
@@ -921,6 +982,8 @@ class BusManager:
 
         for bus_cfg in busses:
             bus_id = bus_cfg['id']
+            if only is not None and bus_id not in only:
+                continue
             bus_type = bus_cfg['type']
             bus_name = bus_cfg.get('name', bus_id)
 
@@ -1030,45 +1093,62 @@ class BusManager:
             else:
                 continue
 
+            self._set_processing(bus_id, bus_name, bus_cfg)
+            # Published last: a tick may pick it up at once.
+            self._bus_sigs[bus_id] = self._bus_signature(bus_cfg, connections)
             self._busses[bus_id] = bus
 
-            # Create per-bus AudioProcessor from processing config
-            proc_cfg = bus_cfg.get('processing', {})
-            proc_cfg['muted'] = bus_cfg.get('muted', False)
-            self._bus_config[bus_id] = proc_cfg
-            # The bus noise gate ('gate') was replaced by AGC and the notch
-            # removed on 2026-11-13; stale 'gate'/'notch' keys are ignored. Source-
-            # level gates (TH-9800, SDR, KV4P, D75) are untouched.
-            if any(proc_cfg.get(k) for k in ('agc', 'comp', 'hpf', 'lpf', 'dfn')):
-                proc = AudioProcessor(f"bus_{bus_id}", self.config)
-                proc.enable_agc = proc_cfg.get('agc', False)
-                proc.enable_comp = proc_cfg.get('comp', False)
-                proc.enable_hpf = proc_cfg.get('hpf', False)
-                proc.enable_lpf = proc_cfg.get('lpf', False)
-                proc.enable_dfn = proc_cfg.get('dfn', False)
-                proc.dfn_mix = max(0.0, min(1.0, float(proc_cfg.get('dfn_mix', 0.5))))
-                # Denoise bypass threshold (dBFS). Missing key → -60
-                # (historical hardcoded value — behavior unchanged).
-                proc.dfn_bypass_db = max(-90.0, min(-20.0,
-                    float(proc_cfg.get('dfn_bypass_db', -60.0))))
-                # A missing or removed engine ('rnnoise', 'deepfilternet')
-                # maps to the default; set_dfn_engine rejects anything else
-                # without killing the bus. A stale 'dfn_atten_db' key in an
-                # old routing_config.json is ignored.
-                proc.set_dfn_engine(str(proc_cfg.get('dfn_engine', '')))
-                self._bus_processors[bus_id] = proc
-                # Start the denoise worker now: it builds its own stream
-                # (a private ONNX session) on its
-                # own thread, so that cost lands neither on startup nor on
-                # the first live audio tick.
-                if proc.enable_dfn:
-                    proc._dn_ensure_worker()
-                _tags = [k.upper() if k != 'dfn' else f"DFN({proc.dfn_engine})"
-                         for k in ('hpf', 'lpf', 'dfn', 'agc', 'comp')
-                         if proc_cfg.get(k)]
-                print(f"  [BusManager] {bus_name}: processing [{' '.join(_tags)}]")
-
             print(f"  [BusManager] Created {bus_type} bus: {bus_name}")
+
+    @staticmethod
+    def _bus_signature(bus_cfg, connections):
+        """What a bus object is built from. Same signature = no rebuild needed."""
+        bus_id = bus_cfg['id']
+        return (bus_cfg['type'],
+                tuple(c['from'] for c in connections
+                      if c['type'] == 'source-bus' and c['to'] == bus_id),
+                tuple(c['to'] for c in connections
+                      if c['type'] == 'bus-sink' and c['from'] == bus_id))
+
+    def _set_processing(self, bus_id, bus_name, bus_cfg):
+        """Apply a bus's mute and processing settings, to a new bus or a
+        running one."""
+        proc_cfg = bus_cfg.get('processing', {})
+        proc_cfg['muted'] = bus_cfg.get('muted', False)
+        self._bus_config[bus_id] = proc_cfg
+        # The bus noise gate ('gate') was replaced by AGC and the notch
+        # removed on 2026-11-13; stale 'gate'/'notch' keys are ignored. Source-
+        # level gates (TH-9800, SDR, KV4P, D75) are untouched.
+        running = self._bus_processors.get(bus_id)
+        if running or any(proc_cfg.get(k) for k in ('agc', 'comp', 'hpf', 'lpf', 'dfn')):
+            proc = running or AudioProcessor(f"bus_{bus_id}", self.config)
+            proc.enable_agc = proc_cfg.get('agc', False)
+            proc.enable_comp = proc_cfg.get('comp', False)
+            proc.enable_hpf = proc_cfg.get('hpf', False)
+            proc.enable_lpf = proc_cfg.get('lpf', False)
+            proc.enable_dfn = proc_cfg.get('dfn', False)
+            proc.dfn_mix = max(0.0, min(1.0, float(proc_cfg.get('dfn_mix', 0.5))))
+            # Denoise bypass threshold (dBFS). Missing key → -60
+            # (historical hardcoded value — behavior unchanged).
+            proc.dfn_bypass_db = max(-90.0, min(-20.0,
+                float(proc_cfg.get('dfn_bypass_db', -60.0))))
+            # A missing or removed engine ('rnnoise', 'deepfilternet')
+            # maps to the default; set_dfn_engine rejects anything else
+            # without killing the bus. A stale 'dfn_atten_db' key in an
+            # old routing_config.json is ignored.
+            proc.set_dfn_engine(str(proc_cfg.get('dfn_engine', '')))
+            self._bus_processors[bus_id] = proc
+            # Start the denoise worker now: it builds its own stream
+            # (a private ONNX session) on its
+            # own thread, so that cost lands neither on startup nor on
+            # the first live audio tick.
+            if proc.enable_dfn:
+                proc._dn_ensure_worker()
+            _tags = [k.upper() if k != 'dfn' else f"DFN({proc.dfn_engine})"
+                     for k in ('hpf', 'lpf', 'dfn', 'agc', 'comp')
+                     if proc_cfg.get(k)]
+            if not running:
+                print(f"  [BusManager] {bus_name}: processing [{' '.join(_tags)}]")
 
     def _get_radio_plugin(self, sink_id):
         """Get a radio plugin by its sink ID (e.g. 'kv4p_vhf_tx' → endpoint)."""
@@ -1618,7 +1698,8 @@ class BusManager:
             # view of routing + config + sink target refs.
             ctx = self._build_tick_context()
             self._bus_final_tick.clear()
-            for bus_id, bus in self._busses.items():
+            # A copy: apply_changes() adds and drops buses while this runs.
+            for bus_id, bus in list(self._busses.items()):
                 try:
                     # Skip muted busses
                     if self._bus_config.get(bus_id, {}).get('muted', False):

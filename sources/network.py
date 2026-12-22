@@ -781,6 +781,21 @@ class LinkAudioSource(AudioSource):
         self._jitter_primed = False
         self._gap_ticks = 0        # empty reads in the current gap, not yet counted
 
+    @property
+    def tx_muted(self):
+        """TX mute, kept in link_endpoint_settings: the one place every mute
+        key, the bus tick and the saved settings share. It used to be a plain
+        attribute set only by the routing page, which nothing on the audio
+        path read, so the radio kept transmitting."""
+        settings = getattr(self.gateway, 'link_endpoint_settings', None) or {}
+        return bool(settings.get(self.endpoint_name, {}).get('tx_muted', False))
+
+    @tx_muted.setter
+    def tx_muted(self, value):
+        self.gateway.link_endpoint_settings.setdefault(
+            self.endpoint_name, {})['tx_muted'] = bool(value)
+        self.gateway._save_link_settings()
+
     def _clamp_prefill(self, value):
         """Keep prefill in [1, queue_maxlen-1].
 
@@ -924,6 +939,8 @@ class LinkAudioSource(AudioSource):
 
     def put_audio(self, pcm):
         """Send TX audio to the remote endpoint (SoloBus radio interface)."""
+        if self.tx_muted:
+            return
         if self.gateway and self.gateway.link_server:
             try:
                 if self.tx_audio_boost != 1.0:

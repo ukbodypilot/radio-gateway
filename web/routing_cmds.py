@@ -8,6 +8,7 @@ further.
 
 from log_util import log_exc
 import os
+import threading
 
 import pc_client
 from audio_util import AudioProcessor
@@ -16,13 +17,18 @@ from routing_rules import (find_sink_conflicts, describe_conflicts,
 
 
 class _RoutingCmdsMixin:
+    # Every command reads, changes and writes routing_config.json. Requests
+    # come on many threads, so one at a time or the later one undoes the other.
+    _routing_lock = threading.RLock()
+
     def _handle_routing_cmd(self, data):
         cmd = data.get('cmd', '')
         handler = self._ROUTING_CMD_DISPATCH.get(cmd)
         if not handler:
             return {'ok': False, 'error': f'unknown command: {cmd}'}
-        busses, connections, _layout = self._load_routing_config()
-        return handler(self, data, busses, connections)
+        with self._routing_lock:
+            busses, connections, _layout = self._load_routing_config()
+            return handler(self, data, busses, connections)
 
     # ── Bus CRUD ──────────────────────────────────────────────────
 
@@ -55,9 +61,11 @@ class _RoutingCmdsMixin:
     def _routing_cmd_delete_bus(self, data, busses, connections):
         bus_id = data.get('id', '')
         busses = [b for b in busses if b['id'] != bus_id]
-        connections = [c for c in connections if c.get('from') != bus_id and c.get('to') != bus_id]
+        # By edge type: a source may share the bus's id (sdr1, announcer).
+        connections = [c for c in connections if bus_id != (
+            c.get('to') if c.get('type') == 'source-bus' else c.get('from'))]
         self._save_routing_config(busses, connections)
-        return {'ok': True}
+        return self._reload_routing()
 
     # ── Connections ───────────────────────────────────────────────
 
@@ -74,7 +82,7 @@ class _RoutingCmdsMixin:
                     if b['id'] == bus and source not in b.get('sources', []):
                         b.setdefault('sources', []).append(source)
             self._save_routing_config(busses, connections)
-            return {'ok': True}
+            return self._reload_routing()
 
         elif bus and sink:
             if sink in RETIRED_SINKS:
@@ -94,7 +102,7 @@ class _RoutingCmdsMixin:
                     if b['id'] == bus and sink not in b.get('sinks', []):
                         b.setdefault('sinks', []).append(sink)
             self._save_routing_config(busses, connections)
-            return {'ok': True}
+            return self._reload_routing()
 
         return {'ok': False, 'error': 'specify source+bus or bus+sink'}
 
@@ -117,7 +125,7 @@ class _RoutingCmdsMixin:
                     b['sinks'] = [s for s in b.get('sinks', []) if s != sink]
 
         self._save_routing_config(busses, connections)
-        return {'ok': True}
+        return self._reload_routing()
 
     def _routing_cmd_save_all(self, data, busses, connections):
         """Wholesale save from Drawflow — replace connections, update bus
@@ -163,10 +171,11 @@ class _RoutingCmdsMixin:
         return self._reload_routing()
 
     def _reload_routing(self):
-        """Rebuild the buses from the saved config."""
+        """Bring the running buses in line with the saved config. Buses whose
+        wiring didn't change keep running."""
         if self.gateway and hasattr(self.gateway, 'bus_manager') and self.gateway.bus_manager:
             try:
-                self.gateway.bus_manager.reload()
+                self.gateway.bus_manager.apply_changes()
                 self.gateway._bus_sinks = self.gateway.bus_manager.get_bus_sinks()
                 self.gateway._listen_bus_id = self.gateway.bus_manager.get_listen_bus_id()
             except Exception as e:
@@ -355,6 +364,11 @@ class _RoutingCmdsMixin:
                 plugin.tx_muted = not getattr(plugin, 'tx_muted', False)
                 return {'ok': True, 'muted': plugin.tx_muted}
             plugin.muted = not getattr(plugin, 'muted', False)
+            _ep_name = getattr(plugin, 'endpoint_name', '')
+            if _ep_name:    # as the Endpoints page does, so it survives a reconnect
+                self.gateway.link_endpoint_settings.setdefault(
+                    _ep_name, {})['rx_muted'] = plugin.muted
+                self.gateway._save_link_settings()
             return {'ok': True, 'muted': plugin.muted}
         return {'ok': False, 'error': f'unknown source/sink: {target_id}'}
 

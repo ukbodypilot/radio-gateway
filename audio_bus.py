@@ -228,6 +228,7 @@ class _PttWorker:
     """
 
     RETRY = 1.0
+    MUTE_POLL = 0.2
 
     def __init__(self, label, radios_fn):
         self.label = label
@@ -236,6 +237,7 @@ class _PttWorker:
         self._sent = None             # last state sent to the radios
         self._applied = None          # None = nothing applied yet
         self._failed = []             # radios that did not take the key
+        self._muted_out = []          # radios left (or taken) off air by tx_muted
         self._retry_at = 0.0
         self._thread = None
         self._running = False
@@ -282,12 +284,23 @@ class _PttWorker:
             self._apply(self._desired)
             if last:
                 return
-            self._evt.wait(timeout=self.RETRY if self._failed else 5.0)
+            if self._failed:
+                wait = self.RETRY
+            else:       # while keyed, notice a TX mute promptly
+                wait = self.MUTE_POLL if self._desired else 5.0
+            self._evt.wait(timeout=wait)
             self._evt.clear()
 
     def _apply(self, want):
+        if want:
+            self._follow_mutes()
         if want != self._sent:
             radios = list(self._radios_fn())
+            # A TX-muted radio is never keyed: dropping only its audio would
+            # leave a dead carrier on the air.
+            self._muted_out = [r for r in radios if want and getattr(r, 'tx_muted', False)]
+            if self._muted_out:
+                radios = [r for r in radios if not getattr(r, 'tx_muted', False)]
         elif want and self._failed and time.monotonic() >= self._retry_at:
             radios = self._failed
         else:
@@ -307,6 +320,24 @@ class _PttWorker:
             self._applied = True
         elif not self._applied:
             self._applied = False
+
+    def _follow_mutes(self):
+        """Mid-transmission: unkey a radio muted since the key-up, key one
+        that was unmuted."""
+        if not self._sent:
+            return
+        for r in self._radios_fn():
+            muted = bool(getattr(r, 'tx_muted', False))
+            held_off = any(r is x for x in self._muted_out)
+            if muted and not held_off:
+                self._muted_out.append(r)
+                self._failed = [x for x in self._failed if x is not r]
+                _apply_ptt_to_radio(r, False, self.label)
+            elif held_off and not muted:
+                self._muted_out = [x for x in self._muted_out if x is not r]
+                if not _apply_ptt_to_radio(r, True, self.label):
+                    self._failed.append(r)
+                    self._retry_at = time.monotonic() + self.RETRY * 0.9
 
 
 class _PreKeyBuffer:
@@ -1045,9 +1076,13 @@ class SoloBus(AudioBus):
         # from its own receiver. tx_muted is honoured so this cannot newly
         # key a radio the operator has muted.
         _ptt_trigger = 'flag'
+        _tx_open = any(not getattr(r, 'tx_muted', False)
+                       for r in [self._radio] + [x for x, _ in self._extra_tx_radios]
+                       if r is not None)
+        if not _tx_open:
+            ptt_needed = False      # every radio on this bus is TX-muted
         if (not ptt_needed and tx_audio is not None and self._radio is not None
-                and self._auto_ptt_level > 0 and self._tx_only
-                and not getattr(self._radio, 'tx_muted', False)):
+                and self._auto_ptt_level > 0 and self._tx_only and _tx_open):
             if rms_to_level(pcm_rms(tx_audio)) >= self._auto_ptt_level:
                 ptt_needed = True
                 _ptt_trigger = 'level'

@@ -991,9 +991,8 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _CertsMixin):
                 _ep_label = _ep_name.replace('-', ' ').replace('_', ' ').title()
                 _caps = getattr(_ep_src, '_endpoint_caps', {})
                 if _caps.get('ptt') or _caps.get('audio_tx', True):
-                    _tx_gain = int(getattr(_ep_src, 'tx_audio_boost', 1.0) * 100)
-                    sinks.append({'id': _sink_id, 'name': f'{_ep_label} [TX]', 'type': 'Radio TX',
-                                  'enabled': True, 'muted': getattr(_ep_src, 'muted', False), 'gain': _tx_gain})
+                    sinks.append({**{'id': _sink_id, 'name': f'{_ep_label} [TX]', 'type': 'Radio TX',
+                                  'enabled': True}, **_tx_sink_info(_ep_src)})
             # External plugins (auto-discovered) — TX sink node for anything
             # declaring the audio_tx capability ('<pid>_tx', resolved by
             # bus_manager._get_radio_plugin).

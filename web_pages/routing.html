@@ -508,8 +508,8 @@
   <span class="spacer"></span>
   <button class="rb rb-sm" id="unusedBtn" onclick="toggleUnused()" title="Sources and sinks with no wires">Show unused</button>
   <button class="rb rb-sm" onclick="autoArrange()">Auto-arrange</button>
-  <button class="rb rb-sm" onclick="loadRouting()">Reload</button>
-  <button class="rb rb-sm rb-primary" onclick="saveRouting()">Save</button>
+  <button class="rb rb-sm" onclick="loadRouting()" title="Read the saved routing again. Unsaved wires are dropped.">Reload</button>
+  <button class="rb rb-sm rb-primary" id="saveBtn" onclick="saveRouting()">Save</button>
   <span class="status" id="statusBar">Loading...</span>
 </div>
 
@@ -941,6 +941,22 @@ function refreshDecorSoon() {
 });
 editor.on('mouseMove', function() { if (editor.drag) refreshDecorSoon(); });
 
+// Every way to delete a node ends here: the button, the Delete key and
+// Drawflow's own right-click cross. Only a bus can go (a source or sink would
+// be back on the next load, its wires lost at the next Save), and it goes at
+// once, so ask.
+var _dfRemoveNode = editor.removeNodeId;
+editor.removeNodeId = function(id) {
+  var nid = id.slice(5), ourId = reverseNodeId(nid) || '';
+  if (!document.getElementById(id)) return;
+  if (ourId.indexOf('bus-') !== 0) { setStatus('Only a bus or a wire can be deleted'); return; }
+  if (!confirm('Delete bus "' + ourId.substring(4) + '"? It stops at once and cannot be undone.')) return;
+  // Its own wires go with it, already saved: that is no unsaved change.
+  var wasDirty = _dirty;
+  _dfRemoveNode.call(editor, id);
+  setDirty(wasDirty);
+};
+
 // Delete selected connection or node
 function deleteSelected() {
   // Try to find a selected connection
@@ -969,7 +985,6 @@ function deleteSelected() {
   if (selNode) {
     var nid = selNode.id.replace('node-', '');
     editor.removeNodeId('node-' + nid);
-    setStatus('Node removed');
     return;
   }
   setStatus('Nothing selected — click a connection or node first');
@@ -991,12 +1006,18 @@ container.addEventListener('contextmenu', function(e) {
 });
 
 // Load routing state and populate nodes
-function loadRouting() {
+function loadRouting(wires, layout) {
   fetch('/routing/status')
     .then(function(r) { return r.json(); })
     .then(function(d) {
       _state = d;
+      if (wires) {
+        _state.connections = wires;
+        _state.layout = layout;
+      }
       rebuildEditor();
+      setDirty(!!wires);
+      if (wires) return;
       setStatus('Loaded: ' + d.sources.length + ' sources, ' + d.busses.length + ' busses, ' + d.sinks.length + ' sinks');
     })
     .catch(function(e) { setStatus('Error: ' + e.message); });
@@ -1196,92 +1217,76 @@ function rebuildEditor() {
   });
 }
 
-// Add a new bus node
+// Add a new bus node. Wires not saved yet are put back after the reload: it
+// redraws the page from the server's copy, which doesn't have them.
 function addBusNode(type) {
   var name = prompt('Bus name:');
   if (!name) return;
-  fetch('/routing/cmd', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({cmd: 'add_bus', name: name, type: type})
-  }).then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.ok) loadRouting();
-      else alert('Error: ' + (d.error || 'unknown'));
-    });
+  routingCmd({cmd: 'add_bus', name: name, type: type}).then(function(d) {
+    if (!d.ok) { setStatus('Error: ' + (d.error || 'unknown')); return; }
+    var kept = _dirty ? collectConnections() : null, layout = editor.export();
+    loadRouting(kept, layout);
+  });
 }
 
-// Save current connections to backend
-function saveRouting() {
-  // Extract connections from Drawflow
-  var data = editor.export();
-  var connections = [];
+function routingCmd(body) {
+  return fetch('/routing/cmd', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r) { return r.json(); })
+    .catch(function(e) { return {ok: false, error: e.message}; });
+}
 
-  // Build reverse map: drawflow nodeId -> our id
-  var reverseMap = {};
-  for (var key in _nodeMap) {
-    reverseMap[_nodeMap[key]] = key;
-  }
-
-  // Walk all nodes and their outputs
-  var nodes = data.drawflow.Home.data;
+// The wires as drawn, in routing_config.json form.
+function collectConnections() {
+  var nodes = editor.export().drawflow.Home.data, connections = [];
   for (var nodeId in nodes) {
-    var node = nodes[nodeId];
-    var ourId = reverseMap[parseInt(nodeId)];
-    if (!ourId) continue;
-
-    var outputs = node.outputs;
+    var from = reverseNodeId(nodeId);
+    if (!from) continue;
+    var outputs = nodes[nodeId].outputs;
     for (var outKey in outputs) {
       var conns = outputs[outKey].connections;
       for (var j = 0; j < conns.length; j++) {
-        var targetNodeId = conns[j].node;
-        var targetOurId = reverseMap[parseInt(targetNodeId)];
-        if (!targetOurId) continue;
-
-        if (ourId.startsWith('src-') && targetOurId.startsWith('bus-')) {
-          connections.push({
-            type: 'source-bus',
-            from: ourId.substring(4),
-            to: targetOurId.substring(4)
-          });
-        } else if (ourId.startsWith('bus-') && targetOurId.startsWith('sink-')) {
-          connections.push({
-            type: 'bus-sink',
-            from: ourId.substring(4),
-            to: targetOurId.substring(5)
-          });
+        var to = reverseNodeId(conns[j].node);
+        if (!to) continue;
+        if (from.startsWith('src-') && to.startsWith('bus-')) {
+          connections.push({type: 'source-bus', from: from.substring(4), to: to.substring(4)});
+        } else if (from.startsWith('bus-') && to.startsWith('sink-')) {
+          connections.push({type: 'bus-sink', from: from.substring(4), to: to.substring(5)});
         }
       }
     }
   }
+  return connections;
+}
 
-  // Also collect bus source/sink lists from connections
+// Save current connections to backend
+function saveRouting() {
+  var connections = collectConnections();
   var busUpdates = {};
   for (var i = 0; i < connections.length; i++) {
-    var c = connections[i];
-    if (c.type === 'source-bus') {
-      if (!busUpdates[c.to]) busUpdates[c.to] = {sources: [], sinks: []};
-      busUpdates[c.to].sources.push(c.from);
-    } else if (c.type === 'bus-sink') {
-      if (!busUpdates[c.from]) busUpdates[c.from] = {sources: [], sinks: []};
-      busUpdates[c.from].sinks.push(c.to);
-    }
+    var c = connections[i], src = c.type === 'source-bus', bus = src ? c.to : c.from;
+    if (!busUpdates[bus]) busUpdates[bus] = {sources: [], sinks: []};
+    if (src) busUpdates[bus].sources.push(c.from);
+    else busUpdates[bus].sinks.push(c.to);
   }
-
-  // Save Drawflow layout (node positions)
-  var layout = editor.export();
-
-  // Send full state
-  fetch('/routing/cmd', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({cmd: 'save_all', connections: connections, bus_updates: busUpdates, layout: layout})
-  }).then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.ok) setStatus('Saved!');
-      else setStatus('Save error: ' + (d.error || 'unknown'));
-    });
+  routingCmd({cmd: 'save_all', connections: connections, bus_updates: busUpdates,
+              layout: editor.export()}).then(function(d) {
+    if (d.ok) { setDirty(false); setStatus(d.warning ? 'Saved, but: ' + d.warning : 'Saved!'); }
+    else setStatus('Save error: ' + (d.error || 'unknown'));
+  });
 }
+
+// Wires wait for Save; everything else on the page acts at once. Say so.
+var _dirty = false;
+function setDirty(on) {
+  _dirty = on;
+  document.getElementById('saveBtn').textContent = on ? 'Save wires' : 'Save';
+  if (on) setStatus('Wires changed, not live until you save');
+}
+editor.on('connectionCreated', function() { if (!_restoringGraph) setDirty(true); });
+editor.on('connectionRemoved', function() { if (!_restoringGraph) setDirty(true); });
 
 // Validate connections: only source→bus and bus→sink allowed
 editor.on('connectionCreated', function(info) {
@@ -1384,7 +1389,7 @@ editor.on('nodeRemoved', function(nodeId) {
       body: JSON.stringify({cmd: 'delete_bus', id: busId})
     }).then(function(r) { return r.json(); })
       .then(function(d) {
-        if (d.ok) setStatus('Bus removed');
+        setStatus(d.ok ? 'Bus removed' : 'Error: ' + (d.error || 'unknown'));
       });
   }
 });
