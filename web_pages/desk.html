@@ -29,8 +29,17 @@
   .name b { display: block; font-size: 18px; font-weight: 600; line-height: 1.2; }
   .name span { color: var(--t-text-dim); font-size: var(--f-base); }
   .name .f { font-family: var(--font-display); color: var(--t-accent); margin-right: 4px; }
-  .vu { height: 10px; background: var(--t-well); border: 1px solid var(--t-border); border-radius: 2px; padding: 2px; }
-  .vu i { display: block; height: 100%; width: 0; background: var(--t-ok); }
+  /* The level strip's meter (shell.html .sb-track): receive on top, transmit below. Keep the two alike. */
+  .lv { position: relative; height: 12px; background: var(--t-well); border: 1px solid #0b0c0d; border-radius: 2px; overflow: hidden; }
+  .lv::before, .lv::after { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; z-index: 2; }
+  .lv::before { left: 70%; background: var(--t-warn); opacity: .35; }
+  .lv::after { left: 95%; background: var(--t-err); opacity: .5; }
+  .lv i, .lv u { position: absolute; left: 0; top: 1px; height: calc(50% - 1px); }
+  .lv i { width: 100%; clip-path: inset(0 100% 0 0); z-index: 1;
+          background: linear-gradient(to right, var(--t-ok) 70%, var(--t-warn) 70%, var(--t-warn) 95%, var(--t-err) 95%); }
+  .lv u { width: 2px; margin-left: -1px; background: var(--t-text); opacity: 0; z-index: 3; }
+  .lv .tx { top: auto; bottom: 1px; }
+  .lv i.tx { background: var(--t-err); }
   .more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: center;
           background: var(--t-panel-hi); border-radius: var(--r-md); padding: var(--s-3); }
   .more label { display: flex; align-items: center; gap: var(--s-2); }
@@ -142,11 +151,13 @@ function hearIt() {
 function key(action, label, on, cls, attrs) {
   return '<button class="rb ' + (cls || '') + '" data-a="' + esc(action) + '" aria-pressed="' + !!on + '" ' + (attrs || '') + '>' + esc(label) + '</button>';
 }
+function lane(id, cls) { return '<i class="' + cls + '" data-v="' + esc(id) + '"></i><u class="' + cls + '"></u>'; }
 function radioRow(r) {
   var dead = r.mixed_on ? 'disabled' : '', id = r.id;
   var h = '<div class="row' + (r.online ? '' : ' off') + '"><div class="name"><b>' + esc(r.name) + '</b>' +
     (r.freq ? '<span class="f">' + esc(r.freq) + '</span>' : '') + '<span>' + esc([r.mode, r.note].filter(Boolean).join(' ')) + '</span></div>' +
-    '<div class="vu" role="img" aria-label="' + esc(r.name) + ' level"><i data-v="' + esc(id) + '"></i></div>' +
+    '<div class="lv" role="img" aria-label="' + esc(r.name) + ' level">' + lane(id, '') +
+    (S.targets.some(function(x) { return x.sink === id + '_tx'; }) ? lane(id + '_tx', 'tx') : '') + '</div>' +
     key('listen|' + id, r.listen ? 'Listening' : 'Listen', r.listen, 'rx', dead);
   h += '<div class="keys goes">' + key('record|' + id, 'Record', r.record, '', dead) + S.outputs.filter(function(o) { return o.enabled || r.sinks.indexOf(o.id) >= 0; }).map(function(o) {
     var on = r.sinks.indexOf(o.id) >= 0;
@@ -189,6 +200,7 @@ function draw() {
   $('mode').innerHTML = key('mode|0', 'Listen to one', !_mix) + key('mode|1', 'Mix several', _mix);
   var off = S.radios.filter(function(r) { return !r.online; });
   $('radios').innerHTML = S.radios.filter(function(r) { return r.online || _showOff; }).map(radioRow).join('') || '<p class="dim">No radio is connected.</p>';
+  findMeters();
   $('offs').hidden = !off.length;
   $('offs').textContent = (_showOff ? 'Hide ' : 'Show ') + off.length + (off.length === 1 ? ' radio that is off' : ' radios that are off');
   $('talkers').innerHTML = S.talkers.map(talkerRow).join('') + (S.targets.length ?
@@ -198,6 +210,36 @@ function draw() {
   var f = focus && document.querySelector(focus);
   if (f) f.focus({preventScroll: true});
 }
+
+// ── meters ───────────────────────────────────────────────────────────────
+// Same motion as the level strip in shell.html: a poll only sets the target, every frame moves the bar toward it
+// (quick up, slow down), and a tick holds the peak. Levels are kept by id, so redrawing the rows doesn't drop them.
+var _lv = {}, _meters = [];
+function findMeters() {
+  _meters = [].map.call(document.querySelectorAll('[data-v]'), function(bar) {
+    var id = bar.dataset.v;
+    return {bar: bar, tick: bar.nextElementSibling, l: _lv[id] || (_lv[id] = {to: 0, v: 0, peak: 0, at: 0})};
+  });
+  _meters.forEach(paint);
+}
+function paint(m) {
+  var l = m.l, show = l.peak > 2 && l.peak - l.v > 1.5;
+  m.bar.style.clipPath = 'inset(0 ' + (100 - l.v) + '% 0 0)';
+  m.tick.style.opacity = show ? '0.85' : '0';
+  if (show) m.tick.style.left = l.peak + '%';
+}
+function frame() {
+  var now = performance.now();
+  _meters.forEach(function(m) {
+    var l = m.l, gap = l.to - l.v;
+    l.v = Math.abs(gap) < 0.05 ? l.to : l.v + gap * (gap > 0 ? 0.55 : 0.07);
+    if (l.v >= l.peak) { l.peak = l.v; l.at = now; }
+    else if (now - l.at > 1500) l.peak = Math.max(l.v, l.peak - 0.8);
+    paint(m);
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
 
 // ── keys ─────────────────────────────────────────────────────────────────
 function radio(id) { return S.radios.filter(function(r) { return r.id === id; })[0]; }
@@ -247,7 +289,7 @@ document.addEventListener('change', function(e) {
 
 createPoller('/desk/state', 1000, function(d) { if (!_busy && d.radios) { S = d; draw(); } });
 createPoller('/routing/levels', 200, function(d) {
-  document.querySelectorAll('[data-v]').forEach(function(i) { i.style.width = Math.min(100, d[i.dataset.v] || 0) + '%'; });
+  for (var id in _lv) _lv[id].to = Math.min(Math.max(d[id] || 0, 0), 100);
 });
 </script>
 </body>

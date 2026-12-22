@@ -9,6 +9,7 @@ All notable changes to Radio Gateway.
 - **Radio desk page** (Audio menu, `/desk`): pick what each radio does (listen, record, transcribe, Broadcastify, sound
   preset) and which radio each talker goes out on. The busses and wires are made behind it (`radio_desk.py`). Has undo
   and scenes (saved in the git-ignored `radio_scenes.json`). The Routing editor stays, and shows the same setup.
+  Its meters look and move like the level strip at the top, with a transmit lane.
 - **TX mute stops link radios transmitting.** On the Routing page the TX mute of a KV4P, IC-7100, Pi4B or D75 set a flag
   nothing read, so the radio still keyed and sent audio, and the key showed the RX mute instead. A muted radio is now
   never keyed on any bus, muting in mid-over unkeys it, and the setting is the one the Endpoints page uses.
