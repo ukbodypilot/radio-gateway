@@ -1162,7 +1162,15 @@ def handle_routing_client(handler, parent):
     """GET /routing/client — radios, and what the Windows client hears and talks to."""
     import pc_client
     _busses, connections, _layout = parent._load_routing_config()
-    data = pc_client.client_state(parent.gateway, connections) if parent.gateway else {}
+    _send_state(handler, pc_client.client_state(parent.gateway, connections) if parent.gateway else {})
+
+
+def handle_desk_state(handler, parent):
+    """GET /desk/state — everything the Radio desk page shows."""
+    _send_state(handler, parent._desk_state() if parent.gateway else {})
+
+
+def _send_state(handler, data):
     body = json_mod.dumps(data).encode('utf-8')
     try:
         handler.send_response(200)

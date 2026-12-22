@@ -330,6 +330,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/repeaters': 'repeaters.html',
         '/aircraft': 'aircraft.html',
         '/routing': 'routing.html',
+        '/desk': 'desk.html',
         '/packet': 'packet.html',
         '/processes': 'processes.html',
         '/gdrive': 'gdrive.html',
@@ -383,6 +384,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/routing/status':        'g:handle_routing_status',
         '/routing/levels':        'g:handle_routing_levels',
         '/routing/client':        'g:handle_routing_client',
+        '/desk/state':            'g:handle_desk_state',
         '/packet/status':         'g:handle_packet_status',
         '/packet/packets':        'g:handle_packet_packets',
         '/packet/aprs_stations':  'g:handle_packet_aprs_stations',
@@ -538,6 +540,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/recordingsdelete':           'p:handle_recordingsdelete',
         '/exit':                       'p:handle_exit',
         '/routing/cmd':                'p:handle_routing_cmd',
+        '/desk/cmd':                   'p:handle_desk_cmd',
         # Exact match wins before the '/loop/' prefix below.
         '/loop/export':                'p:handle_loop_export',
         '/api/gdrive/publish-tunnel':  'p:handle_gdrive_publish_tunnel',

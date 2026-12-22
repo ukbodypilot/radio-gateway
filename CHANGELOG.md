@@ -6,6 +6,18 @@ All notable changes to Radio Gateway.
 
 > Python changes need a gateway restart. The page fixes are live as soon as the files are pulled.
 
+- **Radio desk page** (Audio menu, `/desk`): pick what each radio does (listen, record, transcribe, Broadcastify, sound
+  preset) and which radio each talker goes out on. The busses and wires are made behind it (`radio_desk.py`). Has undo
+  and scenes (saved in the git-ignored `radio_scenes.json`). The Routing editor stays, and shows the same setup.
+- **TX mute stops link radios transmitting.** On the Routing page the TX mute of a KV4P, IC-7100, Pi4B or D75 set a flag
+  nothing read, so the radio still keyed and sent audio, and the key showed the RX mute instead. A muted radio is now
+  never keyed on any bus, muting in mid-over unkeys it, and the setting is the one the Endpoints page uses.
+- **A routing change restarts only the busses it touches** (`BusManager.apply_changes`). One new wire used to stop all of
+  them, cutting the Broadcastify feed, recordings and anything on air. Changes to a Listen bus still restart everything.
+- **`connect`, `disconnect` and `delete_bus` take effect at once.** They wrote the file, but the running busses kept the
+  old wiring until the next Save. This includes the Claude connector's `routing_connect` and `routing_disconnect`.
+- **Routing editor:** adding a bus keeps unsaved wires, deleting a bus asks first, and the Save key says when wires are
+  waiting. Deleting a bus no longer cuts a source with the same id from its other busses.
 - **Endpoints page: the 24 h link history no longer looks like an RX meter.** It was a green bar in the same box as the
   audio meters; it is now a thin gray line with red blocks where the link was down.
 - **Link endpoints: the local journal stays live after a self-update.** The restart dropped `python -u`, so lines were

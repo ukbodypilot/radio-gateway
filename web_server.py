@@ -16,12 +16,13 @@ from queue import Full as _queue_full
 # ============================================================================
 
 from web.sysinfo import _SysinfoMixin
+from web.desk_cmds import _DeskCmdsMixin
 from web.routing_cmds import _RoutingCmdsMixin
 from web.certs import _CertsMixin
 from web.handler import GatewayRequestHandler, ThreadedServer
 
 
-class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _CertsMixin):
+class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMixin):
     """The gateway's web server: dashboard, config editor, API, WebSockets.
 
     Runs Python's built-in http.server on a daemon thread. Request routing

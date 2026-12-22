@@ -19,7 +19,7 @@ from web_routes_radio  import (
 )
 from web_routes_audio  import (
     handle_testloop, handle_bgm, handle_netplayer, handle_netplayer_upload, handle_announcer, handle_mixer, handle_proc_toggle,
-    handle_tracecmd, handle_routing_cmd, handle_loop_export,
+    handle_tracecmd, handle_routing_cmd, handle_desk_cmd, handle_loop_export,
     handle_recordingsdelete,
 )
 from web_routes_text  import handle_aitext, handle_cw, handle_tts

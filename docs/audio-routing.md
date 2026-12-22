@@ -113,6 +113,28 @@ Three modes — set in the routing UI:
 
 The mode persists across restarts (`SPEAKER_MODE` config key).
 
+## Radio desk
+
+`/desk` (Audio menu) sets the same routing by result instead of by wire. `radio_desk.py` works out the wiring and
+`web/desk_cmds.py` applies it (`GET /desk/state`, `POST /desk/cmd`).
+
+- A radio's keys act on its own bus: the solo or listen bus carrying that radio alone, made on first use and kept
+  after. A radio that sits only on a mix is shown but not changed. It is never added to a second bus, because a source
+  hands each chunk to one reader and two busses would get half the audio each.
+- Listen is the bus's `P` flag, Record is `R`. Raw, Light and Clean set the filters.
+- Broadcastify and Mumble take one bus, so picking another radio moves them.
+- A talker (mic, announcements, sounds, Windows PC) joins the solo bus its radio already has, else keeps its own. Off
+  removes only what could key a radio.
+- Relays and repeater busses are shown, and changed in the Routing editor.
+- Undo refuses when the routing was changed elsewhere since. Scenes hold busses and wires, not gains or mutes of
+  sources and radios.
+
+## What a change restarts
+
+`BusManager.apply_changes()` compares each running bus with the file. Only busses whose type, sources or sinks changed
+are unkeyed and rebuilt, while the tick thread keeps serving the others. Processing changes apply in place. A change
+to a Listen bus, or an endpoint registering, still does a full `reload()`.
+
 ## Independent TX/RX muting
 
 A radio plugin is one Python object but exposes itself to the router as **two** nodes: a source (RX, e.g. `th9800`) and a sink (TX, e.g. `th9800_tx`). Each has its own mute toggle. Muting the TX sink does NOT silence the RX source, and vice versa. Important for repeater chains where you want to keep listening even while transmit is muted.
@@ -251,4 +273,5 @@ Static config keys that affect routing live in `[processing]` and `[switching]` 
 - [`bus_manager.py`](../bus_manager.py) — bus lifecycle, routing reload, sink dispatch, per-bus AudioProcessor management
 - [`sources/`](../sources/) — every source/sink class (FilePlayback, LoopPlayback, RemoteAudio*, NetworkAnnouncement, WebMic, WebMonitor, LinkAudio, EchoLink, StreamOutput)
 - [`web_pages/routing.html`](../web_pages/routing.html) — Drawflow editor + node renderers
+- [`radio_desk.py`](../radio_desk.py), [`web/desk_cmds.py`](../web/desk_cmds.py) — the Radio desk page's planner and commands
 - [`web/routing_cmds.py`](../web/routing_cmds.py) — `_handle_routing_cmd` dispatcher and per-command handlers (now table-driven; one method per command)

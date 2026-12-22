@@ -614,20 +614,28 @@ def handle_tracecmd(handler, parent):
 
 def handle_routing_cmd(handler, parent):
     """POST /routing/cmd"""
+    _json_command(handler, parent._handle_routing_cmd)
+
+
+def handle_desk_cmd(handler, parent):
+    """POST /desk/cmd — the Radio desk page's keys."""
+    _json_command(handler, parent._handle_desk_cmd)
+
+
+def _json_command(handler, run):
     import json as json_mod
     length = int(handler.headers.get('Content-Length', 0))
     body = handler.rfile.read(length).decode('utf-8')
-    result = {'ok': False, 'error': 'invalid'}
     try:
-        data = json_mod.loads(body)
-        result = parent._handle_routing_cmd(data)
+        result = run(json_mod.loads(body))
     except Exception as e:
+        log_exc()
         result = {'ok': False, 'error': str(e)}
     handler.send_response(200)
     handler.send_header('Content-Type', 'application/json')
     handler.end_headers()
     handler.wfile.write(json_mod.dumps(result).encode())
-    return
+
 
 def handle_loop_export(handler, parent):
     """POST /loop/export — export a time range as downloadable audio file."""

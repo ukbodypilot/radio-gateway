@@ -56,6 +56,7 @@ gateway_config.txt
 sdr_channels.json
 routing_config.json
 routing_config.json.bak*
+radio_scenes.json
 *.bak-*
 endpoints_state.json
 .transcribe_settings.json

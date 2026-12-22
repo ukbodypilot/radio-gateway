@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio desk</title>
+<link rel="stylesheet" href="/pages/common.css">
+<style>
+  /* Choices, not wiring: radio_desk.py turns each key into busses and wires. */
+  body { padding: var(--s-4); font-size: var(--f-md); }
+  main { max-width: 1180px; margin: auto; }
+  .panel { padding: var(--s-3); }
+  .headline { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; }
+  .headline > :first-child { margin: 0 auto 0 0; }
+  h1 { margin: 0; }
+  h2 { font-size: var(--f-lg); }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .desk .rb { font-size: var(--f-base); min-height: 40px; padding: 4px 12px; }
+  .rb[aria-pressed="true"] { background: var(--t-accent); border-color: var(--t-accent); color: #1f1504; font-weight: 600; }
+  .rb.rx[aria-pressed="true"] { background: var(--t-ok); border-color: var(--t-ok); color: #08210c; }
+  .rb.tx[aria-pressed="true"] { background: var(--t-err); border-color: var(--t-err); color: #1a0c0a; }
+  .rb.rx { min-width: 92px; }
+  .snd .rb:last-child { min-width: 74px; }
+  .row { display: grid; gap: var(--s-2) var(--s-4); align-items: center; padding: 10px 0; border-top: 1px solid var(--t-border);
+         grid-template-columns: minmax(140px, 1.2fr) minmax(80px, .7fr) auto auto auto; }
+  .row.talk { grid-template-columns: minmax(170px, .5fr) minmax(0, 2fr); }
+  .row > * { min-width: 0; }
+  .row.off { color: var(--t-text-dim); }
+  .name b { display: block; font-size: 18px; font-weight: 600; line-height: 1.2; }
+  .name span { color: var(--t-text-dim); font-size: var(--f-base); }
+  .name .f { font-family: var(--font-display); color: var(--t-accent); margin-right: 4px; }
+  .vu { height: 10px; background: var(--t-well); border: 1px solid var(--t-border); border-radius: 2px; padding: 2px; }
+  .vu i { display: block; height: 100%; width: 0; background: var(--t-ok); }
+  .more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: center;
+          background: var(--t-panel-hi); border-radius: var(--r-md); padding: var(--s-3); }
+  .more label { display: flex; align-items: center; gap: var(--s-2); }
+  .more input { width: 170px; height: 40px; }
+  .more output { min-width: 44px; }
+  .told { grid-column: 1 / -1; color: var(--t-text-dim); }
+  .told.bad { color: var(--t-warn); }
+  #sound { border-left: 3px solid var(--t-warn); }
+  #wires { margin: var(--s-2) 0 0; padding: 0; list-style: none; }
+  #wires li { padding: 3px 0; }
+  #wires b { color: var(--t-accent); font-weight: 400; padding: 0 6px; }
+  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 9; display: flex; gap: var(--s-3);
+           align-items: center; width: max-content; max-width: calc(100% - 24px); background: var(--t-panel-hi);
+           border: 1px solid var(--t-border-hi); border-radius: var(--r-md); padding: 8px 8px 8px 14px; box-shadow: 0 6px 24px #0008; }
+  #toast.bad { border-color: var(--t-err); }
+  [hidden] { display: none !important; }
+  @media (max-width: 1080px) {
+    .row { grid-template-columns: minmax(0, 1fr) minmax(70px, .6fr) auto; }
+    .row .goes, .row .snd { grid-column: 1 / -1; }
+  }
+  @media (max-width: 700px) {
+    body { padding: var(--s-2) var(--s-2) 70px; }
+    .row.talk { grid-template-columns: minmax(0, 1fr); }
+    .desk .rb { min-height: 44px; }
+  }
+</style>
+</head>
+<body>
+<main class="desk">
+  <div class="headline"><h1>Radio desk</h1><a href="/routing">Routing editor</a></div>
+
+  <section class="panel">
+    <div class="headline"><h2 id="scene-name">Scenes</h2>
+      <button class="rb" id="undo" data-a="undo">Undo</button>
+      <button class="rb" data-a="scene-new">Save as new scene</button></div>
+    <div class="keys" id="scenes" style="margin-top:8px"></div>
+  </section>
+
+  <section class="panel headline" id="sound" hidden><span>Sound is off in this browser.</span>
+    <button class="rb rb-primary" data-a="play">Play</button></section>
+
+  <section class="panel">
+    <div class="headline"><h2>What each radio does</h2><div class="keys" id="mode"></div></div>
+    <div id="radios" style="margin-top:8px"><p class="dim">Loading...</p></div>
+    <button class="rb" id="offs" data-a="offs" hidden></button>
+  </section>
+
+  <section class="panel">
+    <div class="headline"><h2>What goes on air</h2></div>
+    <p class="dim" style="margin:2px 0 8px">The radio you pick transmits whenever that source makes a sound.</p>
+    <div id="talkers"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Wiring made for you</h2>
+    <ul id="wires"></ul>
+  </section>
+</main>
+<div id="toast" role="status" hidden><span></span><button class="rb" data-a="undo">Undo</button></div>
+
+<script src="/pages/common.js"></script>
+<script>
+var S = null, _drawn = '', _open = null, _showOff = false, _busy = false, _dragging = false, _toastTimer = null;
+var _mix = localStorage.getItem('rg.desk.mix') === '1';
+var FILTERS = {hpf: 'High-pass', lpf: 'Low-pass', dfn: 'Denoise', agc: 'Auto level', comp: 'Compressor'};
+var PRESETS = ['Raw', 'Light', 'Clean'];
+function $(id) { return document.getElementById(id); }
+function esc(t) {
+  return String(t === null || t === undefined ? '' : t).replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
+}
+
+// ── server ───────────────────────────────────────────────────────────────
+function load() {
+  return getJson('/desk/state').then(function(d) { if (d.radios) { S = d; draw(); } });
+}
+// One change at a time: each is worked out from the state the last one left.
+function send(url, body) {
+  if (_busy) return Promise.resolve({ok: false});
+  _busy = true; document.body.style.cursor = 'progress';
+  return postJson(url, body).catch(function() { return {ok: false, error: 'No answer from the gateway'}; })
+    .then(function(d) {
+      if (!d.ok) toast(d.error || 'That did not work', false, true);
+      else if (d.warning) toast(d.warning, false, true);
+      else if (d.label) toast(d.label, d.undo);
+      return load().catch(function() {}).then(function() { return d; });
+    }).then(function(d) { _busy = false; document.body.style.cursor = ''; return d; });
+}
+function desk(body) { return send('/desk/cmd', body); }
+function toast(text, undo, bad) {
+  var t = $('toast');
+  t.firstElementChild.textContent = text;
+  t.lastElementChild.hidden = !undo;
+  t.className = bad ? 'bad' : '';
+  t.hidden = false;
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function() { t.hidden = true; }, bad ? 12000 : 6000);
+}
+
+// ── the header's PCM player (this page runs inside the shell) ────────────
+function shell() { try { return parent !== window && parent.startWS ? parent : null; } catch (e) { return null; } }
+function hearIt() {
+  var sh = shell();
+  if (!sh) return;
+  sh.clearPcmTaps();             // a header tap would hide every other source
+  if (!sh._wsPlaying) sh.startWS();
+}
+
+// ── drawing ──────────────────────────────────────────────────────────────
+function key(action, label, on, cls, attrs) {
+  return '<button class="rb ' + (cls || '') + '" data-a="' + esc(action) + '" aria-pressed="' + !!on + '" ' + (attrs || '') + '>' + esc(label) + '</button>';
+}
+function radioRow(r) {
+  var dead = r.mixed_on ? 'disabled' : '', id = r.id;
+  var h = '<div class="row' + (r.online ? '' : ' off') + '"><div class="name"><b>' + esc(r.name) + '</b>' +
+    (r.freq ? '<span class="f">' + esc(r.freq) + '</span>' : '') + '<span>' + esc([r.mode, r.note].filter(Boolean).join(' ')) + '</span></div>' +
+    '<div class="vu" role="img" aria-label="' + esc(r.name) + ' level"><i data-v="' + esc(id) + '"></i></div>' +
+    key('listen|' + id, r.listen ? 'Listening' : 'Listen', r.listen, 'rx', dead);
+  h += '<div class="keys goes">' + key('record|' + id, 'Record', r.record, '', dead) + S.outputs.filter(function(o) { return o.enabled || r.sinks.indexOf(o.id) >= 0; }).map(function(o) {
+    var on = r.sinks.indexOf(o.id) >= 0;
+    return key('sink|' + id + '|' + o.id, o.name, on, '', dead ||
+      (!on && o.from ? 'title="Moves it here from ' + esc(o.from) + '"' : ''));
+  }).join('') + '</div>';
+  h += '<div class="keys snd">' + PRESETS.map(function(p) { return key('sound|' + id + '|' + p, p, r.sound === p, '', dead); }).join('') +
+    '<button class="rb" data-a="more|' + esc(id) + '" aria-expanded="' + (_open === id) + '">' + (r.sound === 'Custom' ? 'Custom' : 'More') + '</button></div>';
+  if (_open === id)
+    h += '<div class="more"><label>Volume <input type="range" min="0" max="300" value="' + r.gain + '" data-g="' + esc(id) + '"><output>' + r.gain + '%</output></label><div class="keys">' +
+      Object.keys(FILTERS).map(function(f) { return key('filter|' + id + '|' + f, FILTERS[f], r.filters.indexOf(f) >= 0, '', dead); }).join('') + '</div>' +
+      key('mute|' + id, r.muted ? 'Muted' : 'Mute', r.muted) + '</div>';
+  if (r.muted && _open !== id) h += '<div class="told bad">Muted, so nothing from it is heard, recorded or sent. ' + key('mute|' + id, 'Unmute') + '</div>';
+  if (r.bus_muted) h += '<div class="told bad">Its bus is muted. ' + key('busmute|' + r.bus, 'Unmute') + '</div>';
+  if (r.mixed_on) h += '<div class="told">Mixed with other sources on the bus "' + esc(r.mixed_on) + '", so its keys are off here. Change it in the <a href="/routing">Routing editor</a>.</div>';
+  if (r.relays.length) h += '<div class="told bad">Relayed on air through ' + esc(r.relays.join(', ')) + '. Change it in the <a href="/routing">Routing editor</a>.</div>';
+  if (r.also.length) h += '<div class="told">Also goes to ' + esc(r.also.join(', ')) + '</div>';
+  return h + '</div>';
+}
+function talkerRow(t) {
+  return '<div class="row talk"><div class="name"><b>' + esc(t.name) + '</b><span>' + esc(t.muted ? 'Muted in the Routing editor' : t.sub) + '</span></div><div class="keys">' +
+    key('air|' + t.id + '|', 'Off', !t.targets.length) + S.targets.map(function(x) {
+      var on = t.targets.indexOf(x.sink) >= 0;
+      return key('air|' + t.id + '|' + x.sink, x.name, on, 'tx', !x.online && !on ? 'disabled title="Radio off"' : '');
+    }).join('') + '</div>' + (t.split ? '<div class="told">Its sources go to different radios. Picking one brings them together.</div>' : '') + '</div>';
+}
+function draw() {
+  var playing = !shell() || shell()._wsPlaying;
+  $('sound').hidden = playing || !S || !S.radios.some(function(r) { return r.listen; });
+  var now = JSON.stringify([S, _open, _showOff, _mix]);
+  if (!S || now === _drawn || _dragging) return;
+  _drawn = now;
+  var a = document.activeElement, focus = a && a.dataset && (a.dataset.a ? '[data-a="' : '[data-g="') + CSS.escape(a.dataset.a || a.dataset.g || '') + '"]';
+  $('scene-name').textContent = S.scene ? S.scene + (S.scene_changed ? ', changed' : '') : 'Scenes';
+  $('undo').disabled = !S.undo;
+  $('undo').title = S.undo || '';
+  $('scenes').innerHTML = S.scenes.map(function(n) { return key('scene|' + n, n, n === S.scene); }).join('') +
+    (S.scene ? (S.scene_changed ? key('scene-keep', 'Keep changes in ' + S.scene) : '') + '<button class="rb" data-a="scene-delete">Delete scene</button>' : '') ||
+    '<span class="dim">Set things up as you like them, then save that as a scene. One key brings it all back later.</span>';
+  $('mode').innerHTML = key('mode|0', 'Listen to one', !_mix) + key('mode|1', 'Mix several', _mix);
+  var off = S.radios.filter(function(r) { return !r.online; });
+  $('radios').innerHTML = S.radios.filter(function(r) { return r.online || _showOff; }).map(radioRow).join('') || '<p class="dim">No radio is connected.</p>';
+  $('offs').hidden = !off.length;
+  $('offs').textContent = (_showOff ? 'Hide ' : 'Show ') + off.length + (off.length === 1 ? ' radio that is off' : ' radios that are off');
+  $('talkers').innerHTML = S.talkers.map(talkerRow).join('') + (S.targets.length ?
+    '<div class="row talk"><div class="name"><b>Transmit mute</b><span>Lit means it can\'t transmit</span></div><div class="keys">' +
+    S.targets.map(function(x) { return key('txmute|' + x.sink, x.name, x.muted); }).join('') + '</div></div>' : '');
+  $('wires').innerHTML = S.wires.map(function(w) { return '<li>' + esc(w.from.join(' + ')) + '<b>&rarr;</b>' + esc(w.to.join(', ')) + '</li>'; }).join('') || '<li class="dim">Nothing connected</li>';
+  var f = focus && document.querySelector(focus);
+  if (f) f.focus({preventScroll: true});
+}
+
+// ── keys ─────────────────────────────────────────────────────────────────
+function radio(id) { return S.radios.filter(function(r) { return r.id === id; })[0]; }
+document.addEventListener('click', function(e) {
+  var b = e.target.closest('[data-a]');
+  if (!b) return;
+  var p = b.dataset.a.split('|'), a = p[0], id = p[1], v = p[2], r = S && radio(id);
+  if (a === 'play') { hearIt(); setTimeout(draw, 800); }
+  else if (a === 'offs') { _showOff = !_showOff; draw(); }
+  else if (a === 'more') { _open = _open === id ? null : id; draw(); }
+  else if (a === 'mode') {
+    _mix = id === '1';
+    localStorage.setItem('rg.desk.mix', _mix ? '1' : '0');
+    var on = S.radios.filter(function(x) { return x.listen && !x.mixed_on; });
+    if (!_mix && on.length > 1) desk({cmd: 'listen', radio: on[0].id, on: true, only: true}); else draw();
+  }
+  else if (a === 'listen') {
+    if (!r.listen) hearIt();       // in the click, or the browser blocks sound
+    desk({cmd: 'listen', radio: id, on: !r.listen, only: !_mix});
+  }
+  else if (a === 'record') desk({cmd: 'record', radio: id, on: !r.record});
+  else if (a === 'sink') desk({cmd: 'sink', radio: id, sink: v, on: r.sinks.indexOf(v) < 0});
+  else if (a === 'sound') desk({cmd: 'sound', radio: id, preset: v});
+  else if (a === 'filter') desk({cmd: 'filter', radio: id, filter: v, on: r.filters.indexOf(v) < 0});
+  else if (a === 'air') desk({cmd: 'air', talker: id, sink: v || null});
+  else if (a === 'mute' || a === 'txmute') send('/routing/cmd', {cmd: 'mute', id: id});
+  else if (a === 'busmute') send('/routing/cmd', {cmd: 'bus_mute', bus: id});
+  else if (a === 'undo') desk({cmd: 'undo'});
+  else if (a === 'scene') desk({cmd: 'scene', name: p.slice(1).join('|')});
+  else if (a === 'scene-keep') desk({cmd: 'scene_save', name: S.scene});
+  else if (a === 'scene-delete') { if (confirm('Delete the scene "' + S.scene + '"? What the radios do now stays as it is.')) desk({cmd: 'scene_delete', name: S.scene}); }
+  else if (a === 'scene-new') {
+    var n = (prompt('Name for this scene:') || '').trim();
+    if (n && (S.scenes.indexOf(n) < 0 || confirm('Replace the scene "' + n + '"?'))) desk({cmd: 'scene_save', name: n});
+  }
+});
+document.addEventListener('input', function(e) {
+  if (!e.target.dataset.g) return;
+  _dragging = true;
+  e.target.nextElementSibling.textContent = e.target.value + '%';
+});
+document.addEventListener('change', function(e) {
+  if (!e.target.dataset.g) return;
+  _dragging = false;
+  send('/routing/cmd', {cmd: 'gain', id: e.target.dataset.g, value: +e.target.value});
+});
+
+createPoller('/desk/state', 1000, function(d) { if (!_busy && d.radios) { S = d; draw(); } });
+createPoller('/routing/levels', 200, function(d) {
+  document.querySelectorAll('[data-v]').forEach(function(i) { i.style.width = Math.min(100, d[i.dataset.v] || 0) + '%'; });
+});
+</script>
+</body>
+</html>
