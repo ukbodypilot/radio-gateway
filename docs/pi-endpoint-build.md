@@ -154,6 +154,9 @@ This is done automatically in `remote_bt_proxy.py` AudioManager.connect() (sourc
 5. On the Pi: `sudo bluetoothctl trust 90:CE:B8:D6:55:0A`
 6. Restore noscan: `sudo hciconfig hci0 noscan`
 
+On a host with two Bluetooth adapters, tell the D75 endpoint which one to use by its address:
+`--plugin-config-json '{"adapter": "<address>"}'`. Without it, the kernel takes the first adapter that is up.
+
 ## Network Configuration
 
 - **WiFi**: Static IP 192.168.2.186 via `/etc/network/interfaces`

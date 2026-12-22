@@ -6,25 +6,29 @@ A full-stack Linux radio gateway that bridges analog and digital two-way radios 
 
 ## Screenshots
 
-| Dashboard | Routing | Transcription |
+| Dashboard | Radio desk | Routing editor |
 |:-:|:-:|:-:|
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Routing](docs/screenshots/routing.png) | ![Transcription](docs/screenshots/transcribe.png) |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Radio desk](docs/screenshots/desk.png) | ![Routing editor](docs/screenshots/routing.png) |
 
-| TH-9800 | TH-D75 | KV4P |
+| TH-9800 | KV4P | SDR |
 |:-:|:-:|:-:|
-| ![TH-9800](docs/screenshots/th9800.png) | ![TH-D75](docs/screenshots/thd75.png) | ![KV4P](docs/screenshots/kv4p.png) |
+| ![TH-9800](docs/screenshots/th9800.png) | ![KV4P](docs/screenshots/kv4p.png) | ![SDR](docs/screenshots/sdr.png) |
 
-| SDR | ADS-B | Packet Radio |
+| Loop recorder | Endpoints | Denoise |
 |:-:|:-:|:-:|
-| ![SDR](docs/screenshots/sdr.png) | ![ADS-B](docs/screenshots/adsb.png) | ![Packet](docs/screenshots/packet-status.png) |
+| ![Loop recorder](docs/screenshots/recorder.png) | ![Endpoints](docs/screenshots/endpoints.png) | ![Denoise](docs/screenshots/denoise.png) |
 
-More screenshots in `docs/screenshots/`.
+| Operate | TX Log |
+|:-:|:-:|
+| ![Operate](docs/screenshots/operate.png) | ![TX Log](docs/screenshots/txlog.png) |
+
+Taken from a running gateway on 2026-12-21. Private details are masked with gray boxes.
 
 ## What it does
 
 **Radio hardware** — TH-9800 (AIOC USB + CAT control), TH-D75 over Bluetooth, KV4P HT (SA818/DRA818), RSPduo SDR (single-tuner multi-channel *or* dual-tuner master/slave), plus any AIOC/CI-V-equipped radio as a remote endpoint via [Gateway Link](docs/gateway_link.md).
 
-**Audio routing v2.0** — bus-based mixer with a visual drag-and-drop editor at `/routing`. Four bus types (Listen / Solo / Duplex / Simplex Repeater), per-bus processing chain (HPF / LPF / **neural denoise** with DPDFNet 8 kHz / AGC / compressor), per-bus PCM + MP3 streaming; a bus needs no sink — one without shows as monitor/record only. Independent TX/RX muting per radio.
+**Audio routing** — the [Radio desk](docs/audio-routing.md#radio-desk) at `/desk` sets what each radio does (listen, record, transcribe, stream) and what goes on air, with undo and saved scenes. Behind it is a bus-based mixer with a visual drag-and-drop editor at `/routing`. Four bus types (Listen / Solo / Duplex / Simplex Repeater), per-bus processing chain (HPF / LPF / **neural denoise** with DPDFNet 8 kHz / AGC / compressor), per-bus PCM + MP3 streaming; a bus needs no sink — one without shows as monitor/record only. Independent TX/RX muting per radio.
 
 **Transcription** — distributed pool. NVIDIA Parakeet TDT 0.6B (int8 ONNX, CPU) by default, Moonshine v2 as the lighter option. Local engine or [remote workers](docs/transcription-pool.md) on other Linux boxes. Silero v5 VAD. Per-utterance frequency tagging and Mumble cross-posting and keyword email alerts.
 
@@ -48,6 +52,10 @@ More screenshots in `docs/screenshots/`.
 
 See [CHANGELOG.md](CHANGELOG.md) for the detailed release history. Highlights:
 
+- **v9.0.0** (2026-12-21) — Radio desk (`/desk`): pick what each radio does and what goes on air, and the busses are made for you, with undo and scenes. A routing change restarts only the busses it touches. TX mute now really stops link radios transmitting. Level meters update five times a second. The UV-32 pages are removed.
+- **v8.5.0** (2026-12-17) — IC-7100 hold-to-talk with a dead-man release: the endpoint unkeys by itself 2 s after the page stops answering.
+- **v8.4.0** (2026-12-16) — Transmit safety: an endpoint radio unkeys when its link drops, failed unkeys are retried, and manual PTT and busses no longer cut each other off. New Windows client, KV4P firmware 2.x support, a touchscreen panel for a Raspberry Pi, and a gateway restart takes about 20 s instead of 46.
+- **v8.3.0** (2026-12-03) — Remote MCP server for claude.ai connectors, extra web logins, optional no-login access from the home network, and short tunnel links in emails.
 - **v8.2.0** (2026-11-26) — Offload workers: run DP8 denoise per bus and Kokoro TTS on another box (self-registering, a late reply plays dry, never local), a new Audio → Denoise page to control every bus's denoise in one place, and an Offload Workers panel on the Endpoints page.
 - **v8.1.0** (2026-11-26) — One house style (`rig.css`) shared with tesla-tools, lan-inventory and Family Locator, plus an optional Apps menu (`APP_LINKS`) that opens your other apps inside the gateway; `/family/` proxy for Family Locator.
 - **v8.0.0** (2026-11-21) — New "rig front panel" web UI: amber seven-segment readouts, colour that means RX/TX/attention, a one-row header with collapsible meters, a live-first dashboard, LCD-style radio pages with a big PTT key, and plain labels throughout. Fixes a powered-off TH-D75 showing as connected and flashing red.
@@ -125,13 +133,15 @@ radio-gateway/
 ├── gateway_setup.py            phased initialization helpers
 ├── core/                       lifecycle, monitor loop, transmit loop, PTT, Mumble I/O, endpoint log store
 ├── hw_deps.py                  hardware-library check at startup (hidapi, pyaudio, pymumble) + pymumble SSL shims
-├── gateway_mcp.py              MCP server entry point (168 tools, stdio); tools in mcp_server/tools/
+├── gateway_mcp.py              MCP server entry point (175 tools, stdio); tools in mcp_server/tools/
 ├── web_server.py               HTTP/WS server + config UI
 ├── config_schema.py            every setting: default, type, and its place on the config form
 ├── config_format.py            gateway_config.txt value read/write rules (quoting, inline comments)
 ├── log_util.py                 log_exc(): rate-limited logging for caught-and-ignored exceptions
 ├── web_routes_*.py             per-domain handlers (get / stream / transcribe / radio / audio / text / system / manager / automation / loop / packet)
 ├── audio_bus.py, bus_manager.py        bus mixer (the BusManager tick thread does all audio work)
+├── radio_desk.py, routing_rules.py     Radio desk planner; the rules every routing change is checked against
+├── web/                        request handler, reverse proxy for other apps, routing + desk commands, certificates
 ├── sources/                    audio source/sink classes, one module per family (audio_sources.py re-exports them)
 ├── transcriber.py, transcribe_engine.py    ASR + pool dispatcher
 ├── manager_engine.py           Fleet Manager scheduler

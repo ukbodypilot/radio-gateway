@@ -97,7 +97,7 @@ Not a radio — a bridge into the AllStarLink network. `plugins/usrp.py` is an i
 Two radios in our fleet talk to the gateway over the [Gateway Link protocol](gateway_link.md):
 
 - **FTM-150** — runs on the `mx` machine (Intel Celeron). AIOC over USB locally; the link endpoint tunnels audio + PTT + status over TCP.
-- **IC-7100** — runs on a CM5 (when deployed). CI-V CAT + USB Audio Class 2 audio via a single USB connection; link endpoint plugin (`tools/ic7100_link_plugin.py`, one method per CI-V command) speaks the gateway link protocol. Web UI at `/ic7100`.
+- **IC-7100** — runs on the `mx` machine. CI-V CAT + USB Audio Class 2 audio via a single USB connection; link endpoint plugin (`tools/ic7100_link_plugin.py`, one method per CI-V command) speaks the gateway link protocol. Web UI at `/ic7100`.
 
 Every link endpoint's PTT goes through the gateway's transmit time-out
 (`PTT_TIMEOUT_SECONDS`), the same as the TH-9800.

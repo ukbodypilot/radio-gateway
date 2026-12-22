@@ -17,22 +17,27 @@ annunciator on the landing page so everything is visible at one glance.
 ```
 ┌ shell.html  (loaded at /) ─────────────────────────────────────────┐
 │ nav bar · identity plate · MP3/PCM players · web mic               │
-│ level-meter strip  (1 s /status poll drives VU bars)               │
+│ level-meter strip  (/routing/levels, 5 times a second)             │
 │ ┌ iframe name="content" ───────────────────────────────────────┐  │
 │ │ /dashboard              Overview  (default)                  │  │
 │ │ /dashboard/endpoints    Endpoints                            │  │
 │ │ /dashboard/services     Services                             │  │
 │ │ /dashboard/operate      Operate                              │  │
+│ │ /desk                   Radio desk                           │  │
 │ │ /routing /transcribe /radio ...   feature pages               │  │
 │ └───────────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **One `/status` poll.** The shell polls `/status` at 1 s for the meter
-  strip and **broadcasts each payload into the iframe** via `postMessage`
+- **One `/status` poll.** The shell polls `/status` at 1 s (it decides
+  which meters exist) and **broadcasts each payload into the iframe** via `postMessage`
   (`{type:'rg-status'}`, same-origin). Dashboard pages consume the broadcast
   through `createStatusPoller()` in `dash.js` and only fetch `/status`
   themselves when no broadcast has arrived for 5 s (page opened standalone).
+- **One level feed.** The shell reads `/routing/levels` five times a second to
+  move the meter strip and broadcasts it too (`{type:'rg-levels'}`), so the
+  Radio desk's meters move in step with the strip. The desk polls for itself
+  only when no broadcast has arrived for 2 s.
 - **Live nav.** The Radios menu is derived from `/status` enable flags and
   `/usrp/nodes` — entries appear when their subsystem reports enabled and
   stay for the session (sticky, so an endpoint reboot doesn't flicker the
@@ -61,10 +66,15 @@ Every request goes through `GatewayRequestHandler._check_access`
    endpoint itself. See [gateway_link.md](gateway_link.md#authentication).
    `/metrics` is open to clients on the gateway itself (Prometheus scrapes
    it without credentials), but not through the tunnel.
-3. **HTTP Basic auth** with `WEB_CONFIG_USERNAME` / `WEB_CONFIG_PASSWORD`.
+3. **Home network, if you allow it.** With `WEB_LAN_NO_LOGIN = true`, a client
+   whose own socket address is on the home network (or Tailscale) needs no
+   login. Tunnel visitors arrive from `127.0.0.1`, so they never qualify. Off
+   by default: anyone on your Wi-Fi could then key the radios.
+4. **HTTP Basic auth** with `WEB_CONFIG_USERNAME` / `WEB_CONFIG_PASSWORD`,
+   plus any `WEB_EXTRA_USERS` (`tools/web_user.py add <name>`; hashes only).
    The default login is `user` / `user`, and a blank value in the file keeps
    the default, so there is always a login. Change it.
-4. (Defence in depth: if the password were ever empty, requests through the
+5. (Defence in depth: if the password were ever empty, requests through the
    Cloudflare tunnel, which carry `Cf-Ray`/`Cf-Connecting-Ip`, would get a
    403 except the endpoint routes and `/ws/link`, unless
    `WEB_TUNNEL_ALLOW_NO_PASSWORD = true`.)
@@ -185,6 +195,7 @@ connect to `/ws_monitor` any more.
 | File | What |
 |------|------|
 | `web_pages/shell.html` | Shell: nav, players, meter strip, status broadcast |
+| `web_pages/desk.html` | Radio desk (planner in `radio_desk.py`, commands in `web/desk_cmds.py`) |
 | `web_pages/dashboard.html` | Overview + annunciator |
 | `web_pages/dash_endpoints.html` | Endpoint + transcribe worker cards |
 | `web_pages/dash_services.html` | Service panels |
@@ -193,6 +204,7 @@ connect to `/ws_monitor` any more.
 | `web_pages/common.css`, `common.js` | Theme tokens, VU engine, st* builders |
 | `web_server.py` | Server start-up, HTTPS, MP3 stream encoder, config page + `_save_config` |
 | `web/handler.py` | Request handler: `_STATIC_PAGES`, dispatch tables, auth |
+| `web/proxy.py` | The one reverse proxy behind `/family/`, `/tesla/`, `/ring/`, `/grafana/`, `/prometheus/`, `/pat/`, `/adsb/` |
 | `web/certs.py` | Self-signed / Let's Encrypt certificates and renewal |
 | `web_routes_stream.py` | WebSocket handlers (audio, mic, monitor, `/ws/link` bridge) |
 | `gateway_link.py` | The shared WebSocket codec (`ws_encode`, `ws_read_frame`, `ws_read_message`) |

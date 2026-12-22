@@ -53,11 +53,11 @@ The installer copies the example to `gateway_config.txt` if one doesn't exist. T
 | `[transcription]` | Transcription engine, pool and log — mostly file-only keys, see below |
 | `[echolink]` | EchoLink integration (legacy, TheLinkBox) |
 | `[allstar]` | AllStarLink bridge via USRP — `ENABLE_USRP`, `USRP_REMOTE_HOST/PORT`, `USRP_LISTEN_PORT`, `USRP_NODE`, `USRP_AMI_*` (see [allstar_bridge.md](allstar_bridge.md)) |
-| `[relay]` | USB relay control (radio power, antenna switches) |
+| `[relay]` | Relay control (radio power, charger). The charger relay is a GPIO pin (`RELAY_CHARGER_CONTROL = gpio`, `CHARGER_RELAY_GPIO`) or a USB serial relay (`serial`, `RELAY_CHARGER_DEVICE`) |
 | `[smart]` | AI-generated smart announcements |
 | `[email]` | Gmail SMTP alerting — `ENABLE_EMAIL`, `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD`, `EMAIL_RECIPIENT`, `EMAIL_ON_STARTUP`, `ENABLE_ALERT_ENGINE` (raw Prometheus-threshold alerts; off by default) |
 | `[manager]` | Fleet Manager runs — `MANAGER_CLAUDE_BIN`, `MANAGER_CLAUDE_MODEL`, `MANAGER_MAX_TURNS` |
-| `[web]` | Web UI port, theme, auth, `WEB_CONFIG_HTTPS` (`false` / `self-signed` / `letsencrypt`, the last uses `DDNS_HOSTNAME`), Cloudflare tunnel |
+| `[web]` | Web UI port, theme, auth, extra logins (`WEB_EXTRA_USERS`, edited by `tools/web_user.py`), `WEB_LAN_NO_LOGIN`, `WEB_CONFIG_HTTPS` (`false` / `self-signed` / `letsencrypt`, the last uses `DDNS_HOSTNAME`), Cloudflare tunnel |
 | `[ddns]` | DDNS updater (No-IP, Dynu) |
 | `[cat]` | TH-9800 CAT control startup commands |
 | `[mumble-server-1]` / `[mumble-server-2]` | Optional local Mumble server instances |

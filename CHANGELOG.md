@@ -2,9 +2,12 @@
 
 All notable changes to Radio Gateway.
 
-## [Unreleased]
+## [9.0.0] -- 2026-12-21
 
-> Python changes need a gateway restart. The page fixes are live as soon as the files are pulled.
+> **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves.
+> - The UV-32 pages are gone (the reason for the major version). Use wavexradio.com's flasher and channel editor.
+> - `RELAY_CHARGER_CONTROL` is now honoured and defaults to `gpio`: set it to `serial` if your charger relay is serial.
+> - A TX mute set on a link radio now takes effect. If a radio stops transmitting, check its TX mute.
 
 - **Radio desk page** (Audio menu, `/desk`): pick what each radio does (listen, record, transcribe, Broadcastify, sound
   preset) and which radio each talker goes out on. The busses and wires are made behind it (`radio_desk.py`). Has undo
@@ -46,6 +49,8 @@ All notable changes to Radio Gateway.
 - Loop recorder: a failed or timed-out export no longer leaves its temp file in `/tmp` (RAM).
 - Eleven config keys the code read but no schema declared (`PACKET_TXDELAY`, `TTS_PTT_SETTLE_MS`, ...) are now in
   `config_schema.py` and documented in `examples/gateway_config.txt`. Defaults unchanged.
+- **Docs:** new screenshots of the current pages (the old ones dated from April), and the web UI, plugin and config pages
+  brought up to date.
 - `tests/test_web_users.py` skips the home-network check on a machine whose address isn't private, as cloud
   sandboxes have. New tests: `test_web_proxy`, `test_page_script_deps`, `test_loop_export_cleanup`,
   `test_th9800_relay_config`.
