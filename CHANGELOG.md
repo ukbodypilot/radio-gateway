@@ -2,6 +2,11 @@
 
 All notable changes to Radio Gateway.
 
+## [Unreleased]
+
+- **Pi panel: the level bars match the web page's level strip.** Receive and transmit each have their own half of the
+  bar, with the same colour zones, peak mark and motion.
+
 ## [9.0.0] -- 2026-12-21
 
 > **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves.

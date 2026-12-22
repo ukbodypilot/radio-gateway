@@ -39,7 +39,11 @@ DIM_LEVELS = (25, 35, 50, 65, 80, 100)   # the lowest is still readable
 HOLD_MS = 600
 LEVELS_MS = 50     # the gateway's levels change once per 50 ms audio tick; faster shows nothing new
 METER_MS = 33      # the bars are drawn more often than that, so that they fall smoothly
-FALL_S = 0.25      # time constant of the fall; a rise is shown at once
+# The meters look and move like the web page's level strip (web_pages/shell.html); keep the two alike.
+RISE_S, FALL_S = 0.021, 0.23       # time constants, from its 0.55 and 0.07 per 60 Hz frame
+PEAK_HOLD_S, PEAK_FALL = 1.5, 48   # the peak mark waits, then drops this many percent a second
+METER_W = 123
+ZONES = ((0, 70, OK), (70, 95, WARN), (95, 100, ERR))   # receive colours along the bar
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_FILES = [os.path.join(HERE, name) for name in ('rgpanel.py', 'listen.py')]
 STATUS_FILE = '/tmp/rgpanel.status.json'      # read by display_link_plugin.py
@@ -82,9 +86,59 @@ def poller(interval, key, fn):
         time.sleep(max(interval / 4, interval - (time.monotonic() - started)))
 
 
-def fall(shown, level, dt):
-    """Bar position dt seconds after 'shown': straight up, gently down."""
-    return level if level >= shown else level + (shown - level) * math.exp(-dt / FALL_S)
+def glide(shown, level, dt):
+    """Bar position dt seconds after 'shown': quickly up, gently down."""
+    if abs(level - shown) < 0.05:
+        return level
+    return level + (shown - level) * math.exp(-dt / (RISE_S if level > shown else FALL_S))
+
+
+def blend(colour, back, amount):
+    """'colour' at this opacity over 'back' (a canvas has no transparency)."""
+    return '#' + ''.join('%02x' % round(int(colour[i:i + 2], 16) * amount + int(back[i:i + 2], 16) * (1 - amount))
+                         for i in (1, 3, 5))
+
+
+class Lane:
+    """One half of a level meter: a bar and its peak mark. zones = (from %, to %, colour)."""
+
+    def __init__(self, canvas, x, top, bottom, zones):
+        self.c, self.x, self.top, self.bottom = canvas, x, top, bottom
+        self.parts = [(a, b, canvas.create_rectangle(0, 0, 0, 0, fill=colour, width=0, state='hidden'))
+                      for a, b, colour in zones]
+        self.level = self.peak = self.peaked = 0
+        self.drawn = {}
+
+    def add_mark(self):
+        """Made after the zone lines, so that it is drawn over them."""
+        self.mark = self.c.create_rectangle(0, 0, 0, 0, fill=blend(TEXT, WELL, 0.85), width=0, state='hidden')
+
+    def place(self, item, left, right):
+        """Draw item between these pixels (hidden if empty), only if that is a change."""
+        want = (left, right) if right > left else None
+        if self.drawn.get(item) != want:
+            self.drawn[item] = want
+            if want:
+                self.c.coords(item, self.x + left, self.top, self.x + right, self.bottom)
+            self.c.itemconfig(item, state='normal' if want else 'hidden')
+
+    def move(self, level, dt, now):
+        self.level = glide(self.level, level, dt)
+        if self.level >= self.peak:
+            self.peak, self.peaked = self.level, now
+        elif now - self.peaked > PEAK_HOLD_S:
+            self.peak = max(self.level, self.peak - PEAK_FALL * dt)
+        end = round(METER_W * self.level / 100)
+        for a, b, item in self.parts:
+            self.place(item, round(METER_W * a / 100), min(end, round(METER_W * b / 100)))
+        at = min(round(METER_W * self.peak / 100), METER_W - 1)
+        clear = self.peak > 2 and self.peak - self.level > 1.5    # not on the bar's own edge
+        self.place(self.mark, at - 1, at + 1 if clear else at - 1)
+
+    def clear(self):
+        self.level = self.peak = 0
+        for item in [p[2] for p in self.parts] + [self.mark]:
+            self.place(item, 0, 0)
 
 
 def read_text(path):
@@ -364,8 +418,6 @@ class Panel:
 
         self.rows = []
         self.covered = set()              # channels showing a word instead of a level
-        self.drawn = {}                   # bar item -> the (width, colour) it has now
-        self.shown = {}                   # bar item -> (level on screen, keyed)
         self.metered = time.monotonic()
         for i, (label, *_) in enumerate(CHANNELS):
             x, y = 6 + (i % 2) * 237, 40 + (i // 2) * 42
@@ -373,10 +425,17 @@ class Panel:
             led = c.create_oval(x + 8, y + 14, x + 19, y + 25, fill=MUTE, width=0)
             name = c.create_text(x + 26, y + 19, text=label, anchor='w', fill=TEXT,
                                  font=self.font(17, True))
-            c.create_rectangle(x + 100, y + 9, x + 223, y + 29, fill=WELL, width=0)
-            bar = c.create_rectangle(x + 100, y + 9, x + 100, y + 29, fill=OK, width=0)
-            note = c.create_text(x + 161, y + 19, fill=MUTE, font=self.font(15))
-            self.rows.append((x, y, box, led, name, bar, note))
+            left, right = x + 100, x + 100 + METER_W
+            c.create_rectangle(left - 1, y + 9, right, y + 29, fill=WELL, outline='#0b0c0d')
+            lanes = (Lane(c, left, y + 10, y + 19, ZONES),               # receive on top
+                     Lane(c, left, y + 20, y + 29, ((0, 100, ERR),)))    # transmit below
+            for percent, colour, amount in ((70, WARN, 0.35), (95, ERR, 0.5)):
+                at = left + round(METER_W * percent / 100)
+                c.create_rectangle(at, y + 10, at + 1, y + 29, fill=blend(colour, WELL, amount), width=0)
+            for lane in lanes:
+                lane.add_mark()
+            note = c.create_text(x + 143, y + 19, fill=MUTE, font=self.font(15))
+            self.rows.append((box, led, name, lanes, note))
 
         # brightness on the outside, volume inside, the readout in the middle
         for x, step, sign in ((6, -1, '\u2212'), (424, 1, '+')):
@@ -576,21 +635,12 @@ class Panel:
         dt, self.metered = now - self.metered, now
         with lock:
             levels = state['levels']
-        for (_, lid, tx, _), (x, y, _, _, _, bar, _) in zip(CHANNELS, self.rows):
-            keyed = self.is_keyed(levels, lid, tx)
-            level = min(max(levels.get(tx if keyed else lid, 0) or 0, 0), 100)
-            before, was_keyed = self.shown.get(bar, (0, keyed))
-            if lid in self.covered:
-                level = 0
-            elif keyed == was_keyed:          # RX and TX levels do not blend into each other
-                level = fall(before, level, dt)
-            self.shown[bar] = (level, keyed)
-            width = round(123 * level / 100)
-            want = (width, ERR if keyed else OK)
-            if self.drawn.get(bar) != want:
-                self.drawn[bar] = want
-                self.c.coords(bar, x + 100, y + 9, x + 100 + width, y + 29)
-                self.c.itemconfig(bar, fill=want[1])
+        for (_, lid, tx, _), (_, _, _, lanes, _) in zip(CHANNELS, self.rows):
+            for lane, key in zip(lanes, (lid, tx)):
+                if lid in self.covered:
+                    lane.clear()
+                else:
+                    lane.move(min(max(levels.get(key, 0) or 0, 0), 100), dt, now)
         self.root.after(METER_MS, self.meters)
 
     def tick(self):
@@ -607,7 +657,7 @@ class Panel:
         endpoints = {e.get('source_id'): e for e in status.get('link_endpoints', [])}
         any_tx = bool(status.get('ptt_active')) and have_status
 
-        for (label, lid, tx, ep), (_, _, box, led, name, _, note) in zip(CHANNELS, self.rows):
+        for (label, lid, tx, ep), (box, led, name, _, note) in zip(CHANNELS, self.rows):
             keyed = self.is_keyed(levels, lid, tx)
             any_tx = any_tx or keyed
             text = ''
