@@ -58,7 +58,7 @@ function createPoller(url, intervalMs, callback, opts) {
   var timer = null;
 
   function poll() {
-    if (busy) return;
+    if (busy || (opts.skip && opts.skip())) return;
     busy = true;
     var ac = new AbortController();
     var to = setTimeout(function() { ac.abort(); }, timeoutMs);

@@ -288,9 +288,15 @@ document.addEventListener('change', function(e) {
 });
 
 createPoller('/desk/state', 1000, function(d) { if (!_busy && d.radios) { S = d; draw(); } });
-createPoller('/routing/levels', 200, function(d) {
-  for (var id in _lv) _lv[id].to = Math.min(Math.max(d[id] || 0, 0), 100);
+// The shell shares each reading its own strip uses, so both move together. Poll only when it doesn't (page open by itself).
+var _sharedAt = 0;
+function setLevels(d) { for (var id in _lv) _lv[id].to = Math.min(Math.max(d[id] || 0, 0), 100); }
+window.addEventListener('message', function(e) {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'rg-levels') return;
+  _sharedAt = Date.now();
+  setLevels(e.data.levels);
 });
+createPoller('/routing/levels', 200, setLevels, {skip: function() { return Date.now() - _sharedAt < 2000; }});
 </script>
 </body>
 </html>

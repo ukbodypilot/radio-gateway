@@ -1048,7 +1048,8 @@ function micTeardown() {
 // Semantic bar classes: sb-in (receive), sb-out (transmit), sb-loc (local output).
 // Ducked overrides to amber — identity comes from the text label, not hue.
 // In-place DOM updates (keyed by label).
-// Polls arrive at 1 Hz. To avoid jerky steps the displayed value is
+// /status (1 Hz) decides which bars exist; /routing/levels (5 Hz) moves them.
+// To avoid jerky steps the displayed value is
 // decoupled from the polled value: poll updates a target, a rAF loop
 // interpolates the current value toward it at 60 fps with asymmetric
 // attack/decay (punchy rise, gentle fall) — same physics as RG.vu but
@@ -1057,6 +1058,13 @@ var _sbRows = {};       // key -> {row, bar, mute}
 var _sbTarget = {};     // key -> target % (from poll)
 var _sbCurrent = {};    // key -> currently displayed %
 var _sbOrder = [];      // last-seen order of keys so re-orderings are reflected
+// The fast levels, by routing id. A bar given an id follows them; /status is the
+// fallback when it has no id or the feed has stopped.
+var _levels = {}, _levelsAt = 0;
+function _level(id, slow) {
+  var v = id && Date.now() - _levelsAt < 2000 && id in _levels ? _levels[id] : slow;
+  return Math.min(Math.max(v || 0, 0), 100);
+}
 function _sbEnsure(key, label) {
   var r = _sbRows[key];
   if (r) return r;
@@ -1068,11 +1076,12 @@ function _sbEnsure(key, label) {
   _sbRows[key] = r;
   return r;
 }
-function _sbUpdate(key, label, raw, cls, ducked, muted) {
+function _sbUpdate(key, label, raw, cls, ducked, muted, id) {
   var r = _sbEnsure(key, label);
   // Poll just updates the target. The rAF tick below does the actual
   // motion at 60 fps — no CSS transition needed.
-  _sbTarget[key] = Math.min(Math.max(raw || 0, 0), 100);
+  r.id = id;
+  _sbTarget[key] = _level(id, raw);
   if (r.bar.dataset.cls !== cls || r.bar.dataset.ducked !== String(!!ducked)) {
     r.bar.className = 'sb-bar ' + (ducked ? 'sb-ducked-bar' : cls);
     // Peak tick sits in the same lane as its bar (receive = top, others = bottom).
@@ -1103,13 +1112,14 @@ function _sbEnsureDual(key, label) {
   _sbDualRows[key] = r;
   return r;
 }
-function _sbUpdateDual(key, label, rxRaw, txRaw, muted) {
+function _sbUpdateDual(key, label, rxRaw, txRaw, muted, rxId, txId) {
   var r = _sbEnsureDual(key, label);
   // Poll updates targets only; rAF tick handles motion.
   _sbDualTarget[key] = {
-    rx: Math.min(Math.max(rxRaw || 0, 0), 100),
-    tx: Math.min(Math.max(txRaw || 0, 0), 100),
+    rx: _level(rxId, rxRaw),
+    tx: _level(txId, txRaw),
   };
+  r.rxId = rxId; r.txId = txId;
   if (r.rxBar.style.transition !== 'none') {
     r.rxBar.style.transition = 'none';
     r.txBar.style.transition = 'none';
@@ -1164,6 +1174,18 @@ function _sbUpdateDual(key, label, rxRaw, txRaw, muted) {
   }
   requestAnimationFrame(tick);
 })();
+createPoller('/routing/levels', 200, function(d) {
+  // Hand the same reading to the page below, so its meters move with these
+  // and it doesn't poll as well (desk.html listens).
+  var fr = document.getElementById('shell-frame'), k, r;
+  try { fr.contentWindow.postMessage({type: 'rg-levels', levels: d}, location.origin); } catch(e) {}
+  _levels = d; _levelsAt = Date.now();
+  for (k in _sbRows) _sbTarget[k] = _level(_sbRows[k].id, _sbTarget[k]);
+  for (k in _sbDualRows) {
+    r = _sbDualRows[k];
+    _sbDualTarget[k] = {rx: _level(r.rxId, _sbDualTarget[k].rx), tx: _level(r.txId, _sbDualTarget[k].tx)};
+  }
+});
 createPoller('/status', 1000, function(s) {
     // Broadcast the payload into the content iframe so dash pages don't
     // run their own /status poll on top of this one (dash.js listens and
@@ -1177,27 +1199,27 @@ createPoller('/status', 1000, function(s) {
     updateNavFromStatus(s);
     _sbOrder = [];
     // Dual-lane bars: each full-duplex radio gets its own RX+TX compound bar.
-    _sbUpdateDual('aioc', 'AIOC', s.radio_rx, s.radio_tx, false);
+    _sbUpdateDual('aioc', 'AIOC', s.radio_rx, s.radio_tx, false, 'aioc', 'aioc_tx');
     // AllStar (USRP) — one bar per instance; label = ASL + node number
-    if(s.usrp_enabled) _sbUpdateDual('usrp', 'ASL1', s.usrp_level, s.usrp_tx_level, false);
-    if(s.usrp2_enabled) _sbUpdateDual('usrp2', 'ASL2', s.usrp2_level, s.usrp2_tx_level, false);
+    if(s.usrp_enabled) _sbUpdateDual('usrp', 'ASL1', s.usrp_level, s.usrp_tx_level, false, 'usrp', 'usrp_tx');
+    if(s.usrp2_enabled) _sbUpdateDual('usrp2', 'ASL2', s.usrp2_level, s.usrp2_tx_level, false, 'usrp2', 'usrp2_tx');
     // KV4P used to render a bare 'KV4P' bar here from the legacy
     // aggregate status keys (kv4p_enabled / kv4p_level / kv4p_tx_level /
     // kv4p_muted). Since kv4p moved to a link endpoint per [kv4p.*]
     // section, the per-endpoint loop below already renders 'kv4p-v' /
     // 'kv4p-u' bars — keeping the legacy one made a duplicate row.
     // Single-lane bars for RX-only sources and output sinks.
-    if(s.sdr1_enabled) _sbUpdate('sdr1', 'SDR1', s.sdr1_level, 'sb-in', s.sdr1_ducked, false);
-    if(s.sdr2_enabled) _sbUpdate('sdr2', 'SDR2', s.sdr2_level, 'sb-in', s.sdr2_ducked, false);
-    if(s.remote_enabled) _sbUpdate('remote', s.remote_mode, s.remote_level, 'sb-in', s.remote_mode==='CL'&&s.cl_ducked, false);
-    if(s.announce_enabled) _sbUpdate('an', 'AN', s.an_level, 'sb-out', false, false);
-    if(s.speaker_enabled)  _sbUpdate('sp', 'SP', s.speaker_level, 'sb-loc', false, false);
-    if(s.monitor_enabled)  _sbUpdate('mon', 'MON', s.monitor_level, 'sb-in', false, false);
+    if(s.sdr1_enabled) _sbUpdate('sdr1', 'SDR1', s.sdr1_level, 'sb-in', s.sdr1_ducked, false, 'sdr1');
+    if(s.sdr2_enabled) _sbUpdate('sdr2', 'SDR2', s.sdr2_level, 'sb-in', s.sdr2_ducked, false, 'sdr2');
+    if(s.remote_enabled) _sbUpdate('remote', s.remote_mode, s.remote_level, 'sb-in', s.remote_mode==='CL'&&s.cl_ducked, false, s.remote_mode==='CL' ? 'remote_audio' : '');
+    if(s.announce_enabled) _sbUpdate('an', 'AN', s.an_level, 'sb-out', false, false, 'announce');
+    if(s.speaker_enabled)  _sbUpdate('sp', 'SP', s.speaker_level, 'sb-loc', false, false, 'speaker');
+    if(s.monitor_enabled)  _sbUpdate('mon', 'MON', s.monitor_level, 'sb-in', false, false, 'monitor');
     // Link endpoints (incl. D75) get dual bars — tx_level is already in the status payload.
     if(s.link_enabled && s.link_endpoints) {
       for(var i=0; i<s.link_endpoints.length; i++) {
         var le = s.link_endpoints[i];
-        _sbUpdateDual('link_'+le.name, le.name, le.level, le.tx_level, le.rx_muted);
+        _sbUpdateDual('link_'+le.name, le.name, le.level, le.tx_level, le.rx_muted, le.source_id, le.sink_id);
       }
     }
     // Reconcile: remove rows no longer present, append/reorder the rest.
