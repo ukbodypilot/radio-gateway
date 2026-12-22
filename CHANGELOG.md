@@ -2,11 +2,6 @@
 
 All notable changes to Radio Gateway.
 
-## [Unreleased]
-
-- **Pi panel: the level bars match the web page's level strip.** Receive and transmit each have their own half of the
-  bar, with the same colour zones, peak mark and motion.
-
 ## [9.0.0] -- 2026-12-21
 
 > **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves.
@@ -20,6 +15,8 @@ All notable changes to Radio Gateway.
   Its meters look and move like the level strip at the top, with a transmit lane.
 - **The level strip updates five times a second** (was once), and shares each reading with the Radio desk page, so the
   two sets of meters move together.
+- **Pi panel: the level bars match the web page's level strip.** Receive and transmit each have their own half of the
+  bar, with the same colour zones, peak mark and motion.
 - **TX mute stops link radios transmitting.** On the Routing page the TX mute of a KV4P, IC-7100, Pi4B or D75 set a flag
   nothing read, so the radio still keyed and sent audio, and the key showed the RX mute instead. A muted radio is now
   never keyed on any bus, muting in mid-over unkeys it, and the setting is the one the Endpoints page uses.
