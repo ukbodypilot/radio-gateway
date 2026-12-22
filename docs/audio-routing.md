@@ -28,6 +28,10 @@ Pre-v2 the gateway had a hand-written routing matrix in `gateway_core.py`. Addin
 
 **Show unused (N)** in the toolbar folds away sources and sinks with no wires (remembered per browser).
 
+**Save** sends every wire on the page. If the wires were changed elsewhere since the page loaded them (the Radio desk,
+another tab, MCP), the gateway refuses and the page offers to reload. Each save carries the wires it started from as
+`base`; `save_all` without it is refused too.
+
 **Wires** animate while what feeds them has level, and get thicker with that level.
 
 **A bus needs no sink.** A bus with no sink still runs, shows its level, loop-records (`R`) and streams (`P` web listen, `M` MP3). That is a normal end state, so the page shows it on the bus itself:

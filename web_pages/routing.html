@@ -1005,12 +1005,18 @@ container.addEventListener('contextmenu', function(e) {
   }
 });
 
+// The saved wires this page is working from. Sent with Save, so the gateway can
+// refuse when they were changed elsewhere (the Radio desk, another tab).
+var _baseWires = null;
+
 // Load routing state and populate nodes
 function loadRouting(wires, layout) {
   fetch('/routing/status')
     .then(function(r) { return r.json(); })
     .then(function(d) {
       _state = d;
+      // With unsaved wires kept, they still build on what was loaded before.
+      if (!wires) _baseWires = d.connections || [];
       if (wires) {
         _state.connections = wires;
         _state.layout = layout;
@@ -1271,9 +1277,15 @@ function saveRouting() {
     if (src) busUpdates[bus].sources.push(c.from);
     else busUpdates[bus].sinks.push(c.to);
   }
-  routingCmd({cmd: 'save_all', connections: connections, bus_updates: busUpdates,
+  routingCmd({cmd: 'save_all', connections: connections, bus_updates: busUpdates, base: _baseWires,
               layout: editor.export()}).then(function(d) {
-    if (d.ok) { setDirty(false); setStatus(d.warning ? 'Saved, but: ' + d.warning : 'Saved!'); }
+    if (d.ok) { _baseWires = connections; setDirty(false); setStatus(d.warning ? 'Saved, but: ' + d.warning : 'Saved!'); }
+    else if (d.stale) {
+      setStatus('Not saved: ' + d.error + '. Reload the page to go on.');
+      if (confirm('Not saved: ' + d.error + '.\n\nReload it now? '
+                  + (_dirty ? 'The wires you changed here and did not save will be lost. ' : '')
+                  + 'Cancel leaves this page as it is.')) loadRouting();
+    }
     else setStatus('Save error: ' + (d.error || 'unknown'));
   });
 }
@@ -1383,6 +1395,9 @@ editor.on('nodeRemoved', function(nodeId) {
   var ourId = reverseMap[nodeId];
   if (ourId && ourId.startsWith('bus-')) {
     var busId = ourId.substring(4);
+    _baseWires = (_baseWires || []).filter(function(c) {
+      return (c.type === 'source-bus' ? c.to : c.from) !== busId;
+    });
     fetch('/routing/cmd', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},

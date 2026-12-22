@@ -65,6 +65,38 @@ web._handle_routing_cmd({'cmd': 'delete_bus', 'id': 'sdr1'})
 check('deleting bus sdr1 keeps source sdr1 wired to another bus',
       {'type': 'source-bus', 'from': 'sdr1', 'to': 'mix'} in web._load_routing_config()[1])
 
+# ── saving the whole graph ─────────────────────────────────────────────────
+def save(wires, base):
+    ups = {}
+    for c in wires:
+        src = c['type'] == 'source-bus'
+        ups.setdefault(c['to'] if src else c['from'], {'sources': [], 'sinks': []})[
+            'sources' if src else 'sinks'].append(c['from'] if src else c['to'])
+    return web._handle_routing_cmd({'cmd': 'save_all', 'connections': wires, 'bus_updates': ups, 'base': base})
+
+
+def wires_now():
+    return web._load_routing_config()[1]
+
+
+old = wires_now()
+extra = {'type': 'source-bus', 'from': 'playback', 'to': 'mix'}
+web._handle_routing_cmd({'cmd': 'connect', 'source': 'netplayer', 'bus': 'mix'})
+now = wires_now()
+r = save(old + [extra], old)
+check('a page older than the last change may not save', not r['ok'] and r.get('stale') and wires_now() == now, r)
+r = save(now + [extra], None)
+check('nor one that does not say what it started from', r.get('stale') and wires_now() == now, r)
+r = save(now + [{'type': 'source-bus', 'from': 'playback', 'to': 'gone'}], now)
+check('nor one with wires to a deleted bus', r.get('stale') and wires_now() == now, r)
+r = save(now + [extra], now[::-1] + [{'type': 'bus-sink', 'from': 'mix', 'to': 'nul'}])
+check('an up-to-date page saves; order and retired sinks do not matter',
+      r == {'ok': True} and wires_now() == now + [extra], r)
+web._handle_routing_cmd({'cmd': 'toggle_proc', 'bus': 'mix', 'filter': 'agc'})
+r = save(now, now + [extra])
+check('changes that are not wires do not block a save, and are kept',
+      r['ok'] and next(b for b in web._load_routing_config()[0] if b['id'] == 'mix')['processing']['agc'], r)
+
 # ── the primary listen bus still takes the full reload ─────────────────────
 n = bm.reloads
 web._handle_routing_cmd({'cmd': 'add_bus', 'name': 'main', 'type': 'listen'})

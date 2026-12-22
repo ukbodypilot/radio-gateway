@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **An out-of-date Routing page can't undo newer changes.** Saving in a tab left open used to put back every wire as that
+  tab last saw it, losing changes made since on the Radio desk. The gateway now refuses, and the page offers to reload.
+  Needs a gateway restart.
+- **Menu: Routing is now "Routing editor (advanced)"**, under the Radio desk, which is the everyday page.
 - **Overview: the Activity panel's audio bars are grey**, like the connection bars under them. In green they looked like
   level meters.
 

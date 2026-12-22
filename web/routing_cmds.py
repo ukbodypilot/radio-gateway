@@ -127,10 +127,23 @@ class _RoutingCmdsMixin:
         self._save_routing_config(busses, connections)
         return self._reload_routing()
 
+    @staticmethod
+    def _wires(connections):
+        return {(c['type'], c['from'], c['to']) for c in strip_retired_sinks(connections)}
+
     def _routing_cmd_save_all(self, data, busses, connections):
         """Wholesale save from Drawflow — replace connections, update bus
         sources/sinks, reload bus manager, reset stale sink levels."""
         new_connections = strip_retired_sinks(data.get('connections', []))
+        # The page sends every wire as it last saw them, so an old tab would
+        # silently undo a change made on the Radio desk or anywhere else.
+        # 'base' is the wires that page started from.
+        base = data.get('base')
+        ids = {b['id'] for b in busses}
+        if (base is None or self._wires(base) != self._wires(connections)
+                or any(bus not in ids for bus in data.get('bus_updates', {}))):
+            return {'ok': False, 'stale': True,
+                    'error': 'the routing was changed elsewhere since this page loaded it'}
         bus_updates = data.get('bus_updates', {})
         layout = data.get('layout')
         # The authoritative gate. The editor blocks these at drag time, but
