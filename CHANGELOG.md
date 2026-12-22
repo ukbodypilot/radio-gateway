@@ -2,6 +2,11 @@
 
 All notable changes to Radio Gateway.
 
+## [Unreleased]
+
+- **Overview: the Activity panel's audio bars are grey**, like the connection bars under them. In green they looked like
+  level meters.
+
 ## [9.0.0] -- 2026-12-21
 
 > **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves.

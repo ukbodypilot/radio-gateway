@@ -41,8 +41,7 @@
   <div id="act-rows"><div class="empty"><span class="empty-hint">Loading history&hellip;</span></div></div>
   <div class="rgc-axis act-axis" id="act-axis"></div>
   <div class="act-legend">
-    <span><i style="background:var(--t-ok)"></i>Audio on the bus, brighter is louder</span>
-    <span><i style="background:var(--t-text-mute)"></i>Connected</span>
+    <span><i style="background:var(--t-text-mute);opacity:.6"></i>Audio on the bus (brighter is louder), or connected</span>
     <span><i style="background:var(--t-err)"></i>Down</span>
     <span><i style="background:var(--t-well);border:1px solid var(--t-border)"></i>No data</span>
   </div>
@@ -230,7 +229,8 @@ trendHistory(); setInterval(trendHistory,60000);
 // per endpoint, `up` for the gateway process itself).
 var ACT_BINS=240, _actHours=1, _actTimer=null, _actGen=0;
 try{ var _ah=parseInt(localStorage.getItem('rg.actHours'),10); if(_ah===1||_ah===6||_ah===24)_actHours=_ah; }catch(e){}
-function actPaintAudio(b){ return b>0?{color:'--t-ok',alpha:Math.min(1,0.3+b/70)}:null; }
+// Grey like the connection rows: green here read as a level meter.
+function actPaintAudio(b){ return b>0?{color:'--t-text-mute',alpha:0.6*Math.min(1,0.3+b/70)}:null; }
 function actPaintUp(b){ return b>=0.5?{color:'--t-text-mute',alpha:0.6}:{color:'--t-err',alpha:1}; }
 function actLoad(){
   var gen=++_actGen, end=Date.now(), start=end-_actHours*3600000, binMs=(end-start)/ACT_BINS;
