@@ -17,6 +17,8 @@ All notable changes to Radio Gateway.
   Hollie and Oliver. Other numbers are unchanged. Kokoro's `af_isabella` is removed, it never existed in the model.
 - **Only voices that speak English are listed**: Kokoro 28 (was 54), gTTS 9 accents (was 22), Edge 45. Numbers are
   unchanged; a saved voice that is gone falls back to the default.
+- **Pi panel: the dot beside each radio now shows its power**, not audio: green = on, grey = off, red = transmitting,
+  green ring = connected but unknown (an AIOC cannot tell). `/status` has a new `radio_on` for the gateway's own radios.
 - **Fixed a rare startup race** between the numba warm-up and a plugin importing scipy, which could leave the AllStar
   plugin unloaded (seen in the tests, not on a live gateway).
 

@@ -635,6 +635,7 @@ class SDRPlugin:
         self._restart_lock = threading.Lock()
         self._daily_restart_last_date = None
         self._daily_restart_count = 0
+        self._airband_pid = 0
         self._daily_restart_last = None      # 'YYYY-mm-dd HH:MM:SS ok|error...'
         self._daily_restart_deferred_s = 0
 
@@ -1140,6 +1141,19 @@ class SDRPlugin:
             self.highpass2, self.lowpass2 = hp, lp
         self._save_settings()
         return {'ok': True, 'tuner': tuner, 'highpass': hp, 'lowpass': lp}
+
+    def airband_running(self):
+        """Is rtl_airband alive? Cheap enough for /status, which is read every second."""
+        def alive(pid):
+            try:
+                with open(f'/proc/{pid}/stat') as f:
+                    comm, rest = f.read().split('(', 1)[1].rsplit(')', 1)
+                return comm == 'rtl_airband' and rest.split()[0] != 'Z'
+            except (OSError, IndexError):       # it ended
+                return False
+        if not alive(self._airband_pid):
+            self._airband_pid = next((p for p in os.listdir('/proc') if p.isdigit() and alive(p)), 0)
+        return bool(self._airband_pid)
 
     def get_status(self):
         """Return full status dict for web UI and status bar."""

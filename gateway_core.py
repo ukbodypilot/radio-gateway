@@ -428,6 +428,22 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         else:
             return [{'value': str(k), 'label': v[2]} for k, v in self.TTS_VOICES.items()]
 
+    def _radio_on(self):
+        """Is each radio of the gateway itself on? By source id: True, False, or None = cannot tell.
+        Link radios report their own state in link_endpoints."""
+        th, sdr = self.th9800_plugin, self.sdr_plugin
+        # An AIOC says nothing about the radio's power. CAT does not either: its cable stays up
+        # without the radio, which only sends when its display changes, so silence means nothing.
+        on = {'aioc': None if th and th._aioc_available and not th._aioc_fault() else False}
+        running = bool(sdr) and sdr.airband_running()
+        for sid in ('sdr1', 'sdr2'):
+            on[sid] = running and bool(getattr(sdr, f'tuner{sid[-1]}_enabled'))
+        for sid in ('usrp', 'usrp2'):
+            node = getattr(self, '_external_plugins', {}).get(sid)
+            state = node._ami_health()[0] if node and node.enabled else 'down'
+            on[sid] = {'up': True, 'down': False}.get(state)
+        return on
+
     def get_status_dict(self):
         """Return current gateway status as a dict for the web UI."""
         uptime_s = time.time() - self.start_time if hasattr(self, 'start_time') else 0
@@ -577,6 +593,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             'speaker_muted': getattr(self, 'speaker_muted', True),
             'radio_rx': radio_rx,
             'radio_tx': radio_tx,
+            'radio_on': self._radio_on(),
             'usrp_enabled': bool(_usrp and getattr(_usrp, 'enabled', False)),
             'usrp_level': usrp_rx,
             'usrp_tx_level': usrp_tx,

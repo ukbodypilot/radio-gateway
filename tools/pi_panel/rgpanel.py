@@ -99,6 +99,21 @@ def blend(colour, back, amount):
                          for i in (1, 3, 5))
 
 
+def power(lid, ep, status, endpoint):
+    """(on, word): is this radio on? None = cannot tell. The word says why it is not."""
+    if ep:
+        if not endpoint.get('connected'):
+            return False, 'offline'
+        report = endpoint.get('endpoint_status') or {}
+        on = bool(status.get('d75_radio_connected')) if lid == 'd75' else report.get('radio_on')
+        return on, 'radio off' if on is False else ''     # an AIOC (Pi4b) has no radio_on
+    if 'radio_on' in status:
+        on = status['radio_on'].get(lid)
+    else:                                                 # a gateway older than this panel
+        on = status.get(lid + '_enabled')
+    return on, 'offline' if on is False else ''
+
+
 class Lane:
     """One half of a level meter: a bar and its peak mark. zones = (from %, to %, colour)."""
 
@@ -422,7 +437,7 @@ class Panel:
         for i, (label, *_) in enumerate(CHANNELS):
             x, y = 6 + (i % 2) * 237, 40 + (i // 2) * 42
             box = c.create_rectangle(x, y, x + 231, y + 38, fill=PANEL, outline=BORDER, width=2)
-            led = c.create_oval(x + 8, y + 14, x + 19, y + 25, fill=MUTE, width=0)
+            led = c.create_oval(x + 9, y + 15, x + 18, y + 24, fill=MUTE, outline=MUTE, width=2)
             name = c.create_text(x + 26, y + 19, text=label, anchor='w', fill=TEXT,
                                  font=self.font(17, True))
             left, right = x + 100, x + 100 + METER_W
@@ -660,19 +675,15 @@ class Panel:
         for (label, lid, tx, ep), (box, led, name, _, note) in zip(CHANNELS, self.rows):
             keyed = self.is_keyed(levels, lid, tx)
             any_tx = any_tx or keyed
-            text = ''
+            on, text = power(lid, ep, status, endpoints.get(ep, {})) if have_status else (False, '')
             if not live:
                 text = 'no data'
-            elif have_status and ep and not endpoints.get(ep, {}).get('connected'):
-                text = 'offline'
-            elif have_status and lid == 'd75' and not status.get('d75_radio_connected'):
-                text = 'radio off'
-            elif muted.get(lid):
+            elif not text and muted.get(lid):
                 text = 'muted'
-            level = levels.get(tx if keyed else lid, 0) or 0
             (self.covered.add if text else self.covered.discard)(lid)
-            colour = ERR if keyed else OK
-            c.itemconfig(led, fill=colour if keyed or (not text and level > 2) else MUTE)
+            # The dot is the radio's power: green on, grey off, a green ring if it cannot be known.
+            colour = ERR if keyed else MUTE if on is False else OK
+            c.itemconfig(led, outline=colour, width=2, fill=PANEL if on is None and not keyed else colour)
             c.itemconfig(name, fill=MUTE if text in ('offline', 'radio off', 'no data') else TEXT)
             c.itemconfig(note, text=text, fill=WARN if text == 'muted' else MUTE)
             c.itemconfig(box, outline=AMBER if taps.get(TAP_ROWS.get(lid)) else BORDER)
