@@ -10,7 +10,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
-    pcm_level, pcm_db,
+    HeardAudio, pcm_level, pcm_db,
 )
 
 from sources.base import AudioSource
@@ -754,6 +754,7 @@ class LinkAudioSource(AudioSource):
         self.server_connected = False
         self.muted = False
         self.audio_level = 0
+        self.heard = HeardAudio()
         self._audio_level_last_mono = 0.0
         self._chunk_bytes = config.AUDIO_CHUNK_SIZE * getattr(config, 'AUDIO_CHANNELS', 1) * 2  # 50 ms, 16-bit
         # Jitter buffer. Single producer (link reader thread → push_audio)
@@ -849,6 +850,7 @@ class LinkAudioSource(AudioSource):
             _st.record(f'{self.endpoint_name}_rx', 'push_audio', pcm, _qd, _extra)
         try:
             self.audio_level = pcm_level(pcm, self.audio_level)
+            self.heard.note(self.audio_level)
             self._audio_level_last_mono = time.monotonic()
             self._last_push_mono = time.monotonic()
         except Exception:

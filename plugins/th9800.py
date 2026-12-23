@@ -24,7 +24,7 @@ import queue as _queue_mod
 
 import numpy as np
 
-from audio_util import AudioProcessor, pcm_level
+from audio_util import AudioProcessor, HeardAudio, pcm_level
 from cat_client import RadioCATClient
 from ptt import RelayController, GPIORelayController
 from plugins._base import (
@@ -216,6 +216,7 @@ class TH9800Plugin:
         self.muted = False
         self.tx_muted = False
         self.audio_level = 0
+        self.heard = HeardAudio()
         self.tx_audio_level = 0
         self.audio_boost = 1.0
         self.tx_audio_boost = 1.0
@@ -748,6 +749,7 @@ class TH9800Plugin:
                     # Compute level AFTER processing so gate squelches noise to zero
                     try:
                         self.audio_level = pcm_level(chunk, self.audio_level)
+                        self.heard.note(self.audio_level)
                     except Exception:
                         log_exc()
 

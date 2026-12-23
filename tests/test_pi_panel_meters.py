@@ -80,6 +80,7 @@ for name, args, want in (
         ('D75 off', ('d75', 'd75', {'d75_radio_connected': False}, up), (False, 'radio off')),
         ('D75 on', ('d75', 'd75', {'d75_radio_connected': True}, up), (True, '')),
         ('AIOC endpoint: unknown', ('pi4b', 'pi4b', {}, up), (None, '')),
+        ('AIOC endpoint: heard lately', ('pi4b', 'pi4b', {'radio_on': {'pi4b': True}}, up), (True, '')),
         ('endpoint gone', ('pi4b', 'pi4b', {}, {}), (False, 'offline')),
         ('TH-9800: unknown', ('aioc', None, {'radio_on': {'aioc': None}}, {}), (None, '')),
         ('SDR stopped', ('sdr1', None, {'radio_on': {'sdr1': False}, 'sdr1_enabled': True}, {}), (False, 'offline')),
@@ -97,12 +98,48 @@ def node(state):
     return NS(enabled=True, _ami_health=lambda: (state, None))
 
 
-gw = NS(th9800_plugin=NS(_aioc_available=True, _aioc_fault=lambda: None),
+import time  # noqa: E402
+from audio_util import HeardAudio  # noqa: E402
+
+HOLD = RadioGateway.RADIO_HEARD_SECS
+now = time.monotonic()
+
+
+def ago(seconds):
+    return NS(last=now - seconds)
+
+
+gw = NS(RADIO_HEARD_SECS=HOLD, cat_client=NS(_last_radio_rx=0), link_endpoints={},
+        th9800_plugin=NS(_aioc_available=True, _aioc_fault=lambda: None, heard=NS(last=0)),
         sdr_plugin=NS(airband_running=lambda: True, tuner1_enabled=True, tuner2_enabled=False),
         _external_plugins={'usrp': node('up'), 'usrp2': node('down')})
 got = RadioGateway._radio_on(gw)
 check('gateway radio_on', got == {'aioc': None, 'sdr1': True, 'sdr2': False, 'usrp': True, 'usrp2': False}, str(got))
-gw = NS(th9800_plugin=None, sdr_plugin=None, _external_plugins={'usrp': node('starting')})
+
+for name, audio, cat, want in (('audio lately', ago(HOLD - 60), 0, True), ('CAT lately', NS(last=0), now - HOLD + 60, True),
+                               ('both too long ago', ago(HOLD + 1), now - HOLD - 1, None)):
+    gw.th9800_plugin.heard, gw.cat_client._last_radio_rx = audio, cat
+    got = RadioGateway._radio_on(gw)['aioc']
+    check(f'TH-9800: {name}', got is want, str(got))
+gw.th9800_plugin._aioc_fault = lambda: 'AIOC is not on USB'
+gw.th9800_plugin.heard = ago(1)
+check('TH-9800: AIOC unplugged beats audio lately', RadioGateway._radio_on(gw)['aioc'] is False)
+gw.link_endpoints = {'Pi4b': NS(plugin_type='aioc', source_id='pi4b', heard=ago(5)),
+                     'D75': NS(plugin_type='d75', source_id='d75', heard=ago(5))}
+got = RadioGateway._radio_on(gw)
+check('a link AIOC is judged by its audio, a D75 is not', got.get('pi4b') is True and 'd75' not in got, str(got))
+
+
+def heard(levels):
+    h = HeardAudio()
+    for i, level in enumerate(levels):
+        h.note(level, 100 + i * .05)
+    return h.last
+
+
+check('speech counts as heard', heard([60] * 12) > 0)
+check('a click, silence or a low hiss does not', not heard([90] * 5 + [0] * 20 + [80] * 5) and not heard([10] * 100))
+gw = NS(RADIO_HEARD_SECS=HOLD, cat_client=None, link_endpoints={}, th9800_plugin=None, sdr_plugin=None, _external_plugins={'usrp': node('starting')})
 got = RadioGateway._radio_on(gw)
 check('gateway radio_on with nothing there', got == {'aioc': False, 'sdr1': False, 'sdr2': False, 'usrp': None, 'usrp2': False}, str(got))
 sys.exit(1 if failed else 0)

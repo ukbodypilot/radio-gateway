@@ -428,13 +428,23 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         else:
             return [{'value': str(k), 'label': v[2]} for k, v in self.TTS_VOICES.items()]
 
+    RADIO_HEARD_SECS = 15 * 60
+
     def _radio_on(self):
         """Is each radio of the gateway itself on? By source id: True, False, or None = cannot tell.
-        Link radios report their own state in link_endpoints."""
+        Other link radios report their own state in link_endpoints."""
         th, sdr = self.th9800_plugin, self.sdr_plugin
-        # An AIOC says nothing about the radio's power. CAT does not either: its cable stays up
-        # without the radio, which only sends when its display changes, so silence means nothing.
-        on = {'aioc': None if th and th._aioc_available and not th._aioc_fault() else False}
+        # An AIOC says nothing about the radio's power, and the CAT cable stays up without the radio.
+        # But audio or a CAT packet from the radio proves that it is on, so believe that for a while.
+        # Silence proves nothing: a radio with nothing to receive sends neither.
+        def heard(*when):
+            last = max(when)
+            return True if last and time.monotonic() - last < self.RADIO_HEARD_SECS else None
+        on = {link.source_id: heard(link.heard.last)
+              for link in list(self.link_endpoints.values()) if link.plugin_type == 'aioc'}
+        on['aioc'] = False
+        if th and th._aioc_available and not th._aioc_fault():
+            on['aioc'] = heard(th.heard.last, self.cat_client._last_radio_rx if self.cat_client else 0)
         running = bool(sdr) and sdr.airband_running()
         for sid in ('sdr1', 'sdr2'):
             on[sid] = running and bool(getattr(sdr, f'tuner{sid[-1]}_enabled'))

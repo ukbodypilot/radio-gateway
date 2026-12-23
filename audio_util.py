@@ -457,6 +457,29 @@ def pcm_level(pcm_bytes, current=0, gain=1.0):
     return update_level(current, lv)
 
 
+class HeardAudio:
+    """When a radio last gave real audio, which proves that it is switched on.
+
+    It takes half a second of it: a click (a radio being switched off, a plug) proves nothing.
+    """
+    LEVEL, SECONDS, GAP = 20, 0.5, 0.5        # a quiet AIOC radio reads 0, speech 50-80
+
+    def __init__(self):
+        self.last = 0.0                       # monotonic; 0 = never
+        self._since = self._prev = 0.0
+
+    def note(self, level, now=None):
+        now = _time.monotonic() if now is None else now
+        if level < self.LEVEL:
+            self._since = 0.0
+            return
+        if not self._since or now - self._prev > self.GAP:
+            self._since = now
+        self._prev = now
+        if now - self._since >= self.SECONDS:
+            self.last = now
+
+
 def pcm_db(pcm_bytes):
     """Return dB level of PCM data (for threshold checks, not display)."""
     rms = pcm_rms(pcm_bytes)

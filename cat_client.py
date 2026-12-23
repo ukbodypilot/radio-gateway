@@ -94,7 +94,7 @@ class RadioCATClient:
         self._screen_updates = 0  # display packets from the radio, see send_web_command
         self._cmd_no_response = 0  # commands with no radio response
         self._last_no_response = ''  # description of last no-response event
-        self._last_radio_rx = 0  # monotonic time of last radio packet received
+        self._last_radio_rx = 0  # monotonic time of the last radio packet: proves the radio is on
         self._open_serial = False  # the radio's serial port should be open: reopen() sees to it
         self._sock_dead = False  # server closed the link; reopen() brings it back
         self._radio_tx = None    # the RADIO's own TX state (None = not known)
@@ -572,7 +572,6 @@ class RadioCATClient:
     def start_background_drain(self):
         """Start background thread that continuously reads radio packets for live state updates."""
         def _drain_loop():
-            _was_paused = False
             _next_reopen = 0.0
             while (self._sock or self._sock_dead) and not self._stop:
                 if self._sock_dead:
@@ -584,14 +583,8 @@ class RadioCATClient:
                     continue
                 if self._drain_paused:
                     self._drain_active = False
-                    _was_paused = True
                     time.sleep(0.05)
                     continue
-                # After resuming from pause (e.g. RTS switch), reset the radio
-                # activity timestamp so software PTT doesn't think radio is offline
-                if _was_paused and self._last_radio_rx > 0:
-                    self._last_radio_rx = time.monotonic()
-                    _was_paused = False
                 try:
                     self._drain_active = True
                     self._drain(0.5)

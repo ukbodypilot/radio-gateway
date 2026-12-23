@@ -11,8 +11,9 @@ The levels in the picture are examples.
   like the web page's level strip: receive on top (green, yellow, red), transmit below in red, and a
   mark that holds the last peak. With link and TX lamps.
 - The dot beside each name is the radio's power: green = on, grey = off, red = transmitting. A green
-  ring means the radio is connected but its power cannot be known: an AIOC (TH-9800, Pi4b) only
-  carries audio and PTT.
+  ring means the radio is connected but its power cannot be known. An AIOC (TH-9800, Pi4b) only
+  carries audio and PTT, so those are green for 15 minutes after the radio last gave audio or CAT
+  data, and a ring after that.
 - The title bar shows the Pi itself on one line: temperature (yellow from 70 C, red from 80), CPU
   load, free memory, Wi-Fi signal bars (or LAN) and traffic in and out. If the traffic figures get
   too wide, only the download is shown.

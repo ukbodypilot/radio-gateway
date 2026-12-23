@@ -105,8 +105,13 @@ def power(lid, ep, status, endpoint):
         if not endpoint.get('connected'):
             return False, 'offline'
         report = endpoint.get('endpoint_status') or {}
-        on = bool(status.get('d75_radio_connected')) if lid == 'd75' else report.get('radio_on')
-        return on, 'radio off' if on is False else ''     # an AIOC (Pi4b) has no radio_on
+        if lid == 'd75':
+            on = bool(status.get('d75_radio_connected'))
+        elif 'radio_on' in report:
+            on = report['radio_on']
+        else:                                             # an AIOC (Pi4b): the gateway's best guess
+            on = status.get('radio_on', {}).get(lid)
+        return on, 'radio off' if on is False else ''
     if 'radio_on' in status:
         on = status['radio_on'].get(lid)
     else:                                                 # a gateway older than this panel
