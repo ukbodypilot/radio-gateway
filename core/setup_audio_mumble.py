@@ -262,12 +262,14 @@ class _SetupAudioMumbleMixin:
     # Edge TTS voices (Microsoft Neural, natural sounding).
     # 1-9 are the original set and MUST keep their indices — TTS_DEFAULT_VOICE
     # in gateway_config.txt is a number, so renumbering silently changes a
-    # user's configured voice. Append new voices only.
+    # user's configured voice. Append new voices only, and never reuse a gap:
+    # 26-28 were British voices Microsoft retired in 2026-12 (it now answers to
+    # the old names with Hollie or Oliver, which took over slots 25 and 2).
     # Labels carry Microsoft's own VoicePersonalities tag where it is useful
     # (Ana is genuinely tagged Cartoon/Cute; Christopher is tagged Authority).
     EDGE_TTS_VOICES = {
         1: ('en-US-AndrewNeural',                         'Andrew (US M) — Confident'),
-        2: ('en-GB-RyanNeural',                           'Ryan (GB M)'),
+        2: ('en-GB-OliverNeural',                         'Oliver (GB M)'),
         3: ('en-AU-WilliamMultilingualNeural',            'William ML (AU M)'),
         4: ('en-IN-PrabhatNeural',                        'Prabhat (IN M)'),
         5: ('en-US-GuyNeural',                            'Guy (US M) — Passion'),
@@ -290,10 +292,7 @@ class _SetupAudioMumbleMixin:
         22: ('en-US-SteffanNeural',                       'Steffan (US M) — Rational'),
         23: ('en-AU-NatashaNeural',                       'Natasha (AU F)'),
         24: ('en-CA-ClaraNeural',                         'Clara (CA F)'),
-        25: ('en-GB-LibbyNeural',                         'Libby (GB F)'),
-        26: ('en-GB-MaisieNeural',                        'Maisie (GB F)'),
-        27: ('en-GB-SoniaNeural',                         'Sonia (GB F)'),
-        28: ('en-GB-ThomasNeural',                        'Thomas (GB M)'),
+        25: ('en-GB-HollieNeural',                        'Hollie (GB F)'),
         29: ('en-HK-YanNeural',                           'Yan (HK F)'),
         30: ('en-HK-SamNeural',                           'Sam (HK M)'),
         31: ('en-IE-EmilyNeural',                         'Emily (IE F)'),
@@ -313,6 +312,7 @@ class _SetupAudioMumbleMixin:
         45: ('en-TZ-ElimuNeural',                         'Elimu (TZ M)'),
         46: ('en-ZA-LeahNeural',                          'Leah (ZA F)'),
         47: ('en-ZA-LukeNeural',                          'Luke (ZA M)'),
+        48: ('ko-KR-HyunsuMultilingualNeural',             'Hyunsu ML (KR M)'),
     }
 
     # Kokoro voices — voice_id → human label
@@ -327,7 +327,6 @@ class _SetupAudioMumbleMixin:
         'af_sarah':    'Sarah (US F) ★★½',
         'af_nova':     'Nova (US F) ★★',
         'af_alloy':    'Alloy (US F) ★★',
-        'af_isabella': 'Isabella (US F) ★★',
         'af_jessica':  'Jessica (US F) ★',
         'af_river':    'River (US F) ★',
         'af_sky':      'Sky (US F) ★',

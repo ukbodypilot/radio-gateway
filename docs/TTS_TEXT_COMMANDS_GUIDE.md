@@ -6,8 +6,8 @@ Three engines are available, selected via `TTS_ENGINE` in `gateway_config.txt`:
 
 | Engine | Quality | Requires | Voices selectable |
 |--------|---------|----------|-------------------|
-| `kokoro` | High — offline neural (default) | ONNX models in `tools/models/kokoro/` (~340 MB, downloaded by install.sh) | 55 across 9 languages |
-| `edge` | High — Microsoft Neural (online) | Internet + `edge-tts` pip package | 47 English voices, 14 locales |
+| `kokoro` | High — offline neural (default) | ONNX models in `tools/models/kokoro/` (~340 MB, downloaded by install.sh) | 54 across 9 languages |
+| `edge` | High — Microsoft Neural (online) | Internet + `edge-tts` pip package | 45 voices, 15 locales |
 | `gtts` | Moderate — Google Translate (online) | Internet + `gtts` pip package | 22 accents / languages |
 
 **Switching engines is live.** The engine dropdown sits next to the voice

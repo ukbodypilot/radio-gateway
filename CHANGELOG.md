@@ -12,6 +12,9 @@ All notable changes to Radio Gateway.
 - **Parakeet v2 weights re-exported upstream (2026-12)**: returns blank text less often on radio clips. The Hugging
   Face cache never refreshes by itself: delete `models--istupakov--parakeet-tdt-0.6b-v2-onnx` to get the new ones.
 - Pat 1.1.0 and edge-tts 7.4.2 for new installs.
+- **Edge voices follow Microsoft's list**: Oliver replaces Ryan (2) and Hollie replaces Libby (25), and Hyunsu
+  multilingual is new (48). Maisie, Sonia and Thomas are gone: Microsoft retired them and they had become copies of
+  Hollie and Oliver. Other numbers are unchanged. Kokoro's `af_isabella` is removed, it never existed in the model.
 - **Fixed a rare startup race** between the numba warm-up and a plugin importing scipy, which could leave the AllStar
   plugin unloaded (seen in the tests, not on a live gateway).
 
