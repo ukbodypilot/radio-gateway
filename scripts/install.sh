@@ -437,7 +437,7 @@ else
         || echo "  ⚠ Could not pip install silero-vad — transcription VAD will not work"
 fi
 
-# Kokoro ONNX — offline TTS engine (default, 54 voices, no internet required).
+# Kokoro ONNX — offline TTS engine (default, 28 English voices, no internet required).
 # Python package is lightweight; the ONNX model files (~340 MB) are fetched below.
 if python3 -c "import kokoro_onnx" 2>/dev/null; then
     echo "  ✓ kokoro-onnx already installed"

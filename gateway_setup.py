@@ -136,9 +136,9 @@ def setup_playback(gw):
 TTS_ENGINES = ('kokoro', 'edge', 'gtts')
 
 TTS_ENGINE_LABELS = {
-    'kokoro': 'Kokoro — offline, 54 voices',
+    'kokoro': 'Kokoro — offline, 28 voices',
     'edge':   'Edge — Microsoft Neural, 45 voices (needs internet)',
-    'gtts':   'gTTS — Google, 22 accents (needs internet)',
+    'gtts':   'gTTS — Google, 9 accents (needs internet)',
 }
 
 

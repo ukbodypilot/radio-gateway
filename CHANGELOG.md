@@ -15,6 +15,8 @@ All notable changes to Radio Gateway.
 - **Edge voices follow Microsoft's list**: Oliver replaces Ryan (2) and Hollie replaces Libby (25), and Hyunsu
   multilingual is new (48). Maisie, Sonia and Thomas are gone: Microsoft retired them and they had become copies of
   Hollie and Oliver. Other numbers are unchanged. Kokoro's `af_isabella` is removed, it never existed in the model.
+- **Only voices that speak English are listed**: Kokoro 28 (was 54), gTTS 9 accents (was 22), Edge 45. Numbers are
+  unchanged; a saved voice that is gone falls back to the default.
 - **Fixed a rare startup race** between the numba warm-up and a plugin importing scipy, which could leave the AllStar
   plugin unloaded (seen in the tests, not on a live gateway).
 

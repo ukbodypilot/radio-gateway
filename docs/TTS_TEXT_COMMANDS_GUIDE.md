@@ -6,9 +6,9 @@ Three engines are available, selected via `TTS_ENGINE` in `gateway_config.txt`:
 
 | Engine | Quality | Requires | Voices selectable |
 |--------|---------|----------|-------------------|
-| `kokoro` | High — offline neural (default) | ONNX models in `tools/models/kokoro/` (~340 MB, downloaded by install.sh) | 54 across 9 languages |
-| `edge` | High — Microsoft Neural (online) | Internet + `edge-tts` pip package | 45 voices, 15 locales |
-| `gtts` | Moderate — Google Translate (online) | Internet + `gtts` pip package | 22 accents / languages |
+| `kokoro` | High — offline neural (default) | ONNX models in `tools/models/kokoro/` (~340 MB, downloaded by install.sh) | 28 (US and British English) |
+| `edge` | High — Microsoft Neural (online) | Internet + `edge-tts` pip package | 45, all speak English |
+| `gtts` | Moderate — Google Translate (online) | Internet + `gtts` pip package | 9 English accents |
 
 **Switching engines is live.** The engine dropdown sits next to the voice
 dropdown on `/controls` and `/dashboard/operate`; picking one rebuilds the
@@ -65,7 +65,7 @@ PTT_TTS_DELAY = 0.5             # PTT pre-key settle time before audio starts
 
 ## Kokoro Voice List
 
-The voice dropdown in `/controls` and the dashboard's Operate page (`/dashboard/operate`) is populated automatically from the active engine. For reference, all 54 Kokoro voices:
+The voice dropdown in `/controls` and the dashboard's Operate page (`/dashboard/operate`) is populated automatically from the active engine. For reference, the 28 Kokoro voices (English only):
 
 ### American English (prefix `a`)
 | Voice ID | Description |
@@ -96,58 +96,12 @@ The voice dropdown in `/controls` and the dashboard's Operate page (`/dashboard/
 |----------|-------------|
 | `bf_emma` | Emma (GB F) ★★★ |
 | `bf_isabella` | Isabella (GB F) ★★★ |
+| `bf_alice` | Alice (GB F) ★ |
+| `bf_lily` | Lily (GB F) ★ |
+| `bm_fable` | Fable (GB M) ★★ |
+| `bm_daniel` | Daniel (GB M) ★ |
 | `bm_george` | George (GB M) ★★★ |
 | `bm_lewis` | Lewis (GB M) ★★★ |
-
-### Japanese (prefix `j`)
-| Voice ID | Description |
-|----------|-------------|
-| `jf_alpha` | Alpha (JP F) ★★★ |
-| `jf_gongitsune` | Gongitsune (JP F) ★★★ |
-| `jf_nezuko` | Nezuko (JP F) ★★★ |
-| `jf_tebukuro` | Tebukuro (JP F) ★★★ |
-| `jm_kumo` | Kumo (JP M) ★★★ |
-
-### Mandarin Chinese (prefix `z`)
-| Voice ID | Description |
-|----------|-------------|
-| `zf_xiaobei` | Xiaobei (ZH F) ★★★ |
-| `zm_yunjian` | Yunjian (ZH M) ★★★ |
-| `zm_yunxi` | Yunxi (ZH M) ★★★ |
-| `zm_yunxia` | Yunxia (ZH M) ★★★ |
-| `zm_yunyang` | Yunyang (ZH M) ★★★ |
-
-### Spanish (prefix `e`)
-| Voice ID | Description |
-|----------|-------------|
-| `ef_dora` | Dora (ES F) ★★★ |
-| `em_alex` | Alex (ES M) ★★★ |
-| `em_santa` | Santa (ES M) ★★★ |
-
-### French (prefix `f`)
-| Voice ID | Description |
-|----------|-------------|
-| `ff_siwis` | Siwis (FR F) ★★★ |
-| `fm_geraint` | Geraint (FR M) ★★★ |
-
-### Hindi (prefix `h`)
-| Voice ID | Description |
-|----------|-------------|
-| `hf_alpha` | Alpha (HI F) ★★★ |
-| `hm_omega` | Omega (HI M) ★★★ |
-
-### Italian (prefix `i`)
-| Voice ID | Description |
-|----------|-------------|
-| `if_sara` | Sara (IT F) ★★★ |
-| `im_nicola` | Nicola (IT M) ★★★ |
-
-### Portuguese / Brazilian (prefix `p`)
-| Voice ID | Description |
-|----------|-------------|
-| `pf_dora` | Dora (PT F) ★★★ |
-| `pm_alex` | Alex (PT M) ★★★ |
-| `pm_santa` | Santa (PT M) ★★★ |
 
 ---
 

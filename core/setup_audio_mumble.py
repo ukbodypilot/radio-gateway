@@ -234,6 +234,7 @@ class _SetupAudioMumbleMixin:
     # language, which is why 'en' appears many times.
     # 1-9 keep their indices: TTS_DEFAULT_VOICE is a number, so renumbering
     # would silently change a user's configured voice. Append only.
+    # English only, by choice; the gaps are the other languages (removed 2026-12).
     TTS_VOICES = {
         1: ('en', 'com',                  'US English'),
         2: ('en', 'co.uk',                'British English'),
@@ -242,21 +243,8 @@ class _SetupAudioMumbleMixin:
         5: ('en', 'co.za',                'South African English'),
         6: ('en', 'ca',                   'Canadian English'),
         7: ('en', 'ie',                   'Irish English'),
-        8: ('fr', 'fr',                   'French'),
-        9: ('de', 'de',                   'German'),
         10: ('en', 'com.ng',              'Nigerian English'),
         11: ('en', 'com.ph',              'Philippine English'),
-        12: ('es', 'es',                  'Spanish (Spain)'),
-        13: ('es', 'com.mx',              'Spanish (Mexico)'),
-        14: ('it', 'it',                  'Italian'),
-        15: ('pt', 'com.br',              'Portuguese (Brazil)'),
-        16: ('nl', 'nl',                  'Dutch'),
-        17: ('pl', 'pl',                  'Polish'),
-        18: ('sv', 'se',                  'Swedish'),
-        19: ('ja', 'co.jp',               'Japanese'),
-        20: ('ko', 'co.kr',               'Korean'),
-        21: ('hi', 'co.in',               'Hindi'),
-        22: ('ru', 'ru',                  'Russian'),
     }
 
     # Edge TTS voices (Microsoft Neural, natural sounding).
@@ -316,7 +304,8 @@ class _SetupAudioMumbleMixin:
     }
 
     # Kokoro voices — voice_id → human label
-    # lang_code is the first char of the voice_id (a=US, b=GB, j=JA, z=ZH, e=ES, f=FR, h=HI, i=IT, p=PT)
+    # The first character is the accent (a=US, b=GB). The model file also has
+    # Japanese, Chinese, Spanish etc. voices, left out on purpose: English only.
     KOKORO_VOICES = {
         # American English
         'af_heart':    'Heart (US F) ★★★★',
@@ -348,38 +337,5 @@ class _SetupAudioMumbleMixin:
         'bm_fable':    'Fable (GB M) ★★',
         'bm_george':   'George (GB M) ★★',
         'bm_daniel':   'Daniel (GB M) ★',
-        # Japanese
-        'jf_alpha':    'Alpha (JA F) ★★½',
-        'jf_gongitsune': 'Gongitsune (JA F) ★★',
-        'jf_tebukuro': 'Tebukuro (JA F) ★★',
-        'jf_nezumi':   'Nezumi (JA F) ★½',
-        'jm_kumo':     'Kumo (JA M) ★½',
-        # Mandarin
-        'zf_xiaobei':  'Xiaobei (ZH F) ★',
-        'zf_xiaoni':   'Xiaoni (ZH F) ★',
-        'zf_xiaoxiao': 'Xiaoxiao (ZH F) ★',
-        'zf_xiaoyi':   'Xiaoyi (ZH F) ★',
-        'zm_yunjian':  'Yunjian (ZH M) ★',
-        'zm_yunxi':    'Yunxi (ZH M) ★',
-        'zm_yunxia':   'Yunxia (ZH M) ★',
-        'zm_yunyang':  'Yunyang (ZH M) ★',
-        # Spanish
-        'ef_dora':     'Dora (ES F)',
-        'em_alex':     'Alex (ES M)',
-        'em_santa':    'Santa (ES M)',
-        # French
-        'ff_siwis':    'Siwis (FR F) ★★★',
-        # Hindi
-        'hf_alpha':    'Alpha (HI F) ★★',
-        'hf_beta':     'Beta (HI F) ★★',
-        'hm_omega':    'Omega (HI M) ★★',
-        'hm_psi':      'Psi (HI M) ★★',
-        # Italian
-        'if_sara':     'Sara (IT F) ★★',
-        'im_nicola':   'Nicola (IT M) ★★',
-        # Portuguese
-        'pf_dora':     'Dora (PT F)',
-        'pm_alex':     'Alex (PT M)',
-        'pm_santa':    'Santa (PT M)',
     }
 

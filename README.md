@@ -46,7 +46,7 @@ Taken from a running gateway on 2026-12-21. Private details are masked with gray
 
 **Telemetry, AI, automation** — Smart Announcements (Claude CLI → Kokoro/Edge TTS → broadcast on schedule), scheduled automation tasks, live transcription, dashboard CPU breakdown (real-time critical / background nice / iowait / per-core load avg).
 
-**Smaller features** — Kokoro ONNX offline TTS (54 voices, 9 languages, default) + Edge TTS + gTTS; voice dropdown auto-populated per engine; soundboard with 10 announcement slots; EchoLink via named pipes; optional embedded Mumble server (1 or 2 instances); GPS receiver; ARD repeater directory with proximity search and SDR auto-tune; ADS-B aircraft tracking; DDNS; Gmail notifications.
+**Smaller features** — Kokoro ONNX offline TTS (28 English voices, default) + Edge TTS + gTTS; voice dropdown auto-populated per engine; soundboard with 10 announcement slots; EchoLink via named pipes; optional embedded Mumble server (1 or 2 instances); GPS receiver; ARD repeater directory with proximity search and SDR auto-tune; ADS-B aircraft tracking; DDNS; Gmail notifications.
 
 ## What's new
 
