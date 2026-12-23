@@ -101,7 +101,7 @@ def node(state):
 import time  # noqa: E402
 from audio_util import HeardAudio  # noqa: E402
 
-HOLD = RadioGateway.RADIO_HEARD_SECS
+HOLD = 20       # short: a CI machine has not been up for the real 15 minutes
 now = time.monotonic()
 
 
@@ -116,7 +116,7 @@ gw = NS(RADIO_HEARD_SECS=HOLD, cat_client=NS(_last_radio_rx=0), link_endpoints={
 got = RadioGateway._radio_on(gw)
 check('gateway radio_on', got == {'aioc': None, 'sdr1': True, 'sdr2': False, 'usrp': True, 'usrp2': False}, str(got))
 
-for name, audio, cat, want in (('audio lately', ago(HOLD - 60), 0, True), ('CAT lately', NS(last=0), now - HOLD + 60, True),
+for name, audio, cat, want in (('audio lately', ago(HOLD - 15), 0, True), ('CAT lately', NS(last=0), now - HOLD + 15, True),
                                ('both too long ago', ago(HOLD + 1), now - HOLD - 1, None)):
     gw.th9800_plugin.heard, gw.cat_client._last_radio_rx = audio, cat
     got = RadioGateway._radio_on(gw)['aioc']
