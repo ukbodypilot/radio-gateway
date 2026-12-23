@@ -2,6 +2,19 @@
 
 All notable changes to Radio Gateway.
 
+## [Unreleased]
+
+- **Security: update the claude.ai connector's packages** (`mcp` 1.30, `starlette`, `python-multipart`). Older ones let
+  anyone who could reach the public login page use up memory or CPU. Existing installs: `pip install -U "mcp>=1.30,<2"
+  "starlette>=1.3.1" "python-multipart>=0.0.31"`, then `systemctl --user restart rg-remote-mcp`.
+- **Silero VAD 6.3**: catches the start of a transmission better, so fewer clipped callsigns. It also opens on more
+  short noise bursts.
+- **Parakeet v2 weights re-exported upstream (2026-12)**: returns blank text less often on radio clips. The Hugging
+  Face cache never refreshes by itself: delete `models--istupakov--parakeet-tdt-0.6b-v2-onnx` to get the new ones.
+- Pat 1.1.0 and edge-tts 7.4.2 for new installs.
+- **Fixed a rare startup race** between the numba warm-up and a plugin importing scipy, which could leave the AllStar
+  plugin unloaded (seen in the tests, not on a live gateway).
+
 ## [9.0.0] -- 2026-12-21
 
 > **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves.

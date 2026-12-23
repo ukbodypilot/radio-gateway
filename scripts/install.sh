@@ -353,9 +353,9 @@ fi
 
 # MCP Python package — required for gateway_mcp.py (AI control interface)
 set +e
-_pip "mcp<2" 2>/dev/null \
+_pip "mcp>=1.30,<2" "starlette>=1.3.1" "python-multipart>=0.0.31" 2>/dev/null \
     && echo "  ✓ mcp installed (MCP server for AI control)" \
-    || echo "  ⚠ Could not pip install mcp — gateway_mcp.py will not work (run: pip install 'mcp<2')"
+    || echo "  ⚠ Could not pip install mcp — gateway_mcp.py will not work (run: pip install 'mcp>=1.30,<2')"
 set -e
 
 # sounddevice — CFFI-based audio I/O (used as fallback for direct ALSA access)
@@ -370,7 +370,7 @@ if command -v pat &>/dev/null; then
     echo "  ✓ Pat Winlink client already installed ($(pat version 2>/dev/null | head -1))"
 else
     echo "  Installing Pat Winlink client..."
-    _PAT_VER="0.19.2"
+    _PAT_VER="1.1.0"
     _PAT_ARCH="$(uname -m)"
     case "$_PAT_ARCH" in
         x86_64)  _PAT_ARCH="amd64" ;;
@@ -432,7 +432,7 @@ fi
 if python3 -c "import silero_vad.data" 2>/dev/null; then
     echo "  ✓ silero-vad already installed"
 else
-    _pip --no-deps silero-vad 2>/dev/null \
+    _pip --no-deps 'silero-vad>=6.3' 2>/dev/null \
         && echo "  ✓ silero-vad installed (VAD bundled ONNX model)" \
         || echo "  ⚠ Could not pip install silero-vad — transcription VAD will not work"
 fi

@@ -85,6 +85,13 @@ def _warmup_gate_loop():
     """
     if not _HAVE_NUMBA:
         return
+    # numba imports this scipy module while compiling. Import it here first:
+    # done only in the thread, it can deadlock with the main thread importing
+    # scipy.signal, and the plugin being loaded (usrp) then fails to load.
+    try:
+        import scipy.linalg.cython_blas  # noqa: F401
+    except ImportError:
+        pass
     import threading
     def _go():
         try:
