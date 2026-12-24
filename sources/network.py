@@ -781,6 +781,8 @@ class LinkAudioSource(AudioSource):
         self.plugin_type = None    # device class from REGISTER, e.g. "d75", "aioc", "audio"
         self._jitter_primed = False
         self._gap_ticks = 0        # empty reads in the current gap, not yet counted
+        self._gap_log_next = 0.0   # gaps are logged at most every 10 s
+        self._gap_log_skipped = 0
 
     @property
     def tx_muted(self):
@@ -912,6 +914,16 @@ class LinkAudioSource(AudioSource):
                 _m.link_audio_underruns_total.labels(endpoint=self.endpoint_name).inc(gap)
             except Exception:
                 log_exc()
+            # The counter says how many, only a log line says when.
+            _now = time.monotonic()
+            if _now >= self._gap_log_next:
+                _more = (f", {self._gap_log_skipped} more not logged since the last line"
+                         if self._gap_log_skipped else "")
+                print(f"  [Link] {self.endpoint_name}: receive audio gap, "
+                      f"{gap} x 50 ms{_more}")
+                self._gap_log_next, self._gap_log_skipped = _now + 10.0, 0
+            else:
+                self._gap_log_skipped += 1
 
         raw = self._sub_buffer[:cb]
         self._sub_buffer = self._sub_buffer[cb:]

@@ -59,6 +59,14 @@ def _cfg(d, key, default=None):
     return default
 
 
+# A radio pause or a stall of the endpoint loop this long is logged. Normal
+# spacing is 16-40 ms for radio audio and ~10 ms for the loop.
+_PAUSE_LOG_S = 0.15
+# Missing audio is replaced by silence for this long. After that the stream
+# stops and the gateway starts over with a fresh cushion (it gives up at 2 s).
+_MAX_FILL_S = 2.0
+
+
 class KV4PPlugin(RadioPlugin):
     """KV4P HT radio plugin (endpoint-hosted, multi-instance capable)."""
 
@@ -120,6 +128,17 @@ class KV4PPlugin(RadioPlugin):
         self._resample_ratio = 1.132
         self._resample_pos = 0.0
         self._buf_max = 0
+        # Output pacing: one chunk per chunk-time on our own clock, see get_audio.
+        self._clock = time.monotonic
+        self._last_audio_out = 0.0
+        self._next_out = None         # when the next chunk is due; None = stopped
+        self._rx_primed = False       # buffer reached its target since it last ran dry
+        self._last_poll = None
+        # Pause logging (see _note_rx_arrival)
+        self._rx_last = None          # last radio audio; None = don't measure the next gap
+        self._pause = None            # pause being measured: [ended, gap_s, audio_s since]
+        self._rx_health = {'rx_pauses': 0, 'rx_pause_max_ms': 0,
+                           'loop_stalls': 0, 'loop_stall_max_ms': 0}
         self.server_connected = False
         # Live meters (S-meter, RX/TX audio level) ride on the status: the
         # endpoint default of 10 s left the /kv4p bars ~10 s stale.
@@ -227,10 +246,38 @@ class KV4PPlugin(RadioPlugin):
 
     def get_audio(self, chunk_size=None):
         if not self.enabled or not self.server_connected:
+            self._next_out = self._last_poll = None
             return None, False
+
+        now = self._clock()
+        if self._last_poll is not None and now - self._last_poll > _PAUSE_LOG_S:
+            ms = int((now - self._last_poll) * 1000)
+            self._rx_health['loop_stalls'] += 1
+            self._rx_health['loop_stall_max_ms'] = max(self._rx_health['loop_stall_max_ms'], ms)
+            print(f"  [{time.strftime('%H:%M:%S')}] [KV4P] endpoint audio loop stalled {ms} ms",
+                  flush=True)
+        self._last_poll = now
 
         while self._chunk_queue:
             self._sub_buffer += self._chunk_queue.popleft()
+
+        # link_endpoint polls every ~10 ms, not once per chunk. Taking a chunk
+        # whenever one was ready kept the buffer below its target, which held
+        # the ratio at its 0.95 floor: 5% low in pitch, and 21 chunks a second
+        # sent to a gateway that plays 20. So hand out one per chunk-time.
+        chunk_s = self._chunk_bytes / 2 / 48000
+        if not self._rx_primed and len(self._sub_buffer) >= self._chunk_bytes * 3:
+            self._rx_primed = True
+            if self._next_out is None:
+                self._next_out = now
+        if self._next_out is None or now < self._next_out:
+            return None, False
+        if now - self._next_out > _MAX_FILL_S:
+            self._next_out = now if self._rx_primed else None
+            if not self._rx_primed:
+                return None, False
+        if not self._rx_primed:
+            return self._fill_silence(chunk_s, now)
 
         # Adaptive PLL: keep buffer near target. PI loop: _resample_ratio is
         # the integral (tracks the radio's clock offset); the proportional
@@ -240,17 +287,20 @@ class KV4PPlugin(RadioPlugin):
         buf_target = self._chunk_bytes * 3
         buf_now = len(self._sub_buffer)
         buf_error = (buf_now - buf_target) / buf_target if buf_target > 0 else 0
-        self._resample_ratio = max(
-            0.95, min(1.25, self._resample_ratio + buf_error * 0.002))
-        ratio = max(0.95, min(1.25, self._resample_ratio + buf_error * 0.06))
+        integral = max(0.95, min(1.25, self._resample_ratio + buf_error * 0.002))
+        ratio = max(0.95, min(1.25, integral + buf_error * 0.06))
 
         n_input_samples = len(self._sub_buffer) // 2
         out_samples_needed = self._chunk_bytes // 2
         input_needed = int(self._resample_pos
                            + out_samples_needed * ratio) + 2
         if n_input_samples < input_needed:
-            self.audio_level = int(self.audio_level * 0.9)
-            return None, False
+            # Ran dry: refill to the target before playing on.
+            self._rx_primed = False
+            return self._fill_silence(chunk_s, now)
+        self._resample_ratio = integral
+        self._next_out += chunk_s
+        self._last_audio_out = now
 
         in_samples = np.frombuffer(self._sub_buffer, dtype=np.int16).astype(np.float32)
         positions = self._resample_pos + np.arange(out_samples_needed) * ratio
@@ -298,6 +348,23 @@ class KV4PPlugin(RadioPlugin):
                 log_exc()
 
         return pcm_data, False
+
+    def _fill_silence(self, chunk_s, now):
+        """A due chunk with no radio audio for it: send silence instead.
+
+        Our output no longer runs fast, so nothing else would refill the
+        gateway's jitter cushion after a gap, and every later hiccup would
+        become a dropout. Stops once the radio has been quiet for a while
+        (transmitting, unplugged).
+        """
+        self.audio_level = int(self.audio_level * 0.9)
+        if now - self._last_audio_out > _MAX_FILL_S:
+            self._next_out = None
+            return None, False
+        self._next_out += chunk_s
+        if self.muted:
+            return None, False
+        return b'\x00' * self._chunk_bytes, False
 
     def put_audio(self, pcm_48k):
         # The library frames and encodes for whichever firmware is connected
@@ -416,6 +483,7 @@ class KV4PPlugin(RadioPlugin):
             'reconnects': self._reconnects,
             'reconnect_attempts': self._reconnect_attempts,
             'link_stats': dict(getattr(self._radio, 'stats', {}) or {}),
+            'rx_health': dict(self._rx_health),
             'rf_module': self._rf_module,
             'smeter_enabled': self._smeter_enabled,
             'audio_connected': self.server_connected,
@@ -479,6 +547,7 @@ class KV4PPlugin(RadioPlugin):
                 if _err:
                     print(f"  [KV4P] WARNING: {_label} {_err}")
 
+            self._rx_last = self._pause = None   # a reconnect is not a pause
             self._apply_group()
             time.sleep(0.3)
 
@@ -538,10 +607,42 @@ class KV4PPlugin(RadioPlugin):
             self._transmitting = False
             self._status_dirty = True
 
+    def _note_rx_arrival(self, pcm):
+        """Log pauses in the radio's audio, and whether it was late or lost.
+
+        The radio streams all the time except while transmitting, squelch
+        closed or not. A second after a pause, audio that was only held up
+        (USB, a busy reader thread) has arrived in a burst; lost audio has not.
+        """
+        now = self._clock()
+        last, self._rx_last = self._rx_last, now
+        if self._transmitting or self._ptt_on_state:
+            self._rx_last = self._pause = None
+            return
+        dur = len(pcm) / 2 / 48000
+        if last is not None and now - last > _PAUSE_LOG_S and self._pause is None:
+            self._pause = [now, now - last, 0.0]
+        p = self._pause
+        if p is None:
+            return
+        p[2] += dur
+        if now - p[0] < 1.0:
+            return
+        self._pause = None
+        gap_ms = int(p[1] * 1000)
+        lost_ms = max(0, int((p[1] + now - p[0] - p[2]) * 1000))
+        h = self._rx_health
+        h['rx_pauses'] += 1
+        h['rx_pause_max_ms'] = max(h['rx_pause_max_ms'], gap_ms)
+        when = time.strftime('%H:%M:%S', time.localtime(time.time() - (now - p[0])))
+        print(f"  [{when}] [KV4P] no radio audio for {gap_ms} ms, then it came back; "
+              f"about {lost_ms} ms never arrived", flush=True)
+
     def _on_rx_pcm(self, pcm):
         if not self.enabled:
             return
         try:
+            self._note_rx_arrival(pcm)
             try:
                 self.audio_level = pcm_level(pcm, self.audio_level)
             except Exception:

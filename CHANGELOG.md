@@ -22,6 +22,11 @@ All notable changes to Radio Gateway.
   CAT data. `/status` has a new `radio_on` for the gateway's own radios.
 - **Fixed a rare startup race** between the numba warm-up and a plugin importing scipy, which could leave the AllStar
   plugin unloaded (seen in the tests, not on a live gateway).
+- **KV4P receive audio plays at the right pitch.** It was 5% low, and the endpoint sent 21 chunks a second to a gateway
+  that plays 20. The plugin now sends exactly 20, with silence in place of audio the radio never sent. Needs a gateway
+  restart.
+- **Receive audio gaps are logged with the time**: `[Link] <name>: receive audio gap` in the gateway log for every link
+  radio, and in the KV4P endpoint log each pause in the radio's audio (late or lost) and each stall of the audio loop.
 
 ## [9.0.0] -- 2026-12-21
 
