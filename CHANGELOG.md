@@ -25,6 +25,9 @@ All notable changes to Radio Gateway.
 - **KV4P receive audio plays at the right pitch.** It was 5% low, and the endpoint sent 21 chunks a second to a gateway
   that plays 20. The plugin now sends exactly 20, with silence in place of audio the radio never sent. Needs a gateway
   restart.
+- **SDR: no more dropouts 10-30 minutes after a start or a stall.** The patched rtl_airband worked off a backlog, then
+  kept removing audio until the buffer ran dry: it asked for twice the correction it can apply, and the rest piled up.
+  Needs `tools/rtl_airband/build.sh` and an SDR restart.
 - **Receive audio gaps are logged with the time**: `[Link] <name>: receive audio gap` in the gateway log for every link
   radio, and in the KV4P endpoint log each pause in the radio's audio (late or lost) and each stall of the audio loop.
 
