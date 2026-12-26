@@ -15,6 +15,261 @@ Subject: [PATCH] radio-gateway: pulse buffer_ms, demod wakeup, stats
  src/rtl_airband.h     |  21 +++++++
  8 files changed, 270 insertions(+), 7 deletions(-)
 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a6f5f0b..8fea000 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -266,6 +266,7 @@ add_custom_command(
+ )
+ 
+ add_library (rtl_airband_base OBJECT
++	blackbox.cpp
+ 	config.cpp
+ 	input-common.cpp
+ 	input-file.cpp
+diff --git a/src/blackbox.cpp b/src/blackbox.cpp
+new file mode 100644
+index 0000000..25bf6db
+--- /dev/null
++++ b/src/blackbox.cpp
+@@ -0,0 +1,190 @@
++/* blackbox.cpp - squelch flight recorder, see blackbox.h (radio-gateway patch) */
++#include "blackbox.h"
++
++#include <pthread.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <syslog.h>
++#include <unistd.h>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <new>
++#include <vector>
++
++#include "input-common.h"
++#include "logging.h"
++#include "rtl_airband.h"
++
++#define BB_RING_SECONDS 8
++#define BB_DUMP_SECONDS 6        // the rest is slack for copying while recording goes on
++#define BB_POST_TRIGGER_BATCHES 12  // 12 x 125 ms after the trigger
++#define BB_MIN_INTERVAL 30       // seconds between dumps
++#define BB_MAX_DUMPS 60          // per run
++
++struct bb_dev_t {
++    bool ok;
++    input_t* input;
++    int channels;
++    std::vector<unsigned char> raw;
++    size_t raw_pos;                // total bytes written
++    std::vector<std::vector<bb_sample_t> > ring;
++    std::vector<size_t> pos;       // total samples written, per channel
++    std::vector<size_t> last_flappy;
++    int countdown;                 // batches until the dump, 0 = idle
++    int trig_channel, trig_freq;
++};
++
++struct bb_job_t {
++    bb_dev_t* d;
++    int device, channel, freq;
++    size_t raw_end;
++    std::vector<size_t> end;
++    struct timeval tv;
++};
++
++static std::vector<bb_dev_t> bb;
++static volatile bool bb_busy = false;
++static time_t bb_last = 0;
++static int bb_dumps = 0;
++
++void bb_init(int device, input_t* input, int channel_count) {
++    if ((int)bb.size() <= device)
++        bb.resize(device + 1);
++    bb_dev_t& d = bb[device];
++    d.ok = false;
++    try {
++        d.input = input;
++        d.channels = channel_count;
++        d.raw.assign((size_t)input->sample_rate * 2 * input->bytes_per_sample * BB_RING_SECONDS, 0);
++        d.ring.assign(channel_count, std::vector<bb_sample_t>((size_t)WAVE_RATE * BB_RING_SECONDS));
++        d.pos.assign(channel_count, 0);
++        d.last_flappy.assign(channel_count, 0);
++        d.raw_pos = 0;
++        d.countdown = 0;
++        d.ok = true;
++    } catch (const std::bad_alloc&) {
++        log(LOG_WARNING, "blackbox: no memory, recorder off\n");
++    }
++}
++
++static bool active(int device) {
++    return device < (int)bb.size() && bb[device].ok;
++}
++
++void bb_raw_input(int device, const unsigned char* data, size_t len) {
++    if (!active(device))
++        return;
++    bb_dev_t& d = bb[device];
++    size_t at = d.raw_pos % d.raw.size(), first = std::min(len, d.raw.size() - at);
++    memcpy(&d.raw[at], data, first);
++    if (first < len)
++        memcpy(&d.raw[0], data + first, len - first);
++    d.raw_pos += len;
++}
++
++void bb_sample(int device, int channel, const bb_sample_t& s) {
++    if (!active(device))
++        return;
++    bb_dev_t& d = bb[device];
++    d.ring[channel][d.pos[channel]++ % d.ring[channel].size()] = s;
++}
++
++// copy the last `want` elements before `end` out of a ring, oldest first
++template <class T>
++static std::vector<T> unroll(const std::vector<T>& ring, size_t end, size_t want) {
++    if (want > end)
++        want = end;
++    std::vector<T> out(want);
++    for (size_t done = 0; done < want;) {
++        size_t at = (end - want + done) % ring.size(), n = std::min(want - done, ring.size() - at);
++        memcpy(&out[done], &ring[at], n * sizeof(T));
++        done += n;
++    }
++    return out;
++}
++
++static bool put(const char* path, const void* p, size_t n) {
++    FILE* f = fopen(path, "wb");
++    if (!f)
++        return false;
++    bool ok = fwrite(p, 1, n, f) == n;
++    return (fclose(f) == 0) && ok;
++}
++
++static void* bb_writer(void* arg) {
++    bb_job_t* j = (bb_job_t*)arg;
++    try {
++        bb_dev_t& d = *j->d;
++        std::vector<unsigned char> raw = unroll(d.raw, j->raw_end, d.raw.size() / BB_RING_SECONDS * BB_DUMP_SECONDS);
++        std::vector<std::vector<bb_sample_t> > ch;
++        for (int c = 0; c < d.channels; c++)
++            ch.push_back(unroll(d.ring[c], j->end[c], (size_t)WAVE_RATE * BB_DUMP_SECONDS));
++
++        char stamp[32], base[200], path[260];
++        struct tm tm;
++        localtime_r(&j->tv.tv_sec, &tm);
++        strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
++        snprintf(base, sizeof(base), "%s/%s-dev%d-%d", BB_DIR, stamp, j->device, j->freq);
++        bool ok = true;
++        snprintf(path, sizeof(path), "%s.iq", base);
++        ok &= put(path, raw.data(), raw.size());
++        for (int c = 0; c < d.channels; c++) {
++            snprintf(path, sizeof(path), "%s.ch%d", base, c);
++            ok &= put(path, ch[c].data(), ch[c].size() * sizeof(bb_sample_t));
++        }
++        char txt[400];
++        int n = snprintf(txt, sizeof(txt), "end=%ld.%06ld trigger_channel=%d trigger_freq=%d centerfreq=%d sample_rate=%d bytes_per_sample=%d sfmt=%d fullscale=%f fft_size=%zu seconds=%d\n",
++                         (long)j->tv.tv_sec, (long)j->tv.tv_usec, j->channel, j->freq, d.input->centerfreq, d.input->sample_rate, d.input->bytes_per_sample, (int)d.input->sfmt, d.input->fullscale,
++                         fft_size, BB_DUMP_SECONDS);
++        snprintf(path, sizeof(path), "%s.txt", base);
++        ok &= put(path, txt, n);
++        log(ok ? LOG_NOTICE : LOG_WARNING, "blackbox: %s %s\n", ok ? "saved" : "FAILED to save", base);
++    } catch (const std::bad_alloc&) {
++        log(LOG_WARNING, "blackbox: no memory for a dump\n");
++    }
++    delete j;
++    bb_busy = false;
++    return NULL;
++}
++
++void bb_batch(int device, int channel, int frequency, size_t flappy_count) {
++    if (!active(device))
++        return;
++    bb_dev_t& d = bb[device];
++    bool flapped = flappy_count > d.last_flappy[channel];
++    d.last_flappy[channel] = flappy_count;
++    if (flapped && d.countdown == 0 && !bb_busy && bb_dumps < BB_MAX_DUMPS && time(NULL) - bb_last >= BB_MIN_INTERVAL) {
++        struct stat st;
++        if (stat(BB_DIR, &st) == 0 && S_ISDIR(st.st_mode)) {
++            d.countdown = BB_POST_TRIGGER_BATCHES;
++            d.trig_channel = channel;
++            d.trig_freq = frequency;
++        }
++        return;
++    }
++    // count batches on the last channel only, so every channel's ring is complete
++    if (d.countdown == 0 || channel != d.channels - 1 || --d.countdown > 0)
++        return;
++    bb_job_t* j = new (std::nothrow) bb_job_t;
++    if (!j)
++        return;
++    j->d = &d;
++    j->device = device;
++    j->channel = d.trig_channel;
++    j->freq = d.trig_freq;
++    j->raw_end = d.raw_pos;
++    j->end = d.pos;
++    gettimeofday(&j->tv, NULL);
++    bb_busy = true;
++    bb_last = time(NULL);
++    bb_dumps++;
++    pthread_t t;
++    if (pthread_create(&t, NULL, bb_writer, j) != 0) {
++        delete j;
++        bb_busy = false;
++        return;
++    }
++    pthread_detach(t);
++}
+diff --git a/src/blackbox.h b/src/blackbox.h
+new file mode 100644
+index 0000000..b4f91ff
+--- /dev/null
++++ b/src/blackbox.h
+@@ -0,0 +1,41 @@
++/*
++ * blackbox.h - squelch flight recorder (radio-gateway patch)
++ *
++ * Keeps the last BB_RING_SECONDS of the raw device input and, per channel, of
++ * every value the squelch decides on. When a channel's squelch flaps, the
++ * window around it is written to BB_DIR, but only if that directory exists:
++ * mkdir (or symlink) turns it on, removing it turns it off, no restart needed.
++ * The raw input can be replayed through the "file" input type.
++ */
++#ifndef _BLACKBOX_H
++#define _BLACKBOX_H
++
++#include <cstddef>
++#include <cstdint>
++
++struct input_t;
++class Squelch;
++
++#define BB_DIR "/dev/shm/rtl_airband_blackbox"
++
++// one per channel per 16 kHz sample, written to disk as is (32 bytes)
++struct bb_sample_t {
++    float i, q;       // channel I/Q straight from the FFT, before derotation and filter;
++                      // AGC_EXTRA (100) samples older than raw_mag, as in demodulate()
++    float raw_mag;    // what process_raw_sample() saw
++    float filt_mag;   // what process_filtered_sample() saw, -1 if not called
++    float pre;        // pre_filter_.capped_
++    float post;       // post_filter_.capped_
++    float post_min;   // level post has to stay above
++    int16_t delay;    // delay_
++    uint8_t state;    // current_state_: 0 CLOSED 1 OPENING 2 CLOSING 3 LOW_SIGNAL_ABORT 4 OPEN
++    uint8_t next;     // next_state_
++};
++
++void bb_init(int device, input_t* input, int channel_count);
++void bb_raw_input(int device, const unsigned char* data, size_t len);
++void bb_sample(int device, int channel, const bb_sample_t& s);
++// once per channel per batch; starts a dump when flappy_count went up
++void bb_batch(int device, int channel, int frequency, size_t flappy_count);
++
++#endif /* _BLACKBOX_H */
 diff --git a/src/config.cpp b/src/config.cpp
 index d8e26f1..4e328d1 100644
 --- a/src/config.cpp
@@ -66,6 +321,24 @@ index ffade02..7590eb7 100644
  };
  
  input_t* input_new(char const* const type);
+diff --git a/src/input-file.cpp b/src/input-file.cpp
+index 23763eb..b0821b2 100644
+--- a/src/input-file.cpp
++++ b/src/input-file.cpp
+@@ -45,6 +45,13 @@ int file_parse_config(input_t* const input, libconfig::Setting& cfg) {
+         error();
+     }
+ 
++    // default U8; S16 replays a blackbox .iq dump
++    if (cfg.exists("s16") && (bool)cfg["s16"]) {
++        input->sfmt = SFMT_S16;
++        input->bytes_per_sample = sizeof(int16_t);
++        input->fullscale = (float)SHRT_MAX - 0.5f;
++    }
++
+     if (cfg.exists("speedup_factor")) {
+         if (cfg["speedup_factor"].getType() == libconfig::Setting::TypeInt) {
+             dev_data->speedup_factor = (int)cfg["speedup_factor"];
 diff --git a/src/input-helpers.cpp b/src/input-helpers.cpp
 index 172a91a..754e2b0 100644
 --- a/src/input-helpers.cpp
@@ -88,7 +361,7 @@ index 172a91a..754e2b0 100644
      pthread_mutex_unlock(&input->buffer_lock);
  }
 diff --git a/src/output.cpp b/src/output.cpp
-index a22cc22..41fb400 100644
+index a22cc22..ede1852 100644
 --- a/src/output.cpp
 +++ b/src/output.cpp
 @@ -20,6 +20,7 @@
@@ -99,7 +372,34 @@ index a22cc22..41fb400 100644
  #include <stdio.h>
  #include <sys/stat.h>
  #include <sys/time.h>
-@@ -952,7 +953,72 @@ static void output_device_buffer_overflows(FILE* f) {
+@@ -870,6 +871,26 @@ static void output_channel_flappy_counter(FILE* f) {
+     fprintf(f, "\n");
+ }
+ 
++static void output_channel_squelch_close_counter(FILE* f) {
++    fprintf(f,
++            "# HELP channel_squelch_close_counter Why the squelch closed (or gave up opening).\n"
++            "# TYPE channel_squelch_close_counter counter\n");
++
++    for (int i = 0; i < device_count; i++) {
++        device_t* dev = devices + i;
++        for (int j = 0; j < dev->channel_count; j++) {
++            channel_t* channel = dev->channels + j;
++            for (int k = 0; k < channel->freq_count; k++) {
++                for (int r = 0; r < Squelch::CLOSE_REASONS; r++) {
++                    fprintf(f, "channel_squelch_close_counter{freq=\"%.3f\",reason=\"%s\"}\t%zu\n", channel->freqlist[k].frequency / 1000000.0, Squelch::close_reason_name(r),
++                            channel->freqlist[k].squelch.close_count(r));
++                }
++            }
++        }
++    }
++    fprintf(f, "\n");
++}
++
+ static void output_channel_ctcss_counter(FILE* f) {
+     fprintf(f,
+             "# HELP channel_ctcss_counter count of windows with CTCSS detected.\n"
+@@ -952,7 +973,72 @@ static void output_device_buffer_overflows(FILE* f) {
          fprintf(f, "buffer_overflow_count{device=\"%d\"}\t%zu\n", i, dev->input->overflow_count);
      }
      fprintf(f, "\n");
@@ -172,7 +472,7 @@ index a22cc22..41fb400 100644
  
  static void output_output_overruns(FILE* f) {
      fprintf(f,
-@@ -1003,9 +1069,13 @@ void write_stats_file(timeval* last_stats_write) {
+@@ -1003,9 +1089,13 @@ void write_stats_file(timeval* last_stats_write) {
  
      *last_stats_write = current_time;
  
@@ -188,7 +488,14 @@ index a22cc22..41fb400 100644
          return;
      }
  
-@@ -1023,8 +1093,14 @@ void write_stats_file(timeval* last_stats_write) {
+@@ -1017,14 +1107,21 @@ void write_stats_file(timeval* last_stats_write) {
+     output_channel_squelch_counter(file);
+     output_channel_squelch_levels(file);
+     output_channel_flappy_counter(file);
++    output_channel_squelch_close_counter(file);
+     output_channel_ctcss_counter(file);
+     output_channel_no_ctcss_counter(file);
+     output_channel_split_tx_dropped_counters(file);
      output_device_buffer_overflows(file);
      output_output_overruns(file);
      output_input_overruns(file);
@@ -400,10 +707,18 @@ index af57ab4..f7ec91d 100644
          goto end;
      if (pulse_write_single_stream(pdata->left, pdata, data_left, len, true) < 0)
 diff --git a/src/rtl_airband.cpp b/src/rtl_airband.cpp
-index 9a569fe..15df7ef 100644
+index 9a569fe..d95c2e4 100644
 --- a/src/rtl_airband.cpp
 +++ b/src/rtl_airband.cpp
-@@ -421,9 +421,24 @@ void* demodulate(void* params) {
+@@ -63,6 +63,7 @@
+ #include "input-common.h"
+ #include "logging.h"
+ #include "rtl_airband.h"
++#include "blackbox.h"
+ #include "squelch.h"
+ 
+ #ifdef WITH_PROFILING
+@@ -421,9 +422,24 @@ void* demodulate(void* params) {
          // number of input bytes per output wave sample (x 2 for I and Q)
          size_t bps = 2 * dev->input->bytes_per_sample * (size_t)round((double)dev->input->sample_rate / (double)WAVE_RATE);
          if (available < bps * FFT_BATCH + fft_size * dev->input->bytes_per_sample * 2) {
@@ -430,6 +745,59 @@ index 9a569fe..15df7ef 100644
              continue;
          }
  
+@@ -532,6 +548,12 @@ void* demodulate(void* params) {
+                     float& real = channel->iq_in[2 * (j - AGC_EXTRA)];
+                     float& imag = channel->iq_in[2 * (j - AGC_EXTRA) + 1];
+ 
++                    bb_sample_t bbs;
++                    bbs.i = real;
++                    bbs.q = imag;
++                    bbs.raw_mag = channel->wavein[j];
++                    bbs.filt_mag = -1.0f;
++
+                     fparms->squelch.process_raw_sample(channel->wavein[j]);
+ 
+                     // If squelch is open / opening and using I/Q, then cleanup the signal and possibly update squelch.
+@@ -553,9 +575,12 @@ void* demodulate(void* params) {
+ 
+                         // update squelch post-cleanup
+                         if (fparms->lowpass_filter.enabled()) {
++                            bbs.filt_mag = channel->wavein[j];
+                             fparms->squelch.process_filtered_sample(channel->wavein[j]);
+                         }
+                     }
++                    fparms->squelch.trace(bbs);
++                    bb_sample(device_num, i, bbs);
+ 
+                     if (fparms->modulation == MOD_AM) {
+                         // if squelch is just opening then bootstrip agcavgfast with prior values of wavein
+@@ -646,6 +671,7 @@ void* demodulate(void* params) {
+                         }
+                     }
+                 }
++                bb_batch(device_num, i, fparms->frequency, fparms->squelch.flappy_count());
+                 memmove(channel->wavein, channel->wavein + WAVE_BATCH, (dev->waveend - WAVE_BATCH) * sizeof(float));
+                 if (channel->needs_raw_iq) {
+                     memmove(channel->iq_in, channel->iq_in + 2 * WAVE_BATCH, (dev->waveend - WAVE_BATCH) * sizeof(float) * 2);
+@@ -694,6 +720,7 @@ void* demodulate(void* params) {
+             }
+         }
+ 
++        bb_raw_input(device_num, dev->input->buffer + dev->input->bufs, bps * FFT_BATCH);
+         dev->input->bufs = (dev->input->bufs + bps * FFT_BATCH) % dev->input->buf_size;
+         device_num = next_device(demod_params, device_num);
+     }
+@@ -1135,6 +1162,10 @@ int main(int argc, char* argv[]) {
+ 
+     sincosf_lut_init();
+ 
++    // squelch flight recorder: needs the sample format, so after input_start()
++    for (int i = 0; i < device_count; i++)
++        bb_init(i, devices[i].input, devices[i].channel_count);
++
+     // Startup the demod threads
+     for (int i = 0; i < demod_thread_count; i++) {
+         pthread_create(&demod_threads[i], NULL, &demodulate, &demod_params[i]);
 diff --git a/src/rtl_airband.h b/src/rtl_airband.h
 index 8d58112..0444f90 100644
 --- a/src/rtl_airband.h
@@ -462,6 +830,104 @@ index 8d58112..0444f90 100644
  };
  #endif /* WITH_PULSEAUDIO */
  
--- 
-2.56.0
-
+diff --git a/src/squelch.cpp b/src/squelch.cpp
+index dd667ef..51a73a1 100644
+--- a/src/squelch.cpp
++++ b/src/squelch.cpp
+@@ -58,6 +58,8 @@ Squelch::Squelch(void) {
+     sample_count_ = -1;
+     flappy_count_ = 0;
+     low_signal_count_ = 0;
++    for (int i = 0; i < CLOSE_REASONS; i++)
++        close_count_[i] = 0;
+ 
+     recent_sample_size_ = 1000;
+     flap_opens_threshold_ = 3;
+@@ -192,6 +194,20 @@ const size_t& Squelch::no_ctcss_count(void) const {
+     return ctcss_slow_.not_found_count();
+ }
+ 
++const char* Squelch::close_reason_name(int reason) {
++    static const char* const names[CLOSE_REASONS] = {"level", "post_filter", "low_signal", "opening_level", "opening_post_filter"};
++    return names[reason];
++}
++
++void Squelch::trace(bb_sample_t& s) const {
++    s.pre = pre_filter_.capped_;
++    s.post = post_filter_.capped_;
++    s.post_min = buffer_[buffer_tail_];
++    s.delay = (int16_t)delay_;
++    s.state = (uint8_t)current_state_;
++    s.next = (uint8_t)next_state_;
++}
++
+ void Squelch::process_raw_sample(const float& sample) {
+     // Update current state based on previous state from last iteration
+     update_current_state();
+@@ -222,6 +238,7 @@ void Squelch::process_raw_sample(const float& sample) {
+     // Check signal against thresholds
+     if (current_state_ == OPEN && !has_signal()) {
+         debug_print("Closing at %zu: no signal after timeout (%f, %f, %f)\n", sample_count_, pre_filter_.capped_, post_filter_.capped_, squelch_level());
++        close_count_[has_pre_filter_signal() ? POST_FILTER : LEVEL]++;
+         set_state(CLOSING);
+     }
+ 
+@@ -239,6 +256,8 @@ void Squelch::process_raw_sample(const float& sample) {
+             low_signal_count_++;
+             if (low_signal_count_ >= low_signal_abort_) {
+                 debug_print("Low signal abort at %zu: low signal count %d\n", sample_count_, low_signal_count_);
++                if (current_state_ == OPEN)
++                    close_count_[LOW_SIGNAL]++;
+                 set_state(LOW_SIGNAL_ABORT);
+             }
+         }
+@@ -271,6 +290,8 @@ void Squelch::process_filtered_sample(const float& sample) {
+     // Always comparing the post-filter average to the buffered pre-filtered value
+     if (post_filter_.capped_ < buffer_[buffer_tail_]) {
+         debug_print("Closing at %zu: signal level post filter (%f < %f)\n", sample_count_, post_filter_.capped_, squelch_level());
++        if (current_state_ == OPENING && next_state_ == OPENING)
++            close_count_[OPENING_POST_FILTER]++;
+         set_state(CLOSED);
+     }
+ }
+@@ -391,6 +412,7 @@ void Squelch::update_current_state(void) {
+                     next_state_ = OPEN;
+                 } else {
+                     debug_print("%zu: no signal after OPENING delay, going to CLOSED\n", sample_count_);
++                    close_count_[has_pre_filter_signal() ? OPENING_POST_FILTER : OPENING_LEVEL]++;
+                     next_state_ = CLOSED;
+                 }
+             }
+diff --git a/src/squelch.h b/src/squelch.h
+index ce1c69c..0590e9b 100644
+--- a/src/squelch.h
++++ b/src/squelch.h
+@@ -26,6 +26,7 @@
+ #include <stdio.h>  // needed for debug file output
+ #endif              /* DEBUG_SQUELCH */
+ 
++#include "blackbox.h"  // bb_sample_t
+ #include "ctcss.h"
+ 
+ /*
+@@ -95,6 +96,12 @@ class Squelch {
+     const size_t& ctcss_count(void) const;
+     const size_t& no_ctcss_count(void) const;
+ 
++    // why the squelch left OPEN, or gave up while OPENING
++    enum CloseReason { LEVEL, POST_FILTER, LOW_SIGNAL, OPENING_LEVEL, OPENING_POST_FILTER, CLOSE_REASONS };
++    static const char* close_reason_name(int reason);
++    const size_t& close_count(int reason) const { return close_count_[reason]; }
++    void trace(bb_sample_t& s) const;
++
+ #ifdef DEBUG_SQUELCH
+     ~Squelch(void);
+     void set_debug_file(const char* filepath);
+@@ -141,6 +148,7 @@ class Squelch {
+     size_t sample_count_;   // number of samples processed (for logging)
+     size_t flappy_count_;   // number of times squelch was detected as flapping OPEN/CLOSED
+     int low_signal_count_;  // number of repeated samples below squelch
++    size_t close_count_[CLOSE_REASONS];
+ 
+     // Flap detection parameters
+     size_t recent_sample_size_;    // number of samples defined as "recent"

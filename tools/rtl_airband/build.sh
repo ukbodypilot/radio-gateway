@@ -23,6 +23,11 @@
 #   - stats file: pulse_underflow_count{stream} counter, pulse_latency_ms{stream}
 #     gauge (buffered audio before the last write), and written via
 #     tmp + rename() so a reader never sees a half-written file.
+#   - squelch: channel_squelch_close_counter{freq,reason} says why it closed, and
+#     a flight recorder (src/blackbox.h): when a channel flaps, the raw input and
+#     every squelch value for the 6 s around it go to /dev/shm/rtl_airband_blackbox
+#     (~54 MB each, at most 60 per run). Only if that directory or symlink exists.
+#     `s16 = true` on a "file" input replays the .iq.
 #   - "buffer overflow" warning via log() instead of cerr, so a daemonised
 #     rtl_airband reports it to syslog.
 #
