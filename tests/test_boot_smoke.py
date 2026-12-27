@@ -3,7 +3,9 @@
 
 The gateway is started for real (radio_gateway.Config + RadioGateway.run)
 with every radio, network service and hardware feature switched off, the
-web server on a free local port, and the hardware libraries stubbed. It runs
+web server on a free local port, and the process sealed off the hardware by
+tests/_offbox.py (stub libraries even where the real ones exist, no external
+programs, no /dev, a scratch HOME), so it is safe on the gateway box. It runs
 in a scratch copy of the repo made of symlinks, so its logs, state files and
 routing config land in a temp folder, never in the real repo (lifecycle
 run() deletes old logs in <repo>/logs).
@@ -30,11 +32,15 @@ import base64, json, os, socket, sys, threading, time, urllib.request
 scratch = sys.argv[1]
 os.chdir(scratch)
 sys.path.insert(0, scratch); sys.path.insert(0, os.path.join(scratch, 'tests'))
-import _hwstubs  # noqa
+import _offbox
+_offbox.seal()
 s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
-off = ['MUMBLE', 'TH9800', 'CAT_CONTROL', 'SDR', 'SDR2', 'GATEWAY_LINK',
+# Everything that talks to a radio, a network service or a fixed port is off.
+off = ['MUMBLE', 'TH9800', 'CAT_CONTROL', 'SDR', 'SDR2', 'GATEWAY_LINK', 'KV4P', 'D75',
        'CLOUDFLARE_TUNNEL', 'DDNS', 'EMAIL', 'GPS', 'TRANSCRIPTION', 'STREAM_OUTPUT',
-       'ADSB', 'USBIP', 'PACKET', 'USRP', 'USRP2', 'AUTOMATION', 'SPEAKER_ID']
+       'ADSB', 'USBIP', 'PACKET', 'USRP', 'USRP2', 'AUTOMATION', 'SPEAKER_ID',
+       'SMART_ANNOUNCE', 'TTS', 'ANNOUNCE_INPUT', 'SPEAKER_OUTPUT', 'WEB_MIC', 'WEB_MONITOR',
+       'ALERT_ENGINE', 'GDRIVE', 'ECHOLINK', 'REPEATER_DB']
 with open('gateway_config.txt', 'w') as f:
     f.write('ENABLE_WEB_CONFIG = true\nWEB_CONFIG_PORT = %d\n'
             'WEB_CONFIG_PASSWORD = smoke-test-pw\n' % port)

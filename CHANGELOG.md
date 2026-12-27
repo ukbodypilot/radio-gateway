@@ -4,6 +4,13 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **`/status` is built from one part per subsystem** (`core/status.py`: general, levels, AllStar, processing, CAT,
+  handhelds, links, playback, streaming, services, start-up). The output is the same, plus `startup_failed` (start-up
+  steps that raised, which also show as a toast). A part that raises now costs only its own keys and is named in
+  `status_errors`; before, one exception made the whole `/status` fail.
+- **The boot and plugin tests are safe on the gateway box**: `tests/_offbox.py` stubs hidapi, PyAudio, pyserial, the
+  KV4P driver and Bluetooth even where the real ones are installed, refuses external programs and `/dev`, uses a
+  scratch HOME and rebinds fixed ports, so neither test can reach a radio, a settings file or a live port.
 - **Start-up is a list of named steps.** `gateway_setup.SETUP_STEPS` lists the 25 setup phases in order with the reason
   for each constraint, and `run()` builds its subsystems from `SUBSYSTEM_STEPS`. Each step is timed and isolated: one
   that raises is reported and the rest still run (before, one exception in a phase stopped every later phase and the

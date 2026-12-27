@@ -1119,6 +1119,9 @@ def run_steps(gw, steps, phase):
             ok, err = False, f'{type(e).__name__}: {e}'
             print(f"✗ Start-up step '{name}' failed: {err}")
             traceback.print_exc()
+            notify = getattr(gw, 'notify', None)     # the web UI's toast list
+            if notify:
+                notify(f"Start-up step '{name}' failed: {err}")
         took = time.monotonic() - t0
         gw._startup_steps.append({'phase': phase, 'name': name, 'seconds': round(took, 3),
                                   'ok': ok, 'error': err})

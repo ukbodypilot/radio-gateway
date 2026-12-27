@@ -6,9 +6,10 @@ setup() used a name only set on a fallback path (NameError), and the KV4P
 endpoint plugin had no fallback for an older gateway_link.py, so its
 endpoint crash-looped. Importing a module is not enough; this runs setup().
 
-Each case runs in its own process with the hardware stubs, and with every
-external program refused (subprocess and os.system raise), so nothing here
-touches a radio, sudo or /etc.
+Each case runs in its own process sealed off the hardware by tests/_offbox.py
+(stub hid/pyaudio/serial/kv4p/Bluetooth even where the real ones exist, no
+external programs, no /dev, a scratch HOME, fixed ports rebound to free
+ones), so it is safe to run on the gateway box while the live gateway runs.
 
 1. In-gateway plugins: plugin_loader.discover_plugins with every one enabled.
    setup() may return False off the box; it must not raise.
@@ -27,14 +28,11 @@ ROOT = os.path.dirname(HERE)
 FAIL = []
 
 _PRELUDE = r'''
-import os, sys, subprocess
+import os, sys
 ROOT, TOOLS = sys.argv[1], os.path.join(sys.argv[1], 'tools')
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, 'tests'))
-import _hwstubs  # noqa
-def _no(*a, **k): raise FileNotFoundError('test: no external programs')
-for _n in ('Popen', 'run', 'call', 'check_call', 'check_output'):
-    setattr(subprocess, _n, _no)
-os.system = lambda *a, **k: 1
+import _offbox
+_offbox.seal(rebind_ports=True)
 '''
 
 _LOCAL = _PRELUDE + r'''
@@ -82,7 +80,8 @@ old, name = sys.argv[1], sys.argv[2]
 sys.path.insert(0, old)                                # the old gateway_link wins
 sys.path.insert(1, os.path.join(sys.argv[3], 'tools'))
 sys.path.insert(2, sys.argv[3]); sys.path.insert(3, os.path.join(sys.argv[3], 'tests'))
-import _hwstubs  # noqa
+import _offbox
+_offbox.seal(rebind_ports=True)
 import importlib
 importlib.import_module(name)
 print('IMPORTED'); sys.stdout.flush(); os._exit(0)
@@ -107,7 +106,38 @@ def run(code, *args, timeout=60):
 BAD = ('setup failed', 'Failed to import', 'Traceback', 'NameError', 'ImportError',
        'AttributeError', 'raised')
 
-print("1. in-gateway plugins load and run setup()")
+_SEALED = r'''
+import os, sys, socket, subprocess
+sys.path.insert(0, os.path.join(sys.argv[1], 'tests'))
+home = os.environ.get('HOME')
+import _offbox
+_offbox.seal(rebind_ports=True)
+def refused(fn):
+    try:
+        fn()
+    except OSError:
+        return True
+    return False
+import serial, hid, pyaudio
+print('DEV', refused(lambda: open('/dev/ttyUSB0', 'rb')))
+print('BT', refused(lambda: socket.socket(getattr(socket, 'AF_BLUETOOTH', 31), socket.SOCK_STREAM, 3)))
+print('PROG', refused(lambda: subprocess.run(['true'])))
+print('SERIAL', refused(lambda: serial.Serial('/dev/ttyUSB0')))
+print('HID', refused(lambda: hid.device()))
+print('HOME', os.environ['HOME'] != home)
+s = socket.socket(); s.bind(('127.0.0.1', 34001)); print('PORT', s.getsockname()[1] != 34001)
+sys.stdout.flush(); os._exit(0)
+'''
+
+print("0. the seal holds (tests/_offbox.py)")
+rc, out = run(_SEALED, ROOT)
+for key, what in (('DEV', 'opening /dev is refused'), ('BT', 'Bluetooth sockets are refused'),
+                  ('PROG', 'external programs are refused'), ('SERIAL', 'pyserial is a stub'),
+                  ('HID', 'hidapi is a stub'), ('HOME', 'HOME is a scratch folder'),
+                  ('PORT', 'a fixed port is rebound to a free one')):
+    check(what, f'{key} True' in out, out[-400:])
+
+print("\n1. in-gateway plugins load and run setup()")
 rc, out = run(_LOCAL, ROOT)
 check('discover_plugins finished', rc == 0 and 'PLUGINS' in out, out[-500:])
 bad = [ln for ln in out.splitlines() if any(b in ln for b in BAD)]
@@ -121,7 +151,7 @@ for m in endpoint_mods:
     rc, out = run(_ENDPOINT, ROOT, m, timeout=120)
     bad = [ln for ln in out.splitlines() if any(b in ln for b in BAD)]
     check(f'{m}: setup() ran', rc == 0 and 'SETUP ' in out and not bad,
-          (('\n'.join(bad[:4])) or out[-300:]))
+          f'exit {rc}: ' + (('\n'.join(bad[:4])) or out[-800:]))
 
 print("\n3. endpoint plugins beside an older gateway_link.py")
 old = tempfile.mkdtemp(prefix='rg_oldlink_')
