@@ -43,8 +43,5 @@ need):
 |---|---|
 | `web_routes()` | Return `[(path, handler), ...]` to register on the gateway's HTTP server |
 | `mcp_tools()` | Return MCP tool callables to expose via the AI control interface |
-| `on_bus_attach(bus_id)` | Notified when a routing connection adds your plugin to a bus |
-| `on_bus_detach(bus_id)` | Notified when a routing connection removes your plugin from a bus |
-| `on_ptt_change(state)` | Notified when an upstream bus toggles PTT |
 
 See `plugins/_base.py` for the full contract reference.

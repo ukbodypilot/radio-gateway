@@ -20,13 +20,13 @@ from types import SimpleNamespace
 
 import numpy as np
 
-# Endpoint imports — gateway_link.py defines RadioPlugin and is import-safe
+# Endpoint imports — gateway_link.py defines EndpointPlugin and is import-safe
 # both on the gateway and on an endpoint (it conditionally pulls server bits).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from audio_util import AudioProcessor, pcm_level  # noqa: E402
-from gateway_link import RadioPlugin                       # noqa: E402
+from gateway_link import EndpointPlugin                    # noqa: E402
 
 
 _FREQ_RANGES = {
@@ -67,7 +67,7 @@ _PAUSE_LOG_S = 0.15
 _MAX_FILL_S = 2.0
 
 
-class KV4PPlugin(RadioPlugin):
+class KV4PPlugin(EndpointPlugin):
     """KV4P HT radio plugin (endpoint-hosted, multi-instance capable)."""
 
     name = "kv4p"
@@ -149,7 +149,7 @@ class KV4PPlugin(RadioPlugin):
 
         self._processor = None
 
-        # Bus compat (used by RadioPlugin base; harmless on endpoint)
+        # Bus compat (used by EndpointPlugin base; harmless on endpoint)
         self.enabled = True
         self.ptt_control = True
         self.priority = 2

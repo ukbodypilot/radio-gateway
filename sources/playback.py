@@ -1013,28 +1013,41 @@ class FilePlaybackSource(AudioSource):
                         print(f"\n[Playback] Periodic station ID triggered (every {self.announcement_interval}s)")
 
     def _ensure_station_id_cached(self):
-        """Pre-decode station ID file so periodic announcements never block."""
+        """Start decoding the station ID file in the background so a periodic
+        announcement never decodes on the bus tick. This used to decode
+        inline, on the tick, the first time it ran (150-450 ms stall)."""
         path = self.file_status.get('0', {}).get('path')
-        if path and not hasattr(self, '_station_id_pcm'):
-            pcm = self._decode_file(path)
-            if pcm:
-                self._station_id_pcm = pcm
-                self._station_id_path = path
+        if path and getattr(self, '_station_id_path', None) != path:
+            self._decode_station_id_bg(path)
 
     def _get_station_id_cached(self, path):
-        """Return cached station ID PCM, re-decoding only if path changed."""
-        if hasattr(self, '_station_id_pcm') and getattr(self, '_station_id_path', '') == path:
+        """Return cached station ID PCM; if the path changed, decode it in the
+        background and return None this time."""
+        if getattr(self, '_station_id_path', '') == path and getattr(self, '_station_id_pcm', None):
             return self._station_id_pcm
-        # Path changed — decode in background (return None this tick, decode for next)
-        import threading
-        def _bg_decode():
-            pcm = self._decode_file(path)
-            if pcm:
-                self._station_id_pcm = pcm
-                self._station_id_path = path
-        threading.Thread(target=_bg_decode, daemon=True).start()
+        self._decode_station_id_bg(path)
         return None
-    
+
+    def _decode_station_id_bg(self, path):
+        """One background decode at a time (it used to start a thread on every
+        50 ms tick until the first one finished)."""
+        if getattr(self, '_station_id_decoding', None) == path:
+            return
+        self._station_id_decoding = path
+        import threading
+
+        def _bg_decode():
+            try:
+                pcm = self._decode_file(path)
+                if pcm:
+                    self._station_id_pcm = pcm
+                    self._station_id_path = path
+            except Exception:
+                log_exc()
+            finally:
+                self._station_id_decoding = None
+        threading.Thread(target=_bg_decode, daemon=True, name='station-id-decode').start()
+
     def get_audio(self, chunk_size):
         """Get audio chunk from file playback"""
         import os

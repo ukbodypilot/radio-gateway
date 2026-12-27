@@ -93,7 +93,7 @@ class TH9800Plugin:
 
     Migrated to ``plugins/`` in Phase 2.B. The class is duck-typed against
     ``plugins._base.RadioPlugin`` — no inheritance from the legacy
-    ``gateway_link.RadioPlugin`` (that base targets link-endpoint plugins
+    ``gateway_link.EndpointPlugin`` (that base targets link-endpoint plugins
     running on remote hosts, not gateway-resident plugins).
     """
 

@@ -62,6 +62,23 @@ def ensure_samples():
             continue
 
 
+_download_lock = __import__('threading').Lock()
+
+
+def _start_download():
+    """ensure_samples() on a background thread, one at a time."""
+    import threading
+    if not _download_lock.acquire(blocking=False):
+        return
+
+    def _run():
+        try:
+            ensure_samples()
+        finally:
+            _download_lock.release()
+    threading.Thread(target=_run, daemon=True, name='fart-download').start()
+
+
 def _decode(path):
     audio, sr = sf.read(path, dtype='float32')
     if audio.ndim > 1:
@@ -76,10 +93,10 @@ def random_fart(rng=None):
     """Pick a random real fart, played as recorded. Returns (pcm, name)."""
     files = list_farts()
     if not files:
-        ensure_samples()
-        files = list_farts()
-    if not files:
-        raise RuntimeError("no fart samples in audio/farts/ (download failed)")
+        # Download in the background: doing it here held the HTTP request for
+        # up to 12 x 10 s when offline. The next press plays one.
+        _start_download()
+        raise RuntimeError("fart samples are downloading to audio/farts/; try again in a moment")
 
     rng = rng or random.Random()
     path = rng.choice(files)

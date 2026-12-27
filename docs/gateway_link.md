@@ -32,7 +32,7 @@ Gateway (mixer + web UI + link server :9700)
 
 | File | Purpose |
 |------|---------|
-| `gateway_link.py` | Protocol, server, client, `RadioPlugin` base, `AudioPlugin`, `AIOCPlugin`, `PttTimeOutTimer`, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
+| `gateway_link.py` | Protocol, server, client, `EndpointPlugin` base, `AudioPlugin`, `AIOCPlugin`, `PttTimeOutTimer`, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
 | `tools/link_endpoint.py` | The endpoint script: plugin registry, gain, status reporter, tunnel fallback, self-update. |
 | `tools/d75_link_plugin.py`, `tools/kv4p_link_plugin.py`, `tools/ic7100_link_plugin.py` | Hardware plugins loaded by the endpoint (`--plugin d75` etc.). |
 | `tools/log_shipper.py` | Ships the endpoint's stdout/stderr to the gateway (see [endpoint_logs_design.md](endpoint_logs_design.md)). |
@@ -245,12 +245,12 @@ ones keep working. To enroll a new endpoint later, turn it back on briefly.
 
 ## Plugin architecture
 
-### RadioPlugin base class
+### EndpointPlugin base class
 
-Endpoint plugins subclass `RadioPlugin` in `gateway_link.py`:
+Endpoint plugins subclass `EndpointPlugin` in `gateway_link.py` (the old name `RadioPlugin` still works):
 
 ```python
-class RadioPlugin:
+class EndpointPlugin:
     name = "base"
     capabilities = {"audio_rx": False, "audio_tx": False, "ptt": False,
                     "frequency": False, "ctcss": False, "power": False,

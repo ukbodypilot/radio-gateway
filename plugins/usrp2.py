@@ -25,12 +25,15 @@ except ImportError:   # file used on its own (worker copy, self-test run)
 import os
 import sys
 
-# usrp.py lives in the same plugins/ directory
-_here = os.path.dirname(os.path.abspath(__file__))
-if _here not in sys.path:
-    sys.path.insert(0, _here)
-
-from usrp import UsrpPlugin  # noqa: E402
+# Import usrp.py the way the loader does (plugins.usrp), so there is one
+# copy of the module. Run on its own from plugins/, fall back to the path.
+try:
+    from plugins.usrp import UsrpPlugin
+except ImportError:
+    _here = os.path.dirname(os.path.abspath(__file__))
+    if _here not in sys.path:
+        sys.path.insert(0, _here)
+    from usrp import UsrpPlugin  # noqa: E402
 
 _SUFFIXES = (
     'REMOTE_HOST', 'REMOTE_PORT', 'LISTEN_PORT',
@@ -85,3 +88,6 @@ class Usrp2Plugin(UsrpPlugin):
         # why a placeholder added upstream rendered literally here.
         return (("'/usrp/control'", "'/usrp2/control'"),
                 ("'/usrp/status'",  "'/usrp2/status'"))
+
+
+PLUGIN_CLASS = Usrp2Plugin

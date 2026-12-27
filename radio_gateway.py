@@ -9,19 +9,6 @@ from log_util import log_exc
 import sys
 import os
 
-def _get_version():
-    """Build version from git: tag-based (e.g. 1.0.0, 1.0.0-3-g87ba23a) or commit hash."""
-    try:
-        import subprocess
-        v = subprocess.check_output(
-            ['git', 'describe', '--tags', '--always'],
-            cwd=os.path.dirname(os.path.abspath(__file__)),
-            stderr=subprocess.DEVNULL, text=True).strip()
-        return v.lstrip('v')
-    except Exception:
-        return "unknown"
-
-__version__ = _get_version()
 import time
 import signal
 import subprocess
@@ -112,7 +99,7 @@ class Config:
         elif self.ENABLE_CAT_CONTROL and not self.ENABLE_TH9800:
             self.ENABLE_TH9800 = True
 
-from gateway_core import RadioGateway
+from gateway_core import RadioGateway, __version__  # noqa: F401 (one git describe, not two)
 
 _GATEWAY_LOCK = '/tmp/gateway.lock'
 _STARTUP_LOG = '/tmp/gateway_startup.log'

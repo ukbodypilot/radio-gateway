@@ -34,7 +34,10 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 _project_dir = os.path.dirname(_script_dir)
 sys.path.insert(0, _project_dir)
 
-from gateway_link import RadioPlugin
+try:
+    from gateway_link import EndpointPlugin
+except ImportError:          # this file is copied to the MX by hand; its gateway_link may be older
+    from gateway_link import RadioPlugin as EndpointPlugin
 
 
 # log_exc comes from gateway_link (which falls back to its own copy when the
@@ -1880,7 +1883,7 @@ class IC7100DirewolfRunner:
 # IC7100Plugin
 # ---------------------------------------------------------------------------
 
-class IC7100Plugin(RadioPlugin):
+class IC7100Plugin(EndpointPlugin):
     """ICOM IC-7100 HF/VHF/UHF radio plugin for Gateway Link."""
 
     name = "ic7100"

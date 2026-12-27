@@ -12,13 +12,16 @@ small JSON file, and reloads itself when an update replaces its files.
 import json
 import time
 
-from gateway_link import RadioPlugin
+try:
+    from gateway_link import EndpointPlugin
+except ImportError:          # a partial update left an older gateway_link
+    from gateway_link import RadioPlugin as EndpointPlugin
 
 PANEL_STATUS_FILE = '/tmp/rgpanel.status.json'
 PANEL_STALE_S = 20
 
 
-class DisplayPlugin(RadioPlugin):
+class DisplayPlugin(EndpointPlugin):
     name = 'display'
     capabilities = {
         'display': True,

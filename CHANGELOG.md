@@ -4,6 +4,23 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Fixed a rare tick error** when a link endpoint connected or dropped mid-tick ("dictionary changed size during
+  iteration"); every loop over the endpoints now walks a copy.
+- **Gains and endpoint settings survive a crash mid-save**: `source_gains.json` and the D75 and IC-7100 endpoint
+  settings (gains, TX interlocks) are written to a temp file and renamed.
+- **IC-7100 gain soft-clips** above 0 dB like the other endpoints (it hard-clipped, flat-topping HF transmit audio).
+  Copy `tools/ic7100_link_plugin.py` to the MX by hand as usual.
+- **D75 transmit audio is low-pass filtered** before it drops to 8 kHz for Bluetooth; anything above 4 kHz used to
+  alias into the band.
+- Transcription-feed and Broadcastify-combine errors are logged every 5 minutes instead of once per run.
+- The station ID for periodic announcements is decoded in the background, never on the audio tick, and only once.
+- The fart button downloads its samples in the background instead of inside the web request.
+- Plugins load once, as `plugins.<name>`; the loader no longer puts `plugins/` first on `sys.path`. A plugin module
+  can name its class with `PLUGIN_CLASS`. The endpoint plugin base is now `gateway_link.EndpointPlugin`
+  (`RadioPlugin` still works), so it no longer shares a name with the in-gateway plugin Protocol.
+- Removed: `gateway_utils.py`, `tools/fix_config.sh`, unused compatibility shims, and the plugin `on_bus_attach` /
+  `on_ptt_change` hooks that the gateway never called.
+
 - **Transmit is hold-to-talk on every radio page.** The D75, KV4P and endpoint PTT buttons were toggles (D75 and the
   endpoint cards guessed the current state), and the TH-9800 latched on one click, so a stray tap on a phone kept a
   radio keyed until the time-out. Now the radio is keyed only while the button is held (pointer, Space or Enter); the

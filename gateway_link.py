@@ -2070,10 +2070,10 @@ class GatewayLinkClient:
 
 
 # ---------------------------------------------------------------------------
-# RadioPlugin base class
+# EndpointPlugin base class
 # ---------------------------------------------------------------------------
 
-class RadioPlugin:
+class EndpointPlugin:
     """Base class for link endpoint hardware plugins.
 
     Subclass this to add support for specific radio hardware.
@@ -2213,7 +2213,12 @@ class RadioPlugin:
 # AudioPlugin — generic sound-card plugin
 # ---------------------------------------------------------------------------
 
-class AudioPlugin(RadioPlugin):
+# The old name. It clashed with plugins/_base.RadioPlugin (the in-gateway
+# plugin Protocol); kept for endpoint plugins copied by hand (IC-7100).
+RadioPlugin = EndpointPlugin
+
+
+class AudioPlugin(EndpointPlugin):
     """Generic audio device plugin — streams from any ALSA / PipeWire sound card.
 
     Uses PyAudio (portaudio).  ``pyaudio`` is imported lazily inside

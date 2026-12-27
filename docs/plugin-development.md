@@ -275,9 +275,9 @@ If you need more than a generic sound card (PTT control, frequency tuning, etc.)
 
 ```python
 # my_endpoint_plugin.py
-from gateway_link import RadioPlugin
+from gateway_link import EndpointPlugin
 
-class MyEndpointPlugin(RadioPlugin):
+class MyEndpointPlugin(EndpointPlugin):
     name = "myradio"
     capabilities = {
         "audio_rx": True,   "audio_tx": True,

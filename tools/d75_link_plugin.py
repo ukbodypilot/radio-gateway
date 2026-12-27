@@ -3,7 +3,7 @@
 D75 Link Plugin — TH-D75 Bluetooth radio as a Gateway Link endpoint.
 
 Wraps the existing remote_bt_proxy.py BT classes (SerialManager + AudioManager)
-in the RadioPlugin interface so the D75 appears as a standard link endpoint.
+in the EndpointPlugin interface so the D75 appears as a standard link endpoint.
 
 Audio: D75 SCO is 8kHz 16-bit mono. The link protocol uses 48kHz.
 This plugin resamples between the two rates.
@@ -27,7 +27,10 @@ _project_dir = os.path.dirname(_script_dir)
 sys.path.insert(0, _script_dir)
 sys.path.insert(0, _project_dir)
 
-from gateway_link import RadioPlugin
+try:
+    from gateway_link import EndpointPlugin
+except ImportError:          # a partial update left an older gateway_link
+    from gateway_link import RadioPlugin as EndpointPlugin
 
 # Import BT classes from remote_bt_proxy
 from remote_bt_proxy import (
@@ -110,7 +113,7 @@ class _Decimator:
         return np.clip(np.round(out), -32768, 32767).astype('<i2').tobytes()
 
 
-class D75Plugin(RadioPlugin):
+class D75Plugin(EndpointPlugin):
     """TH-D75 Bluetooth radio plugin for Gateway Link.
 
     Connects to the D75 via Bluetooth (RFCOMM + SCO) and presents
