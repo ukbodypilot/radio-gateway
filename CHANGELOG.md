@@ -27,6 +27,9 @@ All notable changes to Radio Gateway.
   restart.
 - **Receive audio gaps are logged with the time**: `[Link] <name>: receive audio gap` in the gateway log for every link
   radio, and in the KV4P endpoint log each pause in the radio's audio (late or lost) and each stall of the audio loop.
+- **KV4P settings are saved only when they change, away from the audio.** Every status (about 3 a second) rewrote
+  `endpoints_state.json` on the thread that takes in the radio's audio, so a busy disk could hold the audio up. Needs a
+  gateway restart.
 
 ## [9.0.0] -- 2026-12-21
 

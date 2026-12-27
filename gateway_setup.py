@@ -505,9 +505,10 @@ def _make_link_callbacks(gw):
     polluting the module namespace.
     """
     from audio_sources import LinkAudioSource
-    from endpoints_state import (build_restore_commands, extract_state_from_status,
-                                 get_endpoint as _get_saved,
-                                 update_endpoint as _save_state)
+    from endpoints_state import (StateSaver, build_restore_commands,
+                                 extract_state_from_status,
+                                 get_endpoint as _get_saved)
+    _state_saver = StateSaver()
 
     def _is_kv4p(name):
         return isinstance(name, str) and name.startswith('kv4p-')
@@ -667,11 +668,14 @@ def _make_link_callbacks(gw):
             _persist_kv4p(name, status)
 
     def _persist_kv4p(name, status):
-        """Extract persistable fields from a status dict and update state JSON."""
+        """Hand the persistable fields of a status dict to the saver thread.
+
+        Runs on the link reader thread, which also takes in the audio.
+        """
         try:
             fields = extract_state_from_status(status)
             if fields:
-                _save_state(name, fields)
+                _state_saver.note(name, fields)
         except Exception as e:
             print(f"  [Link] persist {name} state error: {e}")
 
