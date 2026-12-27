@@ -251,7 +251,7 @@ class SpeakerID:
                 return
         try:
             if not self._seeded:
-                tl = getattr(self._gateway, 'transcription_log', None) if self._gateway else None
+                tl = self._gateway.transcription_log if self._gateway else None
                 n = self._ident.regulars.seed_from_log(tl, self._uls.valid) if tl else 0
                 self._seeded = True
                 print(f'  [SpeakerID] regulars seeded from the transcription log: {n} callsign '
@@ -549,7 +549,7 @@ class SpeakerID:
         last = self._alert_last.get(ident['id'])
         if last is not None and now - last < self.ALERT_COOLDOWN:
             return
-        notifier = getattr(self._gateway, 'email_notifier', None) if self._gateway else None
+        notifier = self._gateway.email_notifier if self._gateway else None
         if notifier is None or not notifier.is_configured():
             self.counters['alert_no_email'] += 1
             return

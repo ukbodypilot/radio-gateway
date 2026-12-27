@@ -949,7 +949,7 @@ class TH9800Plugin:
         self._set_ptt(False, _from_tot=_from_tot)
         self._ptt_last_error = f'unkeyed: {why}'
         gw = self._gateway
-        if gw is not None and (getattr(gw, '_ptt_radio', None) or 'th9800') == 'th9800':
+        if gw is not None and (gw._ptt_radio or 'th9800') == 'th9800':
             # Otherwise the manual-PTT key still thinks it is on and the next
             # press "releases" a radio that is already released.
             gw.ptt_active = False

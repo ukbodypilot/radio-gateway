@@ -14,7 +14,7 @@ def handle_loop_api(handler, parent):
     path = parsed.path
     params = urllib.parse.parse_qs(parsed.query)
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
 
     if path == '/loop/buses':
         if not lr:
@@ -169,7 +169,7 @@ def handle_loop_api(handler, parent):
                     pass
 
     elif path == '/loop/playback/status':
-        lps = getattr(gw, 'loop_playback_source', None) if gw else None
+        lps = gw.loop_playback_source if gw else None
         if lps:
             _loop_json(handler, lps.get_status_dict())
         else:
@@ -185,10 +185,10 @@ def handle_loop_post(handler, parent):
     parsed = urllib.parse.urlparse(handler.path)
     path = parsed.path
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
 
     if path == '/loop/playback':
-        lps = getattr(gw, 'loop_playback_source', None) if gw else None
+        lps = gw.loop_playback_source if gw else None
         if not lps:
             _loop_json(handler, {"ok": False, "error": "loop playback not available"}, 503)
             return

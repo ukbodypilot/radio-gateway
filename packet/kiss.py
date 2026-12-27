@@ -177,7 +177,7 @@ class _KISSMixin:
 
             self._decoded_packets.append(pkt)
         except Exception as e:
-            tnc = getattr(self._gateway, 'packet_tnc', None) if self._gateway else None
+            tnc = self._gateway.packet_tnc if self._gateway else None
             if tnc:
                 tnc._log_tail.append(f"[parse-err] {e}")
 

@@ -198,7 +198,7 @@ def handle_packet_bbs_buffer(handler, parent):
 def handle_packet_log(handler, parent):
     """GET /packet/log"""
     gw = parent.gateway if parent else None
-    tnc = getattr(gw, 'packet_tnc', None) if gw else None
+    tnc = gw.packet_tnc if gw else None
     if tnc:
         _pkt_json(handler, {"lines": list(tnc.log_tail)})
     else:

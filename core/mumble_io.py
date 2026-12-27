@@ -17,7 +17,7 @@ class _MumbleIOMixin:
         _t0 = time.monotonic()
 
         # Feed MumbleSource for routing system
-        if hasattr(self, 'mumble_source') and self.mumble_source:
+        if self.mumble_source:
             self.mumble_source.push_audio(soundchunk.pcm)
 
         _t1 = time.monotonic()
@@ -35,10 +35,6 @@ class _MumbleIOMixin:
 
         _t3 = time.monotonic()
         # Timing diagnostic
-        if not hasattr(self, '_srh_count'):
-            self._srh_count = 0
-            self._srh_max_ms = 0.0
-            self._srh_total_ms = 0.0
         self._srh_count += 1
         _elapsed = (_t3 - _t0) * 1000
         _push_ms = (_t1 - _t0) * 1000

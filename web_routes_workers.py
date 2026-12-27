@@ -119,7 +119,7 @@ def denoise_status(parent):
     from audio_util import DENOISE_ENGINE_IDS, DENOISE_ENGINE_LABELS
 
     gw = getattr(parent, 'gateway', None)
-    bm = getattr(gw, 'bus_manager', None) if gw else None
+    bm = gw.bus_manager if gw else None
     procs = getattr(bm, '_bus_processors', {}) if bm else {}
     try:
         busses, _conn, _lay = parent._load_routing_config()

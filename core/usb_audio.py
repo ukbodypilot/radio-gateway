@@ -79,9 +79,6 @@ class _USBAudioMixin:
                     except Exception:
                         break
                 # Track drops for audio quality trace
-                if not hasattr(self, '_spk_drop_count'):
-                    self._spk_drop_count = 0
-                    self._spk_drop_total = 0
                 self._spk_drop_count += _dropped
                 self._spk_drop_total += _dropped
             self.speaker_queue.put_nowait(spk)

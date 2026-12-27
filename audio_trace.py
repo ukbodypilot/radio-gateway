@@ -594,7 +594,7 @@ def dump_audio_trace(gw, out_path=None):
             f.write(f"  GC events (main loop): {gc_events_final} total during trace\n")
 
             # BusManager per-tick timing (if available)
-            bm = getattr(gw, 'bus_manager', None)
+            bm = gw.bus_manager
             if bm:
                 bm_trace = bm.dump_tick_trace()
                 if bm_trace:

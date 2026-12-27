@@ -60,7 +60,7 @@ def handle_metrics(handler, parent):
 
 def handle_sourcestats(handler, parent):
     """GET /sourcestats — per-source get_audio() timing (v3.5-E.1)."""
-    bm = getattr(parent.gateway, 'bus_manager', None) if parent.gateway else None
+    bm = parent.gateway.bus_manager if parent.gateway else None
     data = bm.get_source_stats() if bm else {}
     try:
         handler.send_response(200)
@@ -80,7 +80,7 @@ def handle_sinkstats(handler, parent):
     automation_recorder, echolink_legacy) — the bus tick won't show
     it because the call now runs on a peer thread.
     """
-    bm = getattr(parent.gateway, 'bus_manager', None) if parent.gateway else None
+    bm = parent.gateway.bus_manager if parent.gateway else None
     data = bm.get_sink_stats() if bm else {}
     try:
         handler.send_response(200)
@@ -169,7 +169,7 @@ def handle_catstatus(handler, parent):
         if parent.gateway.cat_client:
             data = parent.gateway.cat_client.get_radio_state()
             data['cat_enabled'] = True
-        if getattr(parent.gateway, 'th9800_plugin', None):
+        if parent.gateway.th9800_plugin:
             data['ptt'] = parent.gateway.th9800_plugin.ptt_view()
     try:
         handler.send_response(200)
@@ -215,7 +215,7 @@ def handle_transcription_channels(handler, parent):
         days = max(1, min(366, int(_up.parse_qs(_up.urlparse(handler.path).query).get('days', ['30'])[0])))
     except ValueError:
         pass
-    tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+    tl = parent.gateway.transcription_log if parent.gateway else None
     chans = tl.get_channels(days) if tl else []
     try:
         handler.send_response(200)
@@ -240,7 +240,7 @@ def handle_transcription_log(handler, parent):
     except Exception:
         log_exc()
     rows = []
-    tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+    tl = parent.gateway.transcription_log if parent.gateway else None
     if tl:
         rows = tl.get_recent(limit=limit, offset=offset, channels=_tx_channels(handler))
         from web_routes_speakers import annotate_tx_rows
@@ -265,7 +265,7 @@ def handle_transcription_stats(handler, parent):
                 days = max(1, min(366, int(part[5:])))
     except Exception:
         log_exc()
-    tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+    tl = parent.gateway.transcription_log if parent.gateway else None
     data = tl.get_hourly_stats(days, channels=_tx_channels(handler)) if tl else {'newest': 0, 'total': 0, 'bucket': 3600, 'buckets': []}
     try:
         handler.send_response(200)
@@ -295,7 +295,7 @@ def handle_loopaudio(handler, parent):
     except ValueError:
         ts = 0.0
 
-    lr = getattr(parent.gateway, 'loop_recorder', None) if parent.gateway else None
+    lr = parent.gateway.loop_recorder if parent.gateway else None
     seg = lr.find_segment(bus, ts) if (lr and bus and ts > 0) else None
     if not seg:
         try:
@@ -383,7 +383,7 @@ def handle_transcript_search(handler, parent):
         limit = max(1, min(500, int(params.get('limit', ['200'])[0])))
     except ValueError:
         limit = 200
-    tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+    tl = parent.gateway.transcription_log if parent.gateway else None
     out = tl.search_keyword(query, limit=limit, channels=_tx_channels(handler)) if tl else {
         'results': [], 'error': 'log unavailable'}
     if out.get('results'):
@@ -391,7 +391,7 @@ def handle_transcript_search(handler, parent):
         out['results'] = annotate_tx_rows(parent.gateway, out['results'])
     # Enrich each hit with loop-recorder availability so the front-end can
     # grey/enable the play button without a separate HEAD probe per row.
-    lr = getattr(parent.gateway, 'loop_recorder', None) if parent.gateway else None
+    lr = parent.gateway.loop_recorder if parent.gateway else None
     if lr:
         for row in out.get('results') or []:
             seg = lr.find_segment(row.get('bus', ''), row.get('ts', 0))
@@ -426,7 +426,7 @@ def handle_transcriptions(handler, parent):
     if parent.gateway and parent.gateway.transcriber:
         data['results'] = parent.gateway.transcriber.get_results(since=since)
         data['status'] = parent.gateway.transcriber.get_status()
-        _sid = getattr(parent.gateway, 'speaker_id', None)
+        _sid = parent.gateway.speaker_id
         if _sid is not None:
             # Copies: the chip is recomputed per request (labels change), so it
             # must never be written into the transcriber's stored results.
@@ -454,7 +454,7 @@ def handle_d75status(handler, parent):
         data['d75_mode'] = 'disabled'
 
         # Check for D75 link endpoint first
-        _link = getattr(gw, 'link_server', None)
+        _link = gw.link_server
         _d75_ep = None
         if _link:
             for ep_name, ep_src in list(gw.link_endpoints.items()):
@@ -480,7 +480,7 @@ def handle_d75status(handler, parent):
             data['status_detail'] = ''
             data['link_endpoint'] = _d75_ep
             # Forward all endpoint status fields into data
-            _ep_status = getattr(gw, '_link_last_status', {}).get(_d75_ep, {})
+            _ep_status = gw._link_last_status.get(_d75_ep, {})
             for _k, _v in _ep_status.items():
                 if _k not in ('band', 'plugin', 'mac', 'uptime'):
                     data[_k] = _v
@@ -497,7 +497,7 @@ def handle_d75status(handler, parent):
                         _bd['signal'] = _bd['s_meter']
                     data[_bkey] = _bd
             # Audio level from the link audio source
-            for _src_name, _src in getattr(gw, 'link_endpoints', {}).items():
+            for _src_name, _src in gw.link_endpoints.items():
                 if getattr(_src, 'plugin_type', None) == 'd75':
                     data['audio_connected'] = True
                     data['audio_level'] = getattr(_src, 'audio_level', 0)
@@ -531,7 +531,7 @@ def handle_ic7100status(handler, parent):
         gw = parent.gateway
         # Find the IC-7100 link endpoint (by plugin_type set during REGISTER)
         ep_name = None
-        for _name, _src in getattr(gw, 'link_endpoints', {}).items():
+        for _name, _src in gw.link_endpoints.items():
             if getattr(_src, 'plugin_type', None) == 'ic7100':
                 ep_name = _name
                 break
@@ -539,7 +539,7 @@ def handle_ic7100status(handler, parent):
             data['connected'] = True
             data['endpoint_name'] = ep_name
             # Forward cached endpoint status (set by on_ack)
-            _ep_status = getattr(gw, '_link_last_status', {}).get(ep_name, {})
+            _ep_status = gw._link_last_status.get(ep_name, {})
             for _k, _v in _ep_status.items():
                 if _k not in ('plugin',):
                     data[_k] = _v
@@ -550,7 +550,7 @@ def handle_ic7100status(handler, parent):
                 data['rx_boost_pct']  = int(getattr(_src, 'audio_boost', 1.0) * 100)
                 data['tx_boost_pct']  = int(getattr(_src, 'tx_audio_boost', 1.0) * 100)
                 data['rx_muted']      = bool(getattr(_src, 'muted', False))
-                data['ptt_active']    = getattr(gw, '_link_ptt_active', {}).get(ep_name, False)
+                data['ptt_active']    = gw._link_ptt_active.get(ep_name, False)
     try:
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
@@ -565,7 +565,7 @@ def handle_api_processes(handler, parent):
     """GET /api/processes — every ProcessSupervisor entry's state."""
     data = {'supervisor': False, 'processes': {}}
     gw = parent.gateway
-    if gw and getattr(gw, 'process_supervisor', None):
+    if gw and gw.process_supervisor:
         data['supervisor'] = True
         try:
             data['processes'] = gw.process_supervisor.status_all()
@@ -598,11 +598,11 @@ def handle_kv4pstatus(handler, parent):
             # since find_endpoint strips trailing 'hf' (vhf→v) but the caller
             # passes the full instance string ('vhf'), so f'kv4p-{instance}'
             # would be 'kv4p-vhf' while the key is 'kv4p-v'.
-            eps = getattr(gw, 'link_endpoints', {}) or {}
+            eps = gw.link_endpoints or {}
             ep_name = next((n for n, s in eps.items() if s is ep), None)
             if ep_name is None:
                 ep_name = first_endpoint_name(gw)
-            cached = (getattr(gw, '_link_last_status', {}) or {}).get(ep_name, {})
+            cached = (gw._link_last_status or {}).get(ep_name, {})
             data.update(cached)
             data['connected'] = bool(getattr(ep, 'server_connected', False))
             data['instance'] = (instance or
@@ -625,7 +625,7 @@ def handle_d75memlist(handler, parent):
     channels = []
     gw = parent.gateway
     # Check for D75 link endpoint
-    _link = getattr(gw, 'link_server', None) if gw else None
+    _link = gw.link_server if gw else None
     _d75_ep = None
     if _link:
         for ep_name, ep_src in list(gw.link_endpoints.items()):
@@ -636,7 +636,7 @@ def handle_d75memlist(handler, parent):
         # Send memscan command and wait for ACK with results
         _scan_result = [None]
         _scan_evt = _thr.Event()
-        _orig_ack = getattr(gw, '_link_scan_ack', None)
+        _orig_ack = gw._link_scan_ack
         def _scan_ack(name, ack):
             if name == _d75_ep and ack.get('cmd') == 'memscan':
                 _scan_result[0] = ack.get('result', {})
@@ -686,7 +686,7 @@ def handle_sdrstatus(handler, parent):
     """GET /sdrstatus"""
     # SDR status JSON endpoint — served by SDRPlugin
     data = {}
-    _sdr_p = getattr(parent.gateway, 'sdr_plugin', None) if parent.gateway else None
+    _sdr_p = parent.gateway.sdr_plugin if parent.gateway else None
     if _sdr_p:
         data = _sdr_p.get_status()
     else:
@@ -854,8 +854,8 @@ def handle_tracestatus(handler, parent):
     _gw = parent.gateway
     _ts = {'audio_trace': False, 'watchdog_trace': False}
     if _gw:
-        _ts['audio_trace'] = getattr(_gw, '_trace_recording', False)
-        _ts['watchdog_trace'] = getattr(_gw, '_watchdog_active', False)
+        _ts['audio_trace'] = _gw._trace_recording
+        _ts['watchdog_trace'] = _gw._watchdog_active
     try:
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
@@ -1194,32 +1194,32 @@ def handle_routing_levels(handler, parent):
                 data['sdr2'] = _sdr._tuner2.audio_level
         if gw.kv4p_plugin:
             data['kv4p'] = gw.kv4p_plugin.audio_level
-        if getattr(gw, 'th9800_plugin', None):
+        if gw.th9800_plugin:
             data['aioc'] = gw.th9800_plugin.audio_level
-        if getattr(gw, 'playback_source', None):
+        if gw.playback_source:
             data['playback'] = getattr(gw.playback_source, 'audio_level', 0)
-        if getattr(gw, 'loop_playback_source', None):
+        if gw.loop_playback_source:
             data['loop_playback'] = getattr(gw.loop_playback_source, 'audio_level', 0)
         # BGM + Announcer are routable source nodes, so the routing page needs
         # their meters too — without these entries their nodes render with a
         # permanently dead activity bar even while they are producing audio.
-        if getattr(gw, 'bgm_source', None):
+        if gw.bgm_source:
             data['bgm'] = getattr(gw.bgm_source, 'audio_level', 0)
-        if getattr(gw, 'announcer_source', None):
+        if gw.announcer_source:
             data['announcer'] = getattr(gw.announcer_source, 'audio_level', 0)
-        if getattr(gw, 'netplayer_source', None):
+        if gw.netplayer_source:
             data['netplayer'] = getattr(gw.netplayer_source, 'audio_level', 0)
-        if getattr(gw, 'announce_input_source', None):
+        if gw.announce_input_source:
             data['announce'] = getattr(gw.announce_input_source, 'audio_level', 0)
-        if getattr(gw, 'web_mic_source', None):
+        if gw.web_mic_source:
             data['webmic'] = gw.web_mic_source.audio_level if gw.web_mic_source.client_connected else 0
-        if getattr(gw, 'web_monitor_source', None):
+        if gw.web_monitor_source:
             data['monitor'] = gw.web_monitor_source.audio_level
-        if getattr(gw, 'mumble_source', None):
+        if gw.mumble_source:
             data['mumble_rx'] = gw.mumble_source.audio_level
         else:
-            data['mumble_rx'] = getattr(gw, 'rx_audio_level', 0)
-        if getattr(gw, 'remote_audio_source', None):
+            data['mumble_rx'] = gw.rx_audio_level
+        if gw.remote_audio_source:
             data['remote_audio'] = gw.remote_audio_source.audio_level
         # Link endpoint RX + TX levels — all dynamic via source_id/sink_id
         for _ln, _ls in list(gw.link_endpoints.items()):
@@ -1233,27 +1233,27 @@ def handle_routing_levels(handler, parent):
         # TX levels (built-in radios)
         if gw.kv4p_plugin:
             data['kv4p_tx'] = getattr(gw.kv4p_plugin, 'tx_audio_level', 0)
-        if getattr(gw, 'th9800_plugin', None):
+        if gw.th9800_plugin:
             data['aioc_tx'] = getattr(gw.th9800_plugin, 'tx_audio_level', 0)
         # External plugins (auto-discovered) — RX ('<pid>') + TX ('<pid>_tx') meters
-        for _pid, _plg in getattr(gw, '_external_plugins', {}).items():
+        for _pid, _plg in gw._external_plugins.items():
             _caps = getattr(_plg, 'CAPABILITIES', None) or set()
             if 'audio_rx' in _caps:
                 data[_pid] = getattr(_plg, 'audio_level', 0)
             if 'audio_tx' in _caps:
                 data[f'{_pid}_tx'] = getattr(_plg, 'tx_audio_level', 0)
         # Passive sinks — only show level if connected to a bus
-        _all_sinks = getattr(gw, '_bus_sinks', {})
+        _all_sinks = gw._bus_sinks
         _all_connected = set()
         for _sinks in _all_sinks.values():
             _all_connected.update(_sinks)
         # Decay all sink/source levels on each poll (200ms interval)
-        gw.speaker_audio_level = max(0, int(getattr(gw, 'speaker_audio_level', 0) * 0.8))
-        gw.stream_audio_level = max(0, int(getattr(gw, 'stream_audio_level', 0) * 0.8))
-        gw.stream_audio_l_level = max(0, int(getattr(gw, 'stream_audio_l_level', 0) * 0.8))
-        gw.stream_audio_r_level = max(0, int(getattr(gw, 'stream_audio_r_level', 0) * 0.8))
-        gw.mumble_tx_level = max(0, int(getattr(gw, 'mumble_tx_level', 0) * 0.8))
-        if getattr(gw, 'mumble_source', None):
+        gw.speaker_audio_level = max(0, int(gw.speaker_audio_level * 0.8))
+        gw.stream_audio_level = max(0, int(gw.stream_audio_level * 0.8))
+        gw.stream_audio_l_level = max(0, int(gw.stream_audio_l_level * 0.8))
+        gw.stream_audio_r_level = max(0, int(gw.stream_audio_r_level * 0.8))
+        gw.mumble_tx_level = max(0, int(gw.mumble_tx_level * 0.8))
+        if gw.mumble_source:
             gw.mumble_source.audio_level = max(0, int(gw.mumble_source.audio_level * 0.8))
         if gw.kv4p_plugin:
             gw.kv4p_plugin.tx_audio_level = max(0, int(getattr(gw.kv4p_plugin, 'tx_audio_level', 0) * 0.8))
@@ -1262,7 +1262,7 @@ def handle_routing_levels(handler, parent):
             _ls.tx_audio_level = max(0, int(getattr(_ls, 'tx_audio_level', 0) * 0.8))
             if _ln in gw._link_tx_levels:
                 gw._link_tx_levels[_ln] = max(0, int(gw._link_tx_levels[_ln] * 0.8))
-        if getattr(gw, 'th9800_plugin', None):
+        if gw.th9800_plugin:
             gw.th9800_plugin.tx_audio_level = max(0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
         # Report sink levels — 0 when disconnected so bars clear
         data['speaker'] = gw.speaker_audio_level if 'speaker' in _all_connected else 0
@@ -1270,15 +1270,15 @@ def handle_routing_levels(handler, parent):
         # Dual-channel feed exposes broadcastify_l / broadcastify_r instead of
         # the mono node, so they need their own entries — keying only on
         # 'broadcastify' left both new nodes' meters permanently dead.
-        data['broadcastify_l'] = getattr(gw, 'stream_audio_l_level', 0) if 'broadcastify_l' in _all_connected else 0
-        data['broadcastify_r'] = getattr(gw, 'stream_audio_r_level', 0) if 'broadcastify_r' in _all_connected else 0
+        data['broadcastify_l'] = gw.stream_audio_l_level if 'broadcastify_l' in _all_connected else 0
+        data['broadcastify_r'] = gw.stream_audio_r_level if 'broadcastify_r' in _all_connected else 0
         data['mumble'] = gw.mumble_tx_level if 'mumble' in _all_connected else 0
-        data['transcription'] = getattr(gw, 'transcription_audio_level', 0) if 'transcription' in _all_connected else 0
-        gw.transcription_audio_level = max(0, int(getattr(gw, 'transcription_audio_level', 0) * 0.8))
-        gw.remote_audio_tx_level = max(0, int(getattr(gw, 'remote_audio_tx_level', 0) * 0.8))
-        data['remote_audio_tx'] = getattr(gw, 'remote_audio_tx_level', 0) if 'remote_audio_tx' in _all_connected else 0
+        data['transcription'] = gw.transcription_audio_level if 'transcription' in _all_connected else 0
+        gw.transcription_audio_level = max(0, int(gw.transcription_audio_level * 0.8))
+        gw.remote_audio_tx_level = max(0, int(gw.remote_audio_tx_level * 0.8))
+        data['remote_audio_tx'] = gw.remote_audio_tx_level if 'remote_audio_tx' in _all_connected else 0
         # Bus output levels
-        _bm = getattr(gw, 'bus_manager', None)
+        _bm = gw.bus_manager
         if _bm:
             for _bid, _blv in _bm._bus_levels.items():
                 data['bus_' + _bid] = _blv
@@ -1295,7 +1295,7 @@ def handle_routing_levels(handler, parent):
                 _ptt[_sink_id] = _pa
         if gw.kv4p_plugin and hasattr(gw.kv4p_plugin, 'ptt_active'):
             _ptt['kv4p_tx'] = gw.kv4p_plugin.ptt_active
-        if getattr(gw, 'th9800_plugin', None) and hasattr(gw.th9800_plugin, 'ptt_active'):
+        if gw.th9800_plugin and hasattr(gw.th9800_plugin, 'ptt_active'):
             _ptt['aioc_tx'] = gw.th9800_plugin.ptt_active
         data['_ptt'] = _ptt
     try:
@@ -1447,7 +1447,7 @@ def handle_winclient_files(handler, parent):
 def handle_tunnel_link_url(handler, parent):
     """GET /api/tunnel/link-url — return current WS link URL via tunnel."""
     gw = parent.gateway if parent else None
-    tunnel = getattr(gw, 'cloudflare_tunnel', None) if gw else None
+    tunnel = gw.cloudflare_tunnel if gw else None
     url = tunnel.get_url() if tunnel else None
     data = {}
     if url:
@@ -1467,7 +1467,7 @@ def handle_tunnel_link_url(handler, parent):
 def handle_gdrive_status(handler, parent):
     """GET /api/gdrive/status — Google Drive integration status."""
     gw = parent.gateway if parent else None
-    gdrive = getattr(gw, 'gdrive', None) if gw else None
+    gdrive = gw.gdrive if gw else None
     if gdrive:
         data = gdrive.get_status()
     else:
@@ -1483,7 +1483,7 @@ def handle_gdrive_status(handler, parent):
 def handle_gdrive_files(handler, parent):
     """GET /api/gdrive/files — list files in the gateway Drive folder."""
     gw = parent.gateway if parent else None
-    gdrive = getattr(gw, 'gdrive', None) if gw else None
+    gdrive = gw.gdrive if gw else None
     if not gdrive:
         body = json_mod.dumps({'files': [], 'error': 'not configured'}).encode()
         handler.send_response(200)
@@ -1510,7 +1510,7 @@ def handle_manager_status(handler, parent):
     """GET /manager/status"""
     import json as json_mod
     gw = parent.gateway if parent else None
-    eng = getattr(gw, 'manager_engine', None) if gw else None
+    eng = gw.manager_engine if gw else None
     if eng:
         data = eng.get_status()
     else:
@@ -1533,7 +1533,7 @@ def handle_manager_reports(handler, parent):
     """GET /manager/reports"""
     import json as json_mod
     gw = parent.gateway if parent else None
-    eng = getattr(gw, 'manager_engine', None) if gw else None
+    eng = gw.manager_engine if gw else None
     reports = eng.get_reports(100) if eng else []
     body = json_mod.dumps(reports).encode()
     try:
@@ -1554,7 +1554,7 @@ def handle_manager_doc(handler, parent):
     qs = parse_qs(urlparse(handler.path).query)
     name = (qs.get('name') or [''])[0]
     gw = parent.gateway if parent else None
-    eng = getattr(gw, 'manager_engine', None) if gw else None
+    eng = gw.manager_engine if gw else None
     content = eng.read_doc(name) if eng else None
     if content is None:
         handler.send_response(404)
@@ -1581,7 +1581,7 @@ def handle_manager_view(handler, parent):
     titles = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
     title = titles.get(doc, doc)
     gw = parent.gateway if parent else None
-    eng = getattr(gw, 'manager_engine', None) if gw else None
+    eng = gw.manager_engine if gw else None
     content = eng.read_doc(doc) if eng else None
     if content is None:
         handler.send_response(404)

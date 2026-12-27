@@ -7,7 +7,7 @@ Extracted from gateway_core.py.
 
 def get_stream_stats(gw):
     """Get live streaming statistics from direct Icecast connection."""
-    so = getattr(gw, 'stream_output', None)
+    so = gw.stream_output
     if not so:
         return {}
     # Error info is returned even while DISCONNECTED — that is precisely when

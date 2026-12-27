@@ -596,7 +596,7 @@ class ManagerEngine:
         false.
         """
         gw = self.gateway
-        so = getattr(gw, 'stream_output', None) if gw else None
+        so = gw.stream_output if gw else None
         if so is None:
             return False, 'no stream_output on the gateway (streaming disabled?)'
         try:

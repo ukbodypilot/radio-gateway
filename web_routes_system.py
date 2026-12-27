@@ -36,7 +36,7 @@ def handle_gpscmd(handler, parent):
     result = {'ok': False, 'error': 'GPS manager not available'}
     try:
         data = json_mod.loads(body)
-        gps = getattr(parent.gateway, 'gps_manager', None) if parent.gateway else None
+        gps = parent.gateway.gps_manager if parent.gateway else None
         if gps:
             cmd = data.get('cmd', '')
             if cmd == 'set_position':

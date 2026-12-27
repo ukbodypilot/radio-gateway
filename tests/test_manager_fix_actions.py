@@ -5,6 +5,7 @@ import threading
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _gw import stub_gateway  # noqa: E402
 import manager_engine  # noqa: E402
 
 ME = manager_engine.ManagerEngine
@@ -40,7 +41,7 @@ class FakeStream:
         self.connected = True
 
 
-gw = types.SimpleNamespace(stream_output=FakeStream())
+gw = stub_gateway(stream_output=FakeStream())
 e = new_engine(gw)
 ok, detail = e._fix_restart_stream()
 check("calls stream_output.reconnect()", calls == ['reconnect'], f"calls={calls}")
@@ -57,13 +58,13 @@ class DeadStream:
         pass
 
 
-e = new_engine(types.SimpleNamespace(stream_output=DeadStream()))
+e = new_engine(stub_gateway(stream_output=DeadStream()))
 ok, detail = e._fix_restart_stream()
 check("does not claim success", ok is False)
 check("surfaces the underlying error", 'broken pipe' in detail, detail)
 
 print("\n3. missing stream_output is reported, not crashed on")
-e = new_engine(types.SimpleNamespace())
+e = new_engine(stub_gateway())
 ok, detail = e._fix_restart_stream()
 check("returns a clean failure", ok is False and 'no stream_output' in detail, detail)
 
@@ -96,7 +97,7 @@ check("no longer an auth failure",
       'interactive authentication' not in detail.lower(), detail)
 
 print("\n5. deprecated restart-darkice is remapped, not dropped")
-e = new_engine(types.SimpleNamespace(stream_output=FakeStream()))
+e = new_engine(stub_gateway(stream_output=FakeStream()))
 seen = {}
 e._fix_restart_stream = lambda: (seen.setdefault('stream', True), (True, 'ok'))[1]
 entry = {'ts': 'now', 'summary': 's', 'findings': []}
@@ -106,7 +107,7 @@ e._apply_fix('restart-darkice', entry)
 check("aliased to the stream fix", seen.get('stream') is True)
 
 print("\n6. a failed fix annotates the report and keeps the alert unread")
-e = new_engine(types.SimpleNamespace())
+e = new_engine(stub_gateway())
 e._send_fix_notice = lambda f, en: None
 results = []
 e._send_fix_result = lambda f, o, d: results.append((f, o, d))
@@ -165,7 +166,7 @@ check("send() raising is contained", r is False)
 
 print("\n9. the pre-fix notice goes out BEFORE the fix runs")
 order = []
-e = new_engine(types.SimpleNamespace())
+e = new_engine(stub_gateway())
 e._send_fix_notice = lambda f, en: order.append('notice')
 e._send_fix_result = lambda f, o, d: order.append('result')
 e._fix_restart_stream = lambda: (order.append('fix'), (True, 'ok'))[1]

@@ -18,7 +18,7 @@ _KV4P_PREFIX = 'kv4p-'
 
 def list_endpoints(gw) -> list:
     """Return [(name, LinkAudioSource)] for every connected kv4p endpoint."""
-    eps = getattr(gw, 'link_endpoints', {}) or {}
+    eps = gw.link_endpoints or {}
     return [(n, s) for n, s in eps.items() if isinstance(n, str)
             and n.startswith(_KV4P_PREFIX)]
 
@@ -52,7 +52,7 @@ def find_endpoint(gw, instance_or_name):
     """
     if not instance_or_name:
         return first_endpoint(gw)
-    eps = getattr(gw, 'link_endpoints', {}) or {}
+    eps = gw.link_endpoints or {}
     if instance_or_name in eps:
         return eps[instance_or_name]
     full = f'{_KV4P_PREFIX}{instance_or_name}'
@@ -80,7 +80,7 @@ def aggregate_status(gw) -> dict:
     first = first_endpoint(gw)
     enabled = first is not None and getattr(first, 'server_connected', False)
     per = {}
-    status_cache = getattr(gw, '_link_last_status', {}) or {}
+    status_cache = gw._link_last_status or {}
     for name, src in list_endpoints(gw):
         per[name] = {
             'audio_level': getattr(src, 'audio_level', 0),
@@ -105,13 +105,13 @@ def execute(gw, cmd, instance=None):
     name = None
     if instance:
         full = f'{_KV4P_PREFIX}{instance}' if not instance.startswith(_KV4P_PREFIX) else instance
-        if full in (getattr(gw, 'link_endpoints', {}) or {}):
+        if full in (gw.link_endpoints or {}):
             name = full
     if name is None:
         name = first_endpoint_name(gw)
     if not name:
         return {"ok": False, "error": "no kv4p endpoint connected"}
-    srv = getattr(gw, 'link_server', None)
+    srv = gw.link_server
     if not srv:
         return {"ok": False, "error": "link server not running"}
     try:
@@ -195,7 +195,7 @@ class _KV4PProxy:
         name = first_endpoint_name(self._gw)
         if not name:
             return False
-        st = (getattr(self._gw, '_link_last_status', {}) or {}).get(name, {})
+        st = (self._gw._link_last_status or {}).get(name, {})
         return bool(st.get('transmitting', False))
 
     @property
@@ -223,7 +223,7 @@ class _KV4PProxy:
         if s is None:
             return {'plugin': 'kv4p', 'connected': False}
         name = first_endpoint_name(self._gw)
-        cached = (getattr(self._gw, '_link_last_status', {}) or {}).get(name, {})
+        cached = (self._gw._link_last_status or {}).get(name, {})
         return cached or {'plugin': 'kv4p', 'connected': True}
 
     def get_trace_snapshot(self):

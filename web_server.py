@@ -863,40 +863,40 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
             # kv4p endpoints register themselves via the link-endpoints loop
             # below as 'kv4p_vhf' / 'kv4p_uhf' — no legacy bare-'kv4p' source
             # any more (would re-inject a phantom node into the routing UI).
-            if getattr(gw, 'th9800_plugin', None):
+            if gw.th9800_plugin:
                 sources.append({**{'id': 'aioc', 'name': 'TH-9800 [RX]', 'enabled': True,
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False}, **_src_info(gw.th9800_plugin)})
-            if getattr(gw, 'playback_source', None):
+            if gw.playback_source:
                 sources.append({**{'id': 'playback', 'name': 'System Sounds', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True}, **_src_info(gw.playback_source)})
-            if getattr(gw, 'bgm_source', None):
+            if gw.bgm_source:
                 sources.append({**{'id': 'bgm', 'name': 'BGM', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True}, **_src_info(gw.bgm_source)})
-            if getattr(gw, 'announcer_source', None):
+            if gw.announcer_source:
                 sources.append({**{'id': 'announcer', 'name': 'Announcer', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True}, **_src_info(gw.announcer_source)})
-            if getattr(gw, 'netplayer_source', None):
+            if gw.netplayer_source:
                 sources.append({**{'id': 'netplayer', 'name': 'Net Player', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True}, **_src_info(gw.netplayer_source)})
-            if getattr(gw, 'loop_playback_source', None):
+            if gw.loop_playback_source:
                 sources.append({**{'id': 'loop_playback', 'name': 'Loop Playback', 'enabled': True,
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False}, **_src_info(gw.loop_playback_source)})
-            if getattr(gw, 'web_mic_source', None):
+            if gw.web_mic_source:
                 sources.append({**{'id': 'webmic', 'name': 'Web Mic', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True}, **_src_info(gw.web_mic_source)})
-            if getattr(gw, 'announce_input_source', None):
+            if gw.announce_input_source:
                 sources.append({**{'id': 'announce', 'name': 'Remote Audio [PTT]', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True,
                                 'port': getattr(gw.announce_input_source, '_port', None) or int(gw.config.ANNOUNCE_INPUT_PORT)},
                                 **_src_info(gw.announce_input_source)})
-            if getattr(gw, 'web_monitor_source', None):
+            if gw.web_monitor_source:
                 sources.append({**{'id': 'monitor', 'name': 'Room Monitor', 'enabled': True,
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False}, **_src_info(gw.web_monitor_source)})
             if gw.mumble:
                 sources.append({'id': 'mumble_rx', 'name': 'Mumble [RX]', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True,
                                 'muted': False, 'gain': 100})
-            if getattr(gw, 'remote_audio_source', None):
+            if gw.remote_audio_source:
                 sources.append({**{'id': 'remote_audio', 'name': 'Remote Audio [RX]', 'enabled': True,
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False,
                                 'port': getattr(gw.remote_audio_source, 'port', None) or int(gw.config.REMOTE_AUDIO_PORT)},
@@ -911,7 +911,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False}, **_src_info(_ep_src)})
             # External plugins (auto-discovered from plugins/) — RX source node
             # for anything declaring the audio_rx capability.
-            for _pid, _plg in getattr(gw, '_external_plugins', {}).items():
+            for _pid, _plg in gw._external_plugins.items():
                 _caps = getattr(_plg, 'CAPABILITIES', None) or set()
                 if 'audio_rx' in _caps:
                     _label = getattr(_plg, 'PLUGIN_NAME', _pid)
@@ -928,7 +928,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         # combinations (mono AND left, or a "both" node fighting L/R) simply
         # cannot be represented in the graph, so there is nothing to validate
         # and nothing for the user to get wrong.
-        _bcfy_on = bool(gw and getattr(gw, 'stream_output', None))
+        _bcfy_on = bool(gw and gw.stream_output)
         if bool(gw.config.STREAM_DUAL_CHANNEL) if gw else False:
             sinks.append({'id': 'broadcastify_l', 'name': 'Broadcastify [L]',
                           'type': 'Stream', 'enabled': _bcfy_on})
@@ -944,19 +944,19 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         # v2.0 implementation. The Loop Recorder's per-bus "R" button is
         # the real recording mechanism now. Stale nodes in existing
         # routing_config.json are stripped by bus_manager on load.
-        if gw and getattr(gw, 'transcriber', None):
+        if gw and gw.transcriber:
             sinks.append({'id': 'transcription', 'name': 'Transcription', 'type': 'AI',
                           'enabled': True})
         # (The 'nul' sink was retired 2026-11-14: a bus with no sink already
         # runs, and the routing page shows it as monitor/record only.)
-        if gw and getattr(gw, 'remote_audio_server', None):
+        if gw and gw.remote_audio_server:
             sinks.append({'id': 'remote_audio_tx', 'name': 'Remote Audio [TX]', 'type': 'Network',
                           'enabled': bool(gw.remote_audio_server.connected)})
         # TX-capable radios as destinations
         if gw:
             # kv4p TX sinks come from the link-endpoints loop below as
             # 'kv4p_vhf_tx' / 'kv4p_uhf_tx'. Bare 'kv4p_tx' is gone.
-            if getattr(gw, 'th9800_plugin', None):
+            if gw.th9800_plugin:
                 sinks.append({**{'id': 'aioc_tx', 'name': 'TH-9800 [TX]', 'type': 'Radio TX', 'enabled': True}, **_tx_sink_info(gw.th9800_plugin)})
             # Link endpoint TX sinks — all dynamic, using pre-computed sink_id
             for _ep_name, _ep_src in list(gw.link_endpoints.items()):
@@ -971,7 +971,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
             # External plugins (auto-discovered) — TX sink node for anything
             # declaring the audio_tx capability ('<pid>_tx', resolved by
             # bus_manager._get_radio_plugin).
-            for _pid, _plg in getattr(gw, '_external_plugins', {}).items():
+            for _pid, _plg in gw._external_plugins.items():
                 _caps = getattr(_plg, 'CAPABILITIES', None) or set()
                 if 'audio_tx' in _caps:
                     _label = getattr(_plg, 'PLUGIN_NAME', _pid)

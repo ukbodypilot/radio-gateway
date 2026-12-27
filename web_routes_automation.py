@@ -55,7 +55,7 @@ def handle_tts_engine(handler, parent):
     gw = parent.gateway
 
     def state(extra=None):
-        active = getattr(gw, '_tts_backend', '') if gw else ''
+        active = gw._tts_backend if gw else ''
         engines = []
         for name in gateway_setup.TTS_ENGINES:
             # Report importability so the UI can grey out an engine whose

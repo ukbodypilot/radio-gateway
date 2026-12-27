@@ -18,7 +18,7 @@ def handle_transcription_query(handler, parent):
         if not question:
             result = {'ok': False, 'error': 'No question provided.'}
         else:
-            tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+            tl = parent.gateway.transcription_log if parent.gateway else None
             if not tl:
                 result = {'ok': False, 'error': 'Transcription log not available.'}
             else:

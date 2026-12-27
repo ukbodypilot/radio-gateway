@@ -186,7 +186,7 @@ class _RoutingCmdsMixin:
     def _reload_routing(self):
         """Bring the running buses in line with the saved config. Buses whose
         wiring didn't change keep running."""
-        if self.gateway and hasattr(self.gateway, 'bus_manager') and self.gateway.bus_manager:
+        if self.gateway and self.gateway.bus_manager:
             try:
                 self.gateway.bus_manager.apply_changes()
                 self.gateway._bus_sinks = self.gateway.bus_manager.get_bus_sinks()
@@ -199,17 +199,17 @@ class _RoutingCmdsMixin:
             self.gateway.speaker_audio_level = 0
             self.gateway.stream_audio_level = 0
             self.gateway.mumble_tx_level = 0
-            if getattr(self.gateway, 'th9800_plugin', None):
+            if self.gateway.th9800_plugin:
                 self.gateway.th9800_plugin.tx_audio_level = 0
             if self.gateway.kv4p_plugin:
                 self.gateway.kv4p_plugin.tx_audio_level = 0
-        if self.gateway and getattr(self.gateway, 'bus_manager', None):
+        if self.gateway and self.gateway.bus_manager:
             try:
                 self.gateway.bus_manager.sync_listen_bus()
             except Exception as e:
                 print(f"  [routing] sync_listen_bus error: {e}")
 
-        _bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+        _bm = self.gateway.bus_manager if self.gateway else None
         if _bm:
             _bus_ids = list(_bm._busses.keys())
             _sink_map = getattr(self.gateway, '_bus_sinks', {})
@@ -228,10 +228,10 @@ class _RoutingCmdsMixin:
                 proc = b.setdefault('processing', {})
                 proc[filt] = not proc.get(filt, False)
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 # Stop loop recorder when toggled off
                 if filt == 'loop' and not proc[filt] and self.gateway:
-                    _lr = getattr(self.gateway, 'loop_recorder', None)
+                    _lr = self.gateway.loop_recorder
                     if _lr:
                         _lr.stop(bus_id)
                 if bm:
@@ -258,7 +258,7 @@ class _RoutingCmdsMixin:
                 proc = b.setdefault('processing', {})
                 proc['dfn_mix'] = mix
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 if bm:
                     if bus_id in bm._bus_config:
                         bm._bus_config[bus_id]['dfn_mix'] = mix
@@ -282,7 +282,7 @@ class _RoutingCmdsMixin:
                 proc = b.setdefault('processing', {})
                 proc['dfn_bypass_db'] = bypass
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 if bm:
                     if bus_id in bm._bus_config:
                         bm._bus_config[bus_id]['dfn_bypass_db'] = bypass
@@ -305,7 +305,7 @@ class _RoutingCmdsMixin:
                 proc = b.setdefault('processing', {})
                 proc['dfn_engine'] = engine
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 if bm:
                     if bus_id in bm._bus_config:
                         bm._bus_config[bus_id]['dfn_engine'] = engine
@@ -327,7 +327,7 @@ class _RoutingCmdsMixin:
                 proc = b.setdefault('processing', {})
                 proc['loop_hours'] = hours
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 if bm and bus_id in bm._bus_config:
                     bm._bus_config[bus_id]['loop_hours'] = hours
                 lr = getattr(self.gateway, 'loop_recorder', None)
@@ -342,11 +342,11 @@ class _RoutingCmdsMixin:
             if b['id'] == bus_id:
                 b['muted'] = not b.get('muted', False)
                 self._save_routing_config(busses, connections)
-                bm = getattr(self.gateway, 'bus_manager', None) if self.gateway else None
+                bm = self.gateway.bus_manager if self.gateway else None
                 if bm and bus_id in bm._bus_config:
                     bm._bus_config[bus_id]['muted'] = b['muted']
                 # Update primary listen bus mute cache
-                if self.gateway and bus_id == getattr(self.gateway, '_listen_bus_id', None):
+                if self.gateway and bus_id == self.gateway._listen_bus_id:
                     self.gateway._listen_bus_muted = b['muted']
                 return {'ok': True, 'muted': b['muted']}
         return {'ok': False, 'error': f'bus not found: {bus_id}'}
@@ -359,7 +359,7 @@ class _RoutingCmdsMixin:
         _sink_ids = ('speaker', 'broadcastify', 'broadcastify_l', 'broadcastify_r',
                       'mumble', 'remote_audio_tx')
         if target_id in _sink_ids and self.gateway:
-            muted_sinks = getattr(self.gateway, '_muted_sinks', set())
+            muted_sinks = self.gateway._muted_sinks
             if target_id in muted_sinks:
                 muted_sinks.discard(target_id)
                 muted = False
@@ -476,18 +476,18 @@ class _RoutingCmdsMixin:
             'sdr2': getattr(_sdr, '_tuner2', None) if _sdr else None,
             # kv4p endpoints are looked up via gw.link_endpoints (kv4p_vhf,
             # kv4p_uhf, ...) — the legacy bare 'kv4p' id is gone.
-            'aioc': getattr(gw, 'th9800_plugin', None),
-            'aioc_tx': getattr(gw, 'th9800_plugin', None),
-            'playback': getattr(gw, 'playback_source', None),
-            'bgm': getattr(gw, 'bgm_source', None),
-            'announcer': getattr(gw, 'announcer_source', None),
-            'netplayer': getattr(gw, 'netplayer_source', None),
-            'loop_playback': getattr(gw, 'loop_playback_source', None),
-            'webmic': getattr(gw, 'web_mic_source', None),
-            'announce': getattr(gw, 'announce_input_source', None),
-            'monitor': getattr(gw, 'web_monitor_source', None),
-            'mumble_rx': getattr(gw, 'mumble_source', None),
-            'remote_audio': getattr(gw, 'remote_audio_source', None),
+            'aioc': gw.th9800_plugin,
+            'aioc_tx': gw.th9800_plugin,
+            'playback': gw.playback_source,
+            'bgm': gw.bgm_source,
+            'announcer': gw.announcer_source,
+            'netplayer': gw.netplayer_source,
+            'loop_playback': gw.loop_playback_source,
+            'webmic': gw.web_mic_source,
+            'announce': gw.announce_input_source,
+            'monitor': gw.web_monitor_source,
+            'mumble_rx': gw.mumble_source,
+            'remote_audio': gw.remote_audio_source,
         }
         result = _map.get(id)
         # Discovered plugins (usrp, usrp2, ...): 'usrp' is the RX source and
@@ -496,7 +496,7 @@ class _RoutingCmdsMixin:
         # _apply_source_gains already resolved them, so a saved gain worked
         # after a restart but the slider never moved the live value).
         if result is None:
-            _ext = getattr(gw, '_external_plugins', None) or {}
+            _ext = gw._external_plugins or {}
             result = _ext.get(id)
             if result is None and id.endswith('_tx'):
                 result = _ext.get(id[:-3])

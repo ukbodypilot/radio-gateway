@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _hwstubs  # noqa: E402,F401
 from _cfg import stub_config  # noqa: E402
+from _gw import stub_gateway  # noqa: E402
 import numpy as np  # noqa: E402
 import pc_client as pc  # noqa: E402
 from routing_rules import find_sink_conflicts  # noqa: E402
@@ -173,7 +174,7 @@ check('a refusal says why and saves nothing', not bad['ok'] and 'listen bus' in 
 NS = types.SimpleNamespace
 ep = lambda sid, **k: NS(source_id=sid, sink_id=sid + '_tx', audio_level=7, server_connected=True,
                          _endpoint_caps={'ptt': True}, **k)
-gw = NS(th9800_plugin=NS(audio_level=3, ptt_active=True), link_endpoints={'IC7100': ep('ic7100'), 'D75': ep('d75'), 'K': ep('k')},
+gw = stub_gateway(th9800_plugin=NS(audio_level=3, ptt_active=True), link_endpoints={'IC7100': ep('ic7100'), 'D75': ep('d75'), 'K': ep('k')},
         cat_client=NS(get_radio_state=lambda: {'left': {'display': '147435', 'icons': {'MAIN': False}},
                                                'right': {'display': '437450', 'icons': {'MAIN': True}}}),
         _link_last_status={'IC7100': {'radio_on': True, 'freq': 147.435, 'mode': 'FM'}, 'D75': {'plugin': 'd75'},

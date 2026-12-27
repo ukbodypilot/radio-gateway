@@ -32,7 +32,7 @@ def handle_d75cmd(handler, parent):
         gw = parent.gateway
 
         # Check for D75 link endpoint first (new path)
-        _link = getattr(gw, 'link_server', None) if gw else None
+        _link = gw.link_server if gw else None
         _d75_ep = None
         if _link:
             for ep_name, ep_src in list(gw.link_endpoints.items()):
@@ -49,7 +49,7 @@ def handle_d75cmd(handler, parent):
                 result = _link_ptt_hold(gw, _link, _d75_ep, data)
             elif cmd == 'ptt':
                 # Toggle: check current state from cached endpoint status
-                _ptt_now = getattr(gw, '_link_ptt_active', {}).get(_d75_ep, False)
+                _ptt_now = gw._link_ptt_active.get(_d75_ep, False)
                 _link.send_command_to(_d75_ep, {'cmd': 'ptt', 'state': not _ptt_now})
                 result = {'ok': True, 'response': f'PTT {"off" if _ptt_now else "on"} via link'}
             elif cmd == 'freq':
@@ -64,7 +64,7 @@ def handle_d75cmd(handler, parent):
             elif cmd == 'mute':
                 # Mute the link audio source on the gateway side
                 _link_src = None
-                for _src_name, _src in getattr(gw, 'link_endpoints', {}).items():
+                for _src_name, _src in gw.link_endpoints.items():
                     if getattr(_src, 'plugin_type', None) == 'd75':
                         _link_src = _src
                         break
@@ -280,7 +280,7 @@ def handle_ic7100cmd(handler, parent):
         cmd = data.get('cmd', '')
         args = data.get('args', '')
         gw = parent.gateway
-        _link = getattr(gw, 'link_server', None) if gw else None
+        _link = gw.link_server if gw else None
 
         # Locate the IC-7100 endpoint
         _ep = None
@@ -299,7 +299,7 @@ def handle_ic7100cmd(handler, parent):
             if 'state' in data:
                 _new = bool(data.get('state'))
             else:
-                _ptt_now = getattr(gw, '_link_ptt_active', {}).get(_ep, False)
+                _ptt_now = gw._link_ptt_active.get(_ep, False)
                 _new = not _ptt_now
             # Wait for the endpoint ACK so the HTTP response reflects the
             # real plugin result — including TX-interlock refusals, which
@@ -427,7 +427,7 @@ def handle_kv4pcmd(handler, parent):
         instance = data.get('instance') or ''
         ep_name = (f'kv4p-{instance}' if instance else first_endpoint_name(gw))
         _ep_src = find_endpoint(gw, instance) if instance else find_endpoint(gw, None)
-        cached_status = (getattr(gw, '_link_last_status', {}) or {}).get(ep_name, {}) if ep_name else {}
+        cached_status = (gw._link_last_status or {}).get(ep_name, {}) if ep_name else {}
 
         def _send(payload):
             return _kv4p_execute(gw, payload, instance=instance or None)
@@ -500,7 +500,7 @@ def handle_kv4pcmd(handler, parent):
             elif cmd == 'power':
                 result = _send({'cmd': 'power',
                                 'high': str(args).lower() in ('1', 'high', 'true', 'h')})
-            elif cmd == 'ptt_hold' and getattr(gw, 'link_server', None):
+            elif cmd == 'ptt_hold' and gw.link_server:
                 # The registered name (endpoints may strip 'hf': 'kv4p-v').
                 _name = next((n for n, s in list(gw.link_endpoints.items()) if s is _ep_src), ep_name)
                 result = _link_ptt_hold(gw, gw.link_server, _name, data)
@@ -565,7 +565,7 @@ def handle_linkcmd(handler, parent):
         elif not gw or not gw.link_server:
             result = {'ok': False, 'error': 'link server not running'}
         elif (endpoint_name not in gw.link_endpoints
-              and endpoint_name not in getattr(gw, 'link_displays', {})):
+              and endpoint_name not in gw.link_displays):
             result = {'ok': False, 'error': f'endpoint not connected: {endpoint_name}'}
         else:
             cmd_name = data.get('cmd', '')
@@ -670,7 +670,7 @@ def handle_catcmd(handler, parent):
         elif cmd == 'MIC_PTT_HOLD' and gw:
             # Hold-to-talk from the page: same key path as MIC_PTT, plus the
             # dead-man that unkeys when the page stops sending keepalives.
-            _th = getattr(gw, 'th9800_plugin', None)
+            _th = gw.th9800_plugin
             if _th is None:
                 result = {'ok': False, 'error': 'TH-9800 is not running'}
             else:
@@ -691,7 +691,7 @@ def handle_catcmd(handler, parent):
             # The page says which state it wants. Without one (an old page) flip
             # what the plugin really has, never a private flag: that drifted
             # whenever a bus, the time-out or a failure changed PTT.
-            _th = getattr(gw, 'th9800_plugin', None)
+            _th = gw.th9800_plugin
             if _th is None:
                 result = {'ok': False, 'error': 'TH-9800 is not running'}
             else:
@@ -704,7 +704,7 @@ def handle_catcmd(handler, parent):
                 result = {'ok': r['ok'], 'ptt': _th.ptt_view()}
                 if err:
                     result['error'] = err
-        elif (cmd == 'TOGGLE_RTS' and gw and getattr(gw, 'th9800_plugin', None)
+        elif (cmd == 'TOGGLE_RTS' and gw and gw.th9800_plugin
                 and gw.th9800_plugin.ptt_active):
             result = {'ok': False, 'error': 'Transmitting: release PTT before switching RTS'}
         elif cmd == 'CAT_RECONNECT' and gw:
@@ -724,7 +724,7 @@ def handle_catcmd(handler, parent):
                     gw.cat_client = cat
                     # The plugin keys through its own reference; left on the
                     # closed client, PTT stayed dead after a reconnect.
-                    if getattr(gw, 'th9800_plugin', None):
+                    if gw.th9800_plugin:
                         gw.th9800_plugin._cat_client = cat
                     print("\n  [CAT] Connected via web")
                     result = {'ok': True}
@@ -771,7 +771,7 @@ def handle_sdrcmd(handler, parent):
     result = {'ok': False, 'error': 'SDR plugin not available'}
     try:
         data = json_mod.loads(body)
-        _sdr_p = getattr(parent.gateway, 'sdr_plugin', None) if parent.gateway else None
+        _sdr_p = parent.gateway.sdr_plugin if parent.gateway else None
         if _sdr_p:
             result = _sdr_p.execute(data)
     except Exception as e:
@@ -890,7 +890,7 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
     if gw is None:
         return {'ok': True, 'log': f'Auto-tune requested ({freq_mhz} MHz) — '
                                     'gateway reference unavailable; skipping'}
-    plugin = getattr(gw, 'packet_plugin', None)
+    plugin = gw.packet_plugin
     if plugin is None or not hasattr(plugin, '_find_endpoint'):
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'no packet plugin; skipping'}
@@ -898,14 +898,14 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
     if not endpoint_name:
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'no active packet endpoint; skipping'}
-    link_endpoints = getattr(gw, 'link_endpoints', {}) or {}
+    link_endpoints = gw.link_endpoints or {}
     ep_source = link_endpoints.get(endpoint_name)
     caps = getattr(ep_source, '_endpoint_caps', {}) or {}
     if not caps.get('frequency'):
         return {'ok': True, 'log': f"Auto-tune ({freq_mhz} MHz) — endpoint "
                                     f"{endpoint_name!r} doesn't expose "
                                     "'frequency' capability; tune manually"}
-    link_server = getattr(gw, 'link_server', None)
+    link_server = gw.link_server
     if link_server is None or not hasattr(link_server, 'send_command_to_and_wait'):
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'link server unavailable; skipping'}
@@ -952,7 +952,7 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
             import web_server as _ws
             cfg = getattr(getattr(_ws, '_gateway_instance', gw), 'config', None)
             if cfg is None:
-                cfg = getattr(gw, 'config', None)
+                cfg = gw.config
             if cfg is not None:
                 power_pct = int(cfg.PACKET_TX_POWER_PCT)
         except Exception:

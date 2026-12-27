@@ -146,7 +146,7 @@ class _TransmitMixin:
                 _lbid = getattr(self.bus_manager, '_listen_bus_id', None)
                 if _lbid:
                     _tr_mixer_got = self.bus_manager._bus_levels.get(_lbid, 0) > 0
-                    _tr_mixer_state = getattr(self, '_last_mixer_trace_state', {})
+                    _tr_mixer_state = self._last_mixer_trace_state
                 # Populate trace source breakdown from active busses (non-zero level).
                 # Under v2.0 bus routing the legacy per-source mixer list is empty,
                 # so without this the trace shows SOURCE BREAKDOWN: (none) 100%.
@@ -273,8 +273,8 @@ class _TransmitMixin:
                         0.0,  # 48: SDR2 sample discontinuity (abs delta)
                         -1,  # 49: SDR2 sub-buffer bytes after serve
                         # === Audio quality diagnostics (50+) ===
-                        getattr(self, '_spk_drop_count', 0),        # 50: speaker queue drops this tick
-                        getattr(self, '_last_pcm_drain_n', 0),      # 51: PCM drain chunk count (1=good, 2+=drift)
+                        self._spk_drop_count,        # 50: speaker queue drops this tick
+                        self._last_pcm_drain_n,      # 51: PCM drain chunk count (1=good, 2+=drift)
                         self._get_cross_clock_drift_ms(),            # 52: BusManager cross-clock drift (ms)
                         len(self._gc_events_main),                   # 53: cumulative GC events (main loop)
                     ))

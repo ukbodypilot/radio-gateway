@@ -4,6 +4,12 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Every gateway attribute is declared in one place** (`RadioGateway.__init__` and `_declare_setup_attrs`), so code
+  that holds the gateway reads `gw.name` directly: about 300 `getattr(gw, 'name', None)` and `hasattr` checks are gone.
+  `getattr` stays only where the gateway itself may be absent (a transcriber or plugin built without one).
+  `tests/test_gateway_attrs.py` fails if an attribute is set somewhere without being declared, and `tests/_gw.py`
+  builds test gateways from the declarations. The text `!status` now lists the announcement input (it looked for an
+  attribute that never existed).
 - **Endpoint heartbeat after a reconnect**: the heartbeat thread now holds its own connection's stop flag. It looked the
   flag up by name, so one still busy in a slow send when the link reconnected picked up the new connection's flag and
   kept running beside the new heartbeat.

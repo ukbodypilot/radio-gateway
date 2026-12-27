@@ -106,7 +106,7 @@ def handle_netplayer(handler, parent):
                                           slot (persisted); empty value clears
     Every reply carries the full state plus the files available to assign.
     """
-    src = getattr(parent.gateway, 'netplayer_source', None) if parent.gateway else None
+    src = parent.gateway.netplayer_source if parent.gateway else None
     if src is None:
         _json_reply(handler, {'ok': False, 'error': 'net player not available'})
         return
@@ -150,7 +150,7 @@ def handle_netplayer_upload(handler, parent):
     """
     from urllib.parse import urlparse, parse_qs
     from sources.netplayer import safe_filename, MAX_UPLOAD_BYTES
-    src = getattr(parent.gateway, 'netplayer_source', None) if parent.gateway else None
+    src = parent.gateway.netplayer_source if parent.gateway else None
     if src is None:
         _json_reply(handler, {'ok': False, 'error': 'net player not available'})
         return
@@ -236,8 +236,8 @@ def handle_announcer(handler, parent):
                 result = dict(st, ok=ok, error=err)
             else:
                 result = dict(st, ok=True, error='')
-            src = getattr(gw, 'announcer_source', None)
-            bgm = getattr(gw, 'bgm_source', None)
+            src = gw.announcer_source
+            bgm = gw.bgm_source
             result['live'] = bool(src and src._enabled and src._pcm)
             result['playing_slot'] = getattr(bgm, 'playing_slot', None) if bgm else None
             result['beds'] = (bgm.bgm_state() if bgm else [])
@@ -247,7 +247,7 @@ def handle_announcer(handler, parent):
                 result['voices_available'] = gw._get_tts_voices()
             except Exception:
                 result['voices_available'] = []
-            result['tts_backend'] = getattr(gw, '_tts_backend', '')
+            result['tts_backend'] = gw._tts_backend
         except Exception as e:
             result = {'ok': False, 'error': str(e)}
     handler.send_response(200)
@@ -310,17 +310,17 @@ def handle_mixer(handler, parent):
                 'vad': s.get('vad_enabled', False),
                 'agc': gw.config.ENABLE_AGC,
                 'echo_cancel': gw.config.ENABLE_ECHO_CANCELLATION,
-                'talkback': getattr(gw, 'tx_talkback', False),
+                'talkback': gw.tx_talkback,
                 'manual_ptt': s.get('manual_ptt', False),
             }, 'boost': {
                 'd75': int(getattr(_resolve_source(gw, 'd75'), 'audio_boost', 1.0) * 100),
                 'kv4p': int(getattr(_resolve_source(gw, 'kv4p'), 'audio_boost', 1.0) * 100),
                 'remote': int(getattr(_resolve_source(gw, 'remote'), 'audio_boost', 1.0) * 100),
             }, 'processing': {
-                'radio': gw.radio_processor.get_active_list() if hasattr(gw, 'radio_processor') else [],
-                'sdr': gw.sdr_processor.get_active_list() if hasattr(gw, 'sdr_processor') else [],
-                'd75': gw.d75_processor.get_active_list() if hasattr(gw, 'd75_processor') else [],
-                'kv4p': gw.kv4p_processor.get_active_list() if hasattr(gw, 'kv4p_processor') else [],
+                'radio': gw.radio_processor.get_active_list(),
+                'sdr': gw.sdr_processor.get_active_list(),
+                'd75': gw.d75_processor.get_active_list(),
+                'kv4p': gw.kv4p_processor.get_active_list(),
             }}
 
         elif action in ('mute', 'unmute', 'toggle'):
@@ -573,17 +573,17 @@ def handle_tracecmd(handler, parent):
             import time as _trace_time
             _gw._audio_trace_t0 = _trace_time.monotonic()
             # Start stream-level trace
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 _gw._stream_trace.start()
             print(f"\n[Trace] Recording STARTED (via web UI)")
         else:
             # Stop stream-level trace and dump
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 _gw._stream_trace.stop()
             print(f"\n[Trace] Recording STOPPED ({len(_gw._audio_trace)} ticks captured)")
             _gw._dump_audio_trace()
             # Dump stream trace alongside, with matching timestamp so the pair is easy to find.
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 import os as _os, datetime as _dt
                 _ts = _dt.datetime.now().strftime('%Y%m%d_%H%M%S')
                 _st_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
@@ -651,7 +651,7 @@ def handle_loop_export(handler, parent):
         return
 
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
     if not lr:
         handler.send_response(503)
         handler.send_header('Content-Type', 'application/json')

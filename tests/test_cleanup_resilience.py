@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _gw import stub_gateway  # noqa: E402
 import core.lifecycle as lifecycle  # noqa: E402
 
 failed = 0
@@ -61,6 +62,7 @@ SUBSYSTEMS = [
 def run_cleanup(fail):
     log = []
     h = object.__new__(type('Host', (lifecycle._LifecycleMixin,), {}))
+    h.__dict__.update(vars(stub_gateway()))
     for a in SUBSYSTEMS:
         setattr(h, a, Rec(a, log, fail))
     h._external_plugins = {}
@@ -104,6 +106,7 @@ def main():
 
     print("\n3. a slow step is named")
     h = object.__new__(type('Host', (lifecycle._LifecycleMixin,), {}))
+    h.__dict__.update(vars(stub_gateway()))
     h.config = types.SimpleNamespace(VERBOSE_LOGGING=False)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

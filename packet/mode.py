@@ -11,7 +11,7 @@ import threading
 class _ModeMixin:
     def _tnc_status_fields(self):
         """Pull direwolf state from gateway.packet_tnc for status dicts."""
-        tnc = getattr(self._gateway, 'packet_tnc', None) if self._gateway else None
+        tnc = self._gateway.packet_tnc if self._gateway else None
         if not tnc:
             return {"dw_audio_level": 0, "dw_audio_peak": 0, "log_tail": []}
         s = tnc.status()

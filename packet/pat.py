@@ -24,7 +24,7 @@ class _PatMixin:
     def _supervisor(self):
         """Return the gateway's ProcessSupervisor, or None if unavailable.
         Wraps three identical guard branches into one accessor."""
-        return getattr(self._gateway, 'process_supervisor', None) if self._gateway else None
+        return self._gateway.process_supervisor if self._gateway else None
 
     def _start_pat(self):
         """Start Pat Winlink client via the gateway's ProcessSupervisor."""

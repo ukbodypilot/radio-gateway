@@ -15,6 +15,7 @@ import time
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _gw import stub_gateway  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from _tmpdirs import mkdtemp  # noqa: E402
 import audio_sources  # noqa: E402
@@ -36,7 +37,7 @@ def check(name, cond, detail=''):
 def make_gw(tmp):
     cfg = types.SimpleNamespace(AUDIO_CHANNELS=1, AUDIO_RATE=RATE,
                                 PLAYBACK_DIRECTORY=os.path.join(tmp, 'audio'))
-    return types.SimpleNamespace(config=cfg, playback_source=None)
+    return stub_gateway(config=cfg, playback_source=None)
 
 
 def make_src(tmp):
@@ -323,7 +324,7 @@ h = FakeHandler(b'not json')
 web_routes_audio.handle_netplayer(h, parent)
 check("garbage body does not crash", h.reply()['ok'] is True)
 h = FakeHandler(b'')
-web_routes_audio.handle_netplayer(h, types.SimpleNamespace(gateway=types.SimpleNamespace()))
+web_routes_audio.handle_netplayer(h, types.SimpleNamespace(gateway=stub_gateway()))
 check("no netplayer source -> clean error", h.reply()['ok'] is False)
 
 up = open(mp3, 'rb').read()[:5000]

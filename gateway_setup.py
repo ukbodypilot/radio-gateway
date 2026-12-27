@@ -191,9 +191,6 @@ def apply_tts_engine(gw, backend):
     therefore leaves the previous working engine in place rather than dropping
     TTS entirely.
     """
-    import threading
-    if not hasattr(gw, '_tts_lock'):
-        gw._tts_lock = threading.Lock()
     backend = str(backend or '').lower().strip()
     if backend not in TTS_ENGINES:
         return False, f"unknown engine '{backend}' (expected one of {', '.join(TTS_ENGINES)})"
@@ -203,7 +200,7 @@ def apply_tts_engine(gw, backend):
         if backend == 'kokoro':
             # Reuse an already-built Kokoro rather than paying the model load
             # again on every switch back to it.
-            engine = getattr(gw, '_kokoro_instance', None)
+            engine = gw._kokoro_instance
             if engine is None:
                 engine = _make_kokoro(gw)
             gw._kokoro_instance = engine
@@ -306,7 +303,7 @@ def setup_remote_audio(gw):
             gw.remote_audio_server = RemoteAudioServer(gw.config)
             # Same machine as the RX peer: dial its live address when up.
             gw.remote_audio_server.peer_host_fn = (
-                lambda: getattr(getattr(gw, 'remote_audio_source', None), 'peer_host', None))
+                lambda: getattr(gw.remote_audio_source, 'peer_host', None))
             gw.remote_audio_server.start()
     except Exception as e:
         print(f"⚠ Warning: Could not start remote audio TX server: {e}")
@@ -446,7 +443,7 @@ def setup_kv4p_loopback_endpoints(gw):
             # doesn't show in `ps`. These are ours, so no first-use enrollment.
             from gateway_link import LINK_SECRET_ENV
             env = dict(os.environ)
-            _ls = getattr(gw, 'link_server', None)
+            _ls = gw.link_server
             env[LINK_SECRET_ENV] = _ls.key_for(name) if _ls else ''
             gw.process_supervisor.add(
                 name, argv,
@@ -523,7 +520,7 @@ def _make_link_callbacks(gw):
         # before commands start arriving.
         def _send():
             time.sleep(1.5)
-            srv = getattr(gw, 'link_server', None)
+            srv = gw.link_server
             if not srv:
                 return
             for c in cmds:
@@ -601,7 +598,7 @@ def _make_link_callbacks(gw):
         gw._link_tx_levels[name] = 0
         if _is_kv4p(name):
             _push_restore(name)
-        if hasattr(gw, 'bus_manager') and gw.bus_manager:
+        if gw.bus_manager:
             try:
                 gw.bus_manager.reload()
                 print(f"  [Link] Bus manager reloaded for {name}")
@@ -826,7 +823,7 @@ def setup_supervised_streamers(gw):
     behaviour. When SUPERVISE_MUMBLE=true, the gateway becomes the
     supervisor and restarts the service on death.
     """
-    sup = getattr(gw, 'process_supervisor', None)
+    sup = gw.process_supervisor
     if not sup:
         return
 
@@ -1021,7 +1018,7 @@ def setup_cat_connect(gw):
         print("  CAT server not reachable yet: it keeps trying, and opens the radio's "
               "serial port when it answers")
         return
-    cat, plugin = gw.cat_client, getattr(gw, 'th9800_plugin', None)
+    cat, plugin = gw.cat_client, gw.th9800_plugin
     if plugin:
         plugin.setup_busy = True        # before the thread, so before any bus
 

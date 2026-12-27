@@ -36,7 +36,7 @@ def _send(handler, code, obj):
 
 def _sid(parent):
     gw = parent.gateway if parent else None
-    return getattr(gw, 'speaker_id', None) if gw else None
+    return gw.speaker_id if gw else None
 
 
 def _qs(handler):
@@ -167,7 +167,7 @@ def annotate_tx_rows(gateway, rows):
     for those the transcript is read for a self-identified callsign against
     the FCC table, so the whole history gets a callsign where one was said.
     """
-    sid = getattr(gateway, 'speaker_id', None) if gateway else None
+    sid = gateway.speaker_id if gateway else None
     if sid is None or sid.store is None or not rows:
         return rows
     try:

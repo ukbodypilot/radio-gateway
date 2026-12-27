@@ -26,8 +26,8 @@ def tap_sources(gw):
     """Every object that can be a PCM tap: plugin instances + SDR tuners."""
     if gw is None:
         return []
-    out = list((getattr(gw, '_external_plugins', None) or {}).values())
-    sdr = getattr(gw, 'sdr_plugin', None)
+    out = list((gw._external_plugins or {}).values())
+    sdr = gw.sdr_plugin
     if sdr is not None:
         for attr in ('_tuner1', '_tuner2'):
             t = getattr(sdr, attr, None)

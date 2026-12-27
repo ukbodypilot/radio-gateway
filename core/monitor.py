@@ -71,7 +71,7 @@ class _MonitorMixin:
             # equivalent. MANUAL_PTT_MAX_SECS=0 disables it.
             _manual_max = float(self.config.MANUAL_PTT_MAX_SECS)
             if self.ptt_active and self.manual_ptt_mode and _manual_max > 0:
-                if not getattr(self, '_manual_ptt_keyed_at', 0):
+                if not self._manual_ptt_keyed_at:
                     self._manual_ptt_keyed_at = current_time
                 elif current_time - self._manual_ptt_keyed_at > _manual_max:
                     print(f"\n[PTT] Manual PTT safety timeout after {_manual_max:.0f}s — forcing unkey")
@@ -108,7 +108,7 @@ class _MonitorMixin:
                     self.th9800_plugin.check_watchdog()
             
             # Broadcastify stream health check (every 30s)
-            so = getattr(self, 'stream_output', None)
+            so = self.stream_output
             if (so and self.config.ENABLE_STREAM_OUTPUT and
                     current_time - self._last_stream_health_check > 30):
                 self._last_stream_health_check = current_time
@@ -186,8 +186,6 @@ class _MonitorMixin:
                 self.sdr_plugin.check_watchdog()
 
             # Mumble Server health checks (every ~10 seconds)
-            if not hasattr(self, '_ms_health_tick'):
-                self._ms_health_tick = 0
             self._ms_health_tick += 1
             if self._ms_health_tick >= 100:  # ~10s at 0.1s sleep
                 self._ms_health_tick = 0
@@ -198,31 +196,31 @@ class _MonitorMixin:
 
             # Mumble client connection state change detection (debounced)
             mumble_alive = bool(self.mumble and self.mumble.is_alive()) if self.mumble else False
-            if not hasattr(self, '_mumble_client_was_connected'):
+            if self._mumble_client_was_connected is None:
                 self._mumble_client_was_connected = mumble_alive
                 self._mumble_state_since = time.monotonic()
             now_mono = time.monotonic()
             if mumble_alive != self._mumble_client_was_connected:
                 # State changed — wait 3s before confirming (avoids flicker)
-                if not hasattr(self, '_mumble_pending_state'):
+                if self._mumble_pending_state is None:
                     self._mumble_pending_state = mumble_alive
                     self._mumble_state_since = now_mono
                 elif self._mumble_pending_state != mumble_alive:
                     # Flickered back — cancel pending change
-                    del self._mumble_pending_state
+                    self._mumble_pending_state = None
                 elif now_mono - self._mumble_state_since >= 3.0:
                     # Stable for 3s — confirm the change
                     self._mumble_client_was_connected = mumble_alive
-                    del self._mumble_pending_state
+                    self._mumble_pending_state = None
                     srv = self.config.MUMBLE_SERVER
                     port = self.config.MUMBLE_PORT
                     if mumble_alive:
                         print(f"\n[Mumble] Connected to {srv}:{port}")
                     else:
                         print(f"\n[Mumble] Disconnected from {srv}:{port}")
-            elif hasattr(self, '_mumble_pending_state'):
+            elif self._mumble_pending_state is not None:
                 # State went back to previous — cancel pending
-                del self._mumble_pending_state
+                self._mumble_pending_state = None
 
             time.sleep(0.1)
           except BaseException as _status_err:

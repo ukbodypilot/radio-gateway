@@ -459,7 +459,7 @@ class RadioTranscriber:
         # Speaker ID attaches itself here rather than at each construction
         # site: web_routes_transcribe rebuilds the transcriber on a model
         # switch, and a listener added only at boot would silently stop.
-        _sid = getattr(gateway, 'speaker_id', None) if gateway else None
+        _sid = gateway.speaker_id if gateway else None
         if _sid is not None:
             self.add_listener(_sid)
 
@@ -766,7 +766,7 @@ class RadioTranscriber:
             self._feed_stats['enqueued'] += 1
             if _lock_ms > 5.0:
                 self._feed_stats['enqueue_blocks'] += 1
-        _st = getattr(self._gateway, '_stream_trace', None) if self._gateway else None
+        _st = self._gateway._stream_trace if self._gateway else None
         if _st and _st.active:
             _extra = f'drop_full qd={_qd}' if _dropped else (f'lock={_lock_ms:.1f}ms' if _lock_ms > 1 else '')
             _st.record(f'trans_feed_{source_id}', 'enqueue', pcm_48k, _qd, _extra)
@@ -805,7 +805,7 @@ class RadioTranscriber:
                         _stats['proc_max_ms'] = _dur_ms
                     _stats['per_stream_ms'][source_id] = (
                         _stats['per_stream_ms'].get(source_id, 0.0) + _dur_ms)
-                _st = getattr(self._gateway, '_stream_trace', None) if self._gateway else None
+                _st = self._gateway._stream_trace if self._gateway else None
                 if _st and _st.active and _dur_ms > 5.0:
                     _st.record(f'trans_proc_{source_id}', 'process', pcm_48k, -1, f'{_dur_ms:.1f}ms')
 
@@ -1392,7 +1392,7 @@ class RadioTranscriber:
         if result is None:
             return
         self._store_result_ordered(result)
-        _tl = getattr(self._gateway, 'transcription_log', None) if self._gateway else None
+        _tl = self._gateway.transcription_log if self._gateway else None
         if _tl:
             try:
                 result['tx_id'] = _tl.insert(result)
@@ -1434,7 +1434,7 @@ class RadioTranscriber:
         last = self._keyword_last_sent.get(keyword)
         if last is not None and now - last < self._KEYWORD_EMAIL_COOLDOWN:
             return
-        notifier = getattr(self._gateway, 'email_notifier', None) if self._gateway else None
+        notifier = self._gateway.email_notifier if self._gateway else None
         if notifier is None or not notifier.is_configured():
             print(f"  [Transcribe] keyword '{keyword}' heard but email is not configured")
             return

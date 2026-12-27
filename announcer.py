@@ -94,11 +94,11 @@ def synthesize(gw, text, voice=''):
     text = (text or '').strip()
     if not text:
         return None, 'no message text'
-    engine = getattr(gw, 'tts_engine', None)
-    backend = getattr(gw, '_tts_backend', '')
+    engine = gw.tts_engine
+    backend = gw._tts_backend
     if not engine:
         return None, 'TTS not available'
-    ps = getattr(gw, 'playback_source', None)
+    ps = gw.playback_source
     if ps is None:
         return None, 'playback source not available'
 
@@ -159,7 +159,7 @@ def valid_voice(gw, voice):
 
 def _pcm_for(gw, slot, text, voice):
     """Cached synthesis for one bed. Returns (pcm, error)."""
-    backend = getattr(gw, '_tts_backend', '')
+    backend = gw._tts_backend
     key = (str(text), str(voice), backend)
     hit = _cache.get(str(slot))
     if hit and hit[0] == key:
@@ -184,8 +184,8 @@ def on_bgm_changed(gw, state=None):
     Called whenever a bed starts or stops. No bed playing, no message for it,
     or the master switch off => the announcer goes quiet.
     """
-    src = getattr(gw, 'announcer_source', None)
-    bgm = getattr(gw, 'bgm_source', None)
+    src = gw.announcer_source
+    bgm = gw.bgm_source
     if src is None:
         return False, 'announcer source not available'
     st = state if state is not None else load()

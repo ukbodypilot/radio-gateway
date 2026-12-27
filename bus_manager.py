@@ -423,22 +423,22 @@ class BusManager:
         gw = self.gateway
         if sink_id == 'broadcastify':
             (audio,) = payload
-            so = getattr(gw, 'stream_output', None)
+            so = gw.stream_output
             if so is not None:
                 so.send_audio(audio)
         elif sink_id == 'automation_recorder':
             (audio,) = payload
-            ae = getattr(gw, 'automation_engine', None)
+            ae = gw.automation_engine
             if ae is not None and getattr(ae, 'recorder', None) is not None:
                 ae.recorder.feed(audio)
         elif sink_id == 'echolink_legacy':
             (audio,) = payload
-            _el = getattr(gw, 'echolink_source', None)
+            _el = gw.echolink_source
             if _el is not None:
                 _el.send_audio(audio)
         elif sink_id == 'mumble':
             (audio,) = payload
-            mumble = getattr(gw, 'mumble', None)
+            mumble = gw.mumble
             if mumble is None:
                 return
             so = getattr(mumble, 'sound_output', None)
@@ -468,21 +468,21 @@ class BusManager:
         # frozenset/dict copies so the tick can't observe mid-iteration
         # mutation if the web UI / MCP toggles a sink mute or gain.
         return TickContext(
-            mumble=getattr(gw, 'mumble', None),
-            stream_output=getattr(gw, 'stream_output', None),
-            transcriber=getattr(gw, 'transcriber', None),
-            remote_audio_server=getattr(gw, 'remote_audio_server', None),
-            loop_recorder=getattr(gw, 'loop_recorder', None),
-            automation_engine=getattr(gw, 'automation_engine', None),
-            echolink_source=getattr(gw, 'echolink_source', None),
-            link_server=getattr(gw, 'link_server', None),
-            muted_sinks=frozenset(getattr(gw, '_muted_sinks', ()) or ()),
-            sink_gains=dict(getattr(gw, '_sink_gains', {}) or {}),
-            link_endpoints=dict(getattr(gw, 'link_endpoints', {}) or {}),
-            link_endpoint_settings=dict(getattr(gw, 'link_endpoint_settings', {}) or {}),
+            mumble=gw.mumble,
+            stream_output=gw.stream_output,
+            transcriber=gw.transcriber,
+            remote_audio_server=gw.remote_audio_server,
+            loop_recorder=gw.loop_recorder,
+            automation_engine=gw.automation_engine,
+            echolink_source=gw.echolink_source,
+            link_server=gw.link_server,
+            muted_sinks=frozenset(gw._muted_sinks or ()),
+            sink_gains=dict(gw._sink_gains or {}),
+            link_endpoints=dict(gw.link_endpoints or {}),
+            link_endpoint_settings=dict(gw.link_endpoint_settings or {}),
             enable_vad=bool(cfg.ENABLE_VAD),
             radio_to_echolink=bool(cfg.RADIO_TO_ECHOLINK),
-            stream_trace=getattr(gw, '_stream_trace', None),
+            stream_trace=gw._stream_trace,
         )
 
     def _mumble_sink_vad(self, audio):
@@ -579,39 +579,39 @@ class BusManager:
             # Only register combined 'sdr' if no individual tuners (backward compat)
             if not _has_tuners:
                 source_map['sdr'] = (_sdr, 11, gw.config.SDR_DUCK)
-        if getattr(gw, 'th9800_plugin', None):
+        if gw.th9800_plugin:
             source_map['aioc'] = (gw.th9800_plugin, 1, False)
         # kv4p has no in-core source any more — each kv4p endpoint registers
         # itself via gw.link_endpoints below and gets a routing id like
         # 'kv4p_vhf' / 'kv4p_uhf' from the generic endpoint loop. The legacy
         # bare 'kv4p' source id is gone.
-        if getattr(gw, 'playback_source', None):
+        if gw.playback_source:
             source_map['playback'] = (gw.playback_source, 0, False)
         # BGM is duckable (it is the bed). Announcer is NOT duckable and is
         # higher priority, which is what makes it the ducker of the pair.
-        if getattr(gw, 'bgm_source', None):
+        if gw.bgm_source:
             source_map['bgm'] = (gw.bgm_source, 12, True)
-        if getattr(gw, 'announcer_source', None):
+        if gw.announcer_source:
             source_map['announcer'] = (gw.announcer_source, 1, False)
         # Net Player is a ducker (not duckable): while an intro plays, RX and
         # BGM on the same bus get out of its way, like the announcer.
-        if getattr(gw, 'netplayer_source', None):
+        if gw.netplayer_source:
             source_map['netplayer'] = (gw.netplayer_source, 2, False)
-        if getattr(gw, 'loop_playback_source', None):
+        if gw.loop_playback_source:
             source_map['loop_playback'] = (gw.loop_playback_source, 10, True)
-        if getattr(gw, 'web_mic_source', None):
+        if gw.web_mic_source:
             source_map['webmic'] = (gw.web_mic_source, 0, False)
-        if getattr(gw, 'announce_input_source', None):
+        if gw.announce_input_source:
             source_map['announce'] = (gw.announce_input_source, 0, False)
-        if getattr(gw, 'web_monitor_source', None):
+        if gw.web_monitor_source:
             source_map['monitor'] = (gw.web_monitor_source, 5, False)
-        if getattr(gw, 'mumble_source', None):
+        if gw.mumble_source:
             source_map['mumble_rx'] = (gw.mumble_source, 0, False)
-        if getattr(gw, 'remote_audio_source', None):
+        if gw.remote_audio_source:
             source_map['remote_audio'] = (gw.remote_audio_source,
                                           int(gw.config.REMOTE_AUDIO_PRIORITY) + 10,
                                           gw.config.REMOTE_AUDIO_DUCK)
-        if getattr(gw, 'echolink_source', None):
+        if gw.echolink_source:
             source_map['echolink'] = (gw.echolink_source, 2, False)
         # Link endpoints — use pre-computed source_id from registration
         for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
@@ -620,7 +620,7 @@ class BusManager:
                                 int(gw.config.LINK_AUDIO_PRIORITY) + 10,
                                 gw.config.LINK_AUDIO_DUCK)
         # External plugins (auto-discovered from plugins/)
-        for pid, plugin in getattr(gw, '_external_plugins', {}).items():
+        for pid, plugin in gw._external_plugins.items():
             _prio = getattr(plugin, 'priority', 5)
             _duck = getattr(plugin, 'duck', True) if not getattr(plugin, 'ptt_control', False) else False
             source_map[pid] = (plugin, _prio, _duck)
@@ -661,7 +661,7 @@ class BusManager:
                 _needed = _sid in tuner_needed
                 if _needed and not _tuner.active:
                     if _tuner.setup():
-                        _tuner._stream_trace = getattr(gw, '_stream_trace', None)
+                        _tuner._stream_trace = gw._stream_trace
                         print(f"  [sync] Started SDR tuner capture: {_sid}")
                     else:
                         print(f"  [sync] Failed to start SDR tuner capture: {_sid}")
@@ -1145,10 +1145,10 @@ class BusManager:
     def _get_radio_plugin(self, sink_id):
         """Get a radio plugin by its sink ID (e.g. 'kv4p_vhf_tx' → endpoint)."""
         gw = self.gateway
-        if sink_id in ('aioc_tx', 'aioc') and getattr(gw, 'th9800_plugin', None):
+        if sink_id in ('aioc_tx', 'aioc') and gw.th9800_plugin:
             return gw.th9800_plugin
         # External plugins (auto-discovered): TX sink is '<pid>_tx', RX is '<pid>'.
-        _ext = getattr(gw, '_external_plugins', {})
+        _ext = gw._external_plugins
         if sink_id.endswith('_tx') and sink_id[:-3] in _ext:
             return _ext[sink_id[:-3]]
         if sink_id in _ext:
@@ -1177,30 +1177,30 @@ class BusManager:
         # 'kv4p' as a bare source_id no longer exists — kv4p endpoints
         # appear as 'kv4p_vhf' / 'kv4p_uhf' and are handled by the link
         # endpoint loop below.
-        elif source_id == 'aioc' and getattr(gw, 'th9800_plugin', None):
+        elif source_id == 'aioc' and gw.th9800_plugin:
             return gw.th9800_plugin
-        elif source_id == 'bgm' and getattr(gw, 'bgm_source', None):
+        elif source_id == 'bgm' and gw.bgm_source:
             return gw.bgm_source
-        elif source_id == 'announcer' and getattr(gw, 'announcer_source', None):
+        elif source_id == 'announcer' and gw.announcer_source:
             return gw.announcer_source
-        elif source_id == 'netplayer' and getattr(gw, 'netplayer_source', None):
+        elif source_id == 'netplayer' and gw.netplayer_source:
             return gw.netplayer_source
-        elif source_id == 'playback' and getattr(gw, 'playback_source', None):
+        elif source_id == 'playback' and gw.playback_source:
             return gw.playback_source
-        elif source_id == 'loop_playback' and getattr(gw, 'loop_playback_source', None):
+        elif source_id == 'loop_playback' and gw.loop_playback_source:
             return gw.loop_playback_source
-        elif source_id == 'webmic' and getattr(gw, 'web_mic_source', None):
+        elif source_id == 'webmic' and gw.web_mic_source:
             return gw.web_mic_source
-        elif source_id == 'announce' and getattr(gw, 'announce_input_source', None):
+        elif source_id == 'announce' and gw.announce_input_source:
             return gw.announce_input_source
-        elif source_id == 'monitor' and getattr(gw, 'web_monitor_source', None):
+        elif source_id == 'monitor' and gw.web_monitor_source:
             return gw.web_monitor_source
-        elif source_id == 'mumble_rx' and getattr(gw, 'mumble_source', None):
+        elif source_id == 'mumble_rx' and gw.mumble_source:
             return gw.mumble_source
-        elif source_id == 'remote_audio' and getattr(gw, 'remote_audio_source', None):
+        elif source_id == 'remote_audio' and gw.remote_audio_source:
             return gw.remote_audio_source
         # External plugins (auto-discovered from plugins/ directory)
-        _ext = getattr(gw, '_external_plugins', {})
+        _ext = gw._external_plugins
         if source_id in _ext:
             return _ext[source_id]
         # Link endpoint lookup by source_id
@@ -1752,7 +1752,7 @@ class BusManager:
             except Exception:
                 log_exc()
             # Reuse the dict in-place so anything holding a reference still works.
-            _gw_link_tx = getattr(gw, '_link_tx_levels', None)
+            _gw_link_tx = gw._link_tx_levels
             if _gw_link_tx is not None:
                 _gw_link_tx.clear()
                 _gw_link_tx.update(self._link_tx_meters)
@@ -1787,7 +1787,7 @@ class BusManager:
                 # limits once instead of the old pairwise chaining.
                 _pcm_out = additive_mix(self._pcm_tick)
                 self._pcm_queue.append(_pcm_out)
-                _wcs = getattr(gw, 'web_config_server', None)
+                _wcs = gw.web_config_server
                 if _wcs and _wcs._ws_clients:
                     _wcs.push_ws_audio(_pcm_out)
                 self._pcm_tick.clear()
@@ -1843,11 +1843,11 @@ class BusManager:
                     self._link_tx_meters[_ln] = max(0, int(self._link_tx_meters[_ln] * 0.8))
                 # Decay each link endpoint's own tx_audio_level (covers all
                 # kv4p endpoints + any other endpoint-hosted radio).
-                for _src in (getattr(gw, 'link_endpoints', {}) or {}).values():
+                for _src in (gw.link_endpoints or {}).values():
                     _cur = getattr(_src, 'tx_audio_level', 0)
                     if _cur:
                         _src.tx_audio_level = max(0, int(_cur * 0.8))
-                if getattr(gw, 'th9800_plugin', None):
+                if gw.th9800_plugin:
                     gw.th9800_plugin.tx_audio_level = max(
                         0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
 

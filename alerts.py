@@ -209,7 +209,7 @@ class AlertEngine:
 
     def _send_email(self, rule, text, fired):
         gw = self.gateway
-        notifier = getattr(gw, 'email_notifier', None) if gw is not None else None
+        notifier = gw.email_notifier if gw is not None else None
         if notifier is None or not notifier.is_configured():
             print(f"  [Alerts] NOT SENT (email not configured): {rule['name']}")
             return

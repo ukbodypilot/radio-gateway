@@ -193,13 +193,13 @@ class RadioController:
         radio = radio.lower()
         try:
             if radio == 'sdr':
-                mgr = getattr(self._gw, 'web_config_server', None)
+                mgr = self._gw.web_config_server
                 mgr = getattr(mgr, 'sdr_manager', None) if mgr else None
                 if mgr:
                     return {'ok': True, 'frequency': mgr.frequency, 'modulation': mgr.modulation}
                 return {'ok': False, 'error': 'SDR not available'}
             elif radio == 'th9800':
-                cat = getattr(self._gw, 'cat_client', None)
+                cat = self._gw.cat_client
                 if cat:
                     state = cat.get_radio_state()
                     return {'ok': True, **state}
@@ -215,10 +215,10 @@ class RadioController:
         try:
             if radio == 'sdr':
                 # Read SDR audio level from gateway
-                level = getattr(self._gw, 'sdr_audio_level', 0)
+                level = self._gw.sdr_audio_level
                 return {'ok': True, 'level': level, 'has_signal': level > 50}
             elif radio == 'th9800':
-                level = getattr(self._gw, 'rx_audio_level', 0)
+                level = self._gw.rx_audio_level
                 return {'ok': True, 'level': level, 'has_signal': level > 50}
             else:
                 return {'ok': False, 'error': f'Unknown radio: {radio}'}
@@ -228,16 +228,16 @@ class RadioController:
     def available_radios(self):
         """Return list of available radio names."""
         radios = []
-        mgr = getattr(self._gw, 'web_config_server', None)
+        mgr = self._gw.web_config_server
         if mgr and getattr(mgr, 'sdr_manager', None):
             radios.append('sdr')
-        if getattr(self._gw, 'cat_client', None):
+        if self._gw.cat_client:
             radios.append('th9800')
         return radios
 
     def _tune_sdr(self, frequency, mode):
         """Tune SDR via RTLAirbandManager."""
-        mgr = getattr(self._gw, 'web_config_server', None)
+        mgr = self._gw.web_config_server
         mgr = getattr(mgr, 'sdr_manager', None) if mgr else None
         if not mgr:
             return {'ok': False, 'error': 'SDR not available'}
@@ -248,7 +248,7 @@ class RadioController:
 
     def _tune_th9800(self, frequency, pl_tone):
         """Tune TH-9800 — channel-based radio, find closest channel or log warning."""
-        cat = getattr(self._gw, 'cat_client', None)
+        cat = self._gw.cat_client
         if not cat:
             return {'ok': False, 'error': 'TH-9800 not connected'}
         # TH-9800 is channel-based; direct frequency tuning is not supported via CAT.
@@ -794,8 +794,8 @@ class AutomationEngine:
     def _wait_for_radio_idle(self, task_name, timeout=120):
         """Wait for radio to be free (no VAD, no playback)."""
         for attempt in range(int(timeout / 5)):
-            vad_busy = getattr(self._gw, 'vad_active', False)
-            pb_busy = (self._gw.playback_source and self._gw.playback_source.current_file) if hasattr(self._gw, 'playback_source') else False
+            vad_busy = self._gw.vad_active
+            pb_busy = bool(self._gw.playback_source and self._gw.playback_source.current_file)
             if not vad_busy and not pb_busy:
                 return True
             if attempt == 0:

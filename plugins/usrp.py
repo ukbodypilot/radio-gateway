@@ -1660,7 +1660,7 @@ class UsrpPlugin:
         dashboard can discover instances without hardcoding their IDs.
         """
         gw = parent.gateway if parent else None
-        ext = getattr(gw, '_external_plugins', {}) if gw else {}
+        ext = gw._external_plugins if gw else {}
         nodes = []
         for pid, plg in sorted(ext.items()):
             if not pid.startswith('usrp'):

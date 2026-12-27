@@ -92,7 +92,7 @@ class _AudioProcMixin:
 
     def _apply_source_gains(self):
         """Apply saved gain overrides to source objects. Called after all sources init."""
-        _bm = getattr(self, 'bus_manager', None)
+        _bm = self.bus_manager
         for source_id, gain_pct in self._source_gains.items():
             plugin = _bm._get_source(source_id) if _bm else None
             if plugin:

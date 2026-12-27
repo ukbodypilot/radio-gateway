@@ -15,10 +15,10 @@ neither.
 
 import os
 import sys
-import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _cfg import stub_config  # noqa: E402
+from _gw import stub_gateway  # noqa: E402
 
 import numpy as np                                    # noqa: E402
 
@@ -67,7 +67,7 @@ def bus_priorities(plugin):
     """Run BusManager.sync_listen_bus's source_map for the SDR tuners."""
     config = stub_config(SDR_DUCK=True)
     bm = BusManager.__new__(BusManager)
-    bm.gateway = types.SimpleNamespace(sdr_plugin=plugin, config=config, link_endpoints={})
+    bm.gateway = stub_gateway(sdr_plugin=plugin, config=config, link_endpoints={})
     added = {}
 
     class _Bus:

@@ -119,7 +119,7 @@ class _LifecycleMixin:
         buf_lines = int(self.config.LOG_BUFFER_LINES)
         self._status_writer = LogWriter(
             sys.stdout, buffer_lines=buf_lines, log_file=log_file,
-            log_dir=getattr(self, '_log_dir', None),
+            log_dir=self._log_dir,
             keep_days=int(self.config.LOG_FILE_DAYS),
         )
         sys.stdout = self._status_writer
@@ -337,7 +337,7 @@ class _LifecycleMixin:
 
     def _restore_stdio(self):
         """Undo run()'s stdout/stderr capture so the shutdown prints land."""
-        if hasattr(self, '_orig_stderr') and self._orig_stderr:
+        if self._orig_stderr:
             sys.stderr = self._orig_stderr
             # Restore fd 2 if we piped it
             try:
@@ -345,7 +345,7 @@ class _LifecycleMixin:
             except Exception:
                 log_exc()
             # Close the pipe read end to unblock the reader thread
-            if hasattr(self, '_stderr_pipe_r'):
+            if self._stderr_pipe_r is not None:
                 try:
                     os.close(self._stderr_pipe_r)
                 except Exception:
@@ -370,30 +370,23 @@ class _LifecycleMixin:
 
         # Radios first: everything below can take seconds, and once the CAT
         # client and the link server are gone an unkey has no way out.
-        if getattr(self, 'bus_manager', None):
+        if self.bus_manager:
             step('buses', lambda: self.bus_manager.stop())
         if self.ptt_active:
             step('PTT release', lambda: self.set_ptt_state(False))
-        if getattr(self, 'th9800_plugin', None):
+        if self.th9800_plugin:
             def _release_th9800():
                 if self.th9800_plugin.ptt_active:
                     self.th9800_plugin.execute({'cmd': 'ptt', 'state': False})
             step('TH-9800 PTT release', _release_th9800)
-        if getattr(self, 'link_server', None):
+        if self.link_server:
             step('endpoint PTT release', lambda: self.link_server.release_all_ptt())
 
         # Reap supervised child processes first (respects per-entry
         # persist_across_restart so cloudflared stays running)
-        if getattr(self, 'process_supervisor', None):
+        if self.process_supervisor:
             step('process supervisor', lambda: self.process_supervisor.shutdown_all(timeout=5.0))
 
-        # Restore terminal settings (keyboard thread is daemon and may not
-        # reach its own finally block before the process exits)
-        if hasattr(self, '_terminal_settings'):
-            def _restore_terminal():
-                import termios
-                termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._terminal_settings)
-            step('terminal settings', _restore_terminal)
 
         # Restore original stdout/stderr before cleanup prints
         self._restore_stdio()
@@ -408,10 +401,10 @@ class _LifecycleMixin:
         if self.config.VERBOSE_LOGGING:
             print("\nCleaning up...")
 
-        if getattr(self, 'loop_recorder', None):
+        if self.loop_recorder:
             step('loop recorder', lambda: self.loop_recorder.stop())
 
-        for pid, plugin in getattr(self, '_external_plugins', {}).items():
+        for pid, plugin in self._external_plugins.items():
             step(f'plugin {pid}', lambda p=plugin: p.cleanup(), quiet=True)
 
         # Signal threads to stop, and give them time to finish current operations
@@ -419,7 +412,7 @@ class _LifecycleMixin:
         time.sleep(0.2)
 
         # Close stream output pipe first (before stopping other things)
-        if getattr(self, 'stream_output', None):
+        if self.stream_output:
             step('stream output', lambda: self.stream_output.cleanup(), done='Stream output closed')
 
         # Close Mumble connection first (stops audio callbacks), and let it
@@ -434,7 +427,7 @@ class _LifecycleMixin:
             (self.remote_audio_source, 'remote audio source', 'Remote audio source closed'),
             (self.remote_audio_server, 'remote audio server', 'Remote audio server closed'),
             (self.announce_input_source, 'announcement input', 'Announcement input closed'),
-            (getattr(self, 'netplayer_source', None), 'net player', 'Net player closed'),
+            (self.netplayer_source, 'net player', 'Net player closed'),
         ):
             if obj:
                 step(what, lambda o=obj: o.cleanup(), done=done)

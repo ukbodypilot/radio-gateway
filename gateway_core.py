@@ -370,6 +370,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # to the first connected kv4p endpoint; legacy callers can keep
         # using it. New code should use the helpers in kv4p_endpoints.py.
         from kv4p_endpoints import install_proxy as _install_kv4p_proxy
+        self.kv4p_plugin = None
         _install_kv4p_proxy(self)
 
         # Stub processor object for web_routes_audio.py which still asks
@@ -417,10 +418,68 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
 
         # Status bar writer — wraps stdout so print() clears the bar first
         self._status_writer = None
+
+        self._declare_setup_attrs(config)
     
+    def _declare_setup_attrs(self, config):
+        """Declare what is built after __init__ (setup_audio, run, the loops).
+
+        With __init__ above, this is every attribute the gateway carries, so
+        code that holds the gateway reads gw.<name> directly: an attribute
+        that isn't built yet, or failed to build, is None or empty, never
+        missing. Add new attributes here or in __init__, not where they are
+        first set. tests/_gw.py builds test gateways from these two."""
+        # gateway_setup.py builds these during setup_audio():
+        self.th9800_plugin = None         # TH-9800 + AIOC (owns PyAudio)
+        self.sdr_plugin = None            # SDR1/SDR2 tuners
+        self.playback_source = None       # file playback (announcements, soundboard)
+        self.loop_playback_source = None
+        self.bgm_source = None
+        self.announcer_source = None
+        self.netplayer_source = None
+        self.echolink_source = None
+        self.mumble_source = None
+        self.link_audio_source = None
+        self.stream_output = None         # Broadcastify
+        self.gdrive = None
+        self.tts_engine = None
+        self._tts_lock = threading.Lock()
+        self._tts_backend = str(config.TTS_ENGINE).lower().strip()
+        self._kokoro_instance = None      # built on first use
+        # lifecycle.run() builds these:
+        self.loop_recorder = None
+        self._external_plugins = {}       # {plugin_id: plugin} from plugins/
+        self._plugin_web_routes = None    # {path: handler} from plugins, or None
+        self._mumble_ok = False
+        self._log_dir = None
+        self._orig_stderr = None
+        self._stderr_pipe_r = None
+        self._stderr_pipe_w = None
+        self._stderr_thread = None
+        self._gc_events_main = collections.deque(maxlen=200)
+        # Meters and counters written by BusManager / the loops:
+        self.stream_audio_l_level = 0
+        self.stream_audio_r_level = 0
+        self.mumble_tx_level = 0
+        self.remote_audio_tx_level = 0
+        self._last_mixer_trace_state = {}
+        self._last_pcm_drain_n = 0
+        self._manual_ptt_keyed_at = 0
+        self._ms_health_tick = 0
+        self._mumble_client_was_connected = None   # None until the first check
+        self._mumble_pending_state = None          # None = no change pending
+        self._mumble_state_since = 0.0
+        self._spk_drop_count = 0
+        self._spk_drop_total = 0
+        self._srh_count = 0
+        self._srh_max_ms = 0.0
+        self._srh_total_ms = 0.0
+        self._last_published_tunnel_url = None
+        self._link_scan_ack = None
+
     def _get_tts_voices(self):
         """Return voice list for the active TTS backend as [{value, label}]."""
-        backend = getattr(self, '_tts_backend', 'edge')
+        backend = self._tts_backend
         if backend == 'kokoro':
             return [{'value': k, 'label': v} for k, v in self.KOKORO_VOICES.items()]
         elif backend == 'edge':
@@ -449,35 +508,35 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         for sid in ('sdr1', 'sdr2'):
             on[sid] = running and bool(getattr(sdr, f'tuner{sid[-1]}_enabled'))
         for sid in ('usrp', 'usrp2'):
-            node = getattr(self, '_external_plugins', {}).get(sid)
+            node = self._external_plugins.get(sid)
             state = node._ami_health()[0] if node and node.enabled else 'down'
             on[sid] = {'up': True, 'down': False}.get(state)
         return on
 
     def get_status_dict(self):
         """Return current gateway status as a dict for the web UI."""
-        uptime_s = time.time() - self.start_time if hasattr(self, 'start_time') else 0
+        uptime_s = time.time() - self.start_time
         d, rem = divmod(int(uptime_s), 86400)
         h, rem2 = divmod(rem, 3600)
         mi, s = divmod(rem2, 60)
         uptime_str = f"{d}d {h:02d}:{mi:02d}:{s:02d}"
 
-        mumble_ok = getattr(self, 'mumble', None) and getattr(self.mumble, 'is_alive', lambda: False)()
+        mumble_ok = self.mumble and getattr(self.mumble, 'is_alive', lambda: False)()
 
         # Audio levels — use plugin levels directly
         radio_rx = self.th9800_plugin.audio_level if self.th9800_plugin else 0
         radio_tx = getattr(self.th9800_plugin, 'tx_audio_level', 0) if self.th9800_plugin else 0
         sdr1_level = self.sdr_plugin.tuner1_level if self.sdr_plugin else 0
         sdr2_level = self.sdr_plugin.tuner2_level if self.sdr_plugin else 0
-        sv_level = getattr(self, 'sv_audio_level', 0)
-        speaker_level = getattr(self, 'speaker_audio_level', 0)
+        sv_level = self.sv_audio_level
+        speaker_level = self.speaker_audio_level
         an_level = self.announce_input_source.audio_level if self.announce_input_source and hasattr(self.announce_input_source, 'audio_level') else 0
         cl_level = self.remote_audio_source.audio_level if self.remote_audio_source and hasattr(self.remote_audio_source, 'audio_level') else 0
         # AllStar (USRP) plugins — discovered, live in _external_plugins
-        _usrp = getattr(self, '_external_plugins', {}).get('usrp')
+        _usrp = self._external_plugins.get('usrp')
         usrp_rx = getattr(_usrp, 'audio_level', 0) if _usrp else 0
         usrp_tx = getattr(_usrp, 'tx_audio_level', 0) if _usrp else 0
-        _usrp2 = getattr(self, '_external_plugins', {}).get('usrp2')
+        _usrp2 = self._external_plugins.get('usrp2')
         usrp2_rx = getattr(_usrp2, 'audio_level', 0) if _usrp2 else 0
         usrp2_tx = getattr(_usrp2, 'tx_audio_level', 0) if _usrp2 else 0
 
@@ -546,7 +605,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # which is how instrumentation quietly becomes decoration. Pulled in
         # here so /status carries them.
         th9800_tx = {}
-        _th = getattr(self, 'th9800_plugin', None)
+        _th = self.th9800_plugin
         if _th is not None:
             # Plain counters, copied as-is. getattr with a default keeps this
             # working against a plugin build that predates them.
@@ -582,25 +641,25 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # endpoint also has a serial session with the radio (False when the
         # radio is off — the endpoint stops reporting serial_connected).
         _d75_radio = bool(_d75_name) and bool(
-            getattr(self, '_link_last_status', {}).get(_d75_name, {}).get('serial_connected', False))
+            self._link_last_status.get(_d75_name, {}).get('serial_connected', False))
 
         return {
             'uptime': uptime_str,
             'mumble': mumble_ok,
-            'ptt_active': getattr(self, 'ptt_active', False),
+            'ptt_active': self.ptt_active,
             'ptt_method': _ptt_tag,
-            'manual_ptt': getattr(self, 'manual_ptt_mode', False),
+            'manual_ptt': self.manual_ptt_mode,
             'vad_enabled': self.config.ENABLE_VAD,
-            'vad_db': round(getattr(self, 'vad_envelope', -100), 1),
+            'vad_db': round(self.vad_envelope, 1),
             'tx_muted': self.tx_muted,
             'rx_muted': self.rx_muted,
-            'sdr1_muted': getattr(self, 'sdr_muted', False),
-            'sdr2_muted': getattr(self, 'sdr2_muted', False),
+            'sdr1_muted': self.sdr_muted,
+            'sdr2_muted': self.sdr2_muted,
             'sdr1_duck': self.sdr_plugin.duck if self.sdr_plugin else False,
-            'tx_talkback': getattr(self, 'tx_talkback', False),
-            'remote_muted': getattr(self, 'remote_audio_muted', False),
-            'announce_muted': getattr(self, 'announce_input_muted', False),
-            'speaker_muted': getattr(self, 'speaker_muted', True),
+            'tx_talkback': self.tx_talkback,
+            'remote_muted': self.remote_audio_muted,
+            'announce_muted': self.announce_input_muted,
+            'speaker_muted': self.speaker_muted,
             'radio_rx': radio_rx,
             'radio_tx': radio_tx,
             'radio_on': self._radio_on(),
@@ -614,9 +673,9 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             'usrp2_node': getattr(_usrp2, 'node', '') if _usrp2 else '',
             'sdr1_level': sdr1_level,
             'sdr2_level': sdr2_level,
-            'sdr1_ducked': getattr(self, 'sdr_ducked', False),
-            'sdr2_ducked': getattr(self, 'sdr2_ducked', False),
-            'cl_ducked': getattr(self, 'remote_audio_ducked', False),
+            'sdr1_ducked': self.sdr_ducked,
+            'sdr2_ducked': self.sdr2_ducked,
+            'cl_ducked': self.remote_audio_ducked,
             'remote_level': sv_level if self.remote_audio_server else cl_level,
             'remote_mode': 'SV' if self.remote_audio_server else 'CL',
             'speaker_level': speaker_level,
@@ -642,7 +701,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             'cat_reliability': cat_reliability,
             'cat_vol': cat_vol,
             'th9800_tx': th9800_tx,
-            'relay_pressing': getattr(self, '_relay_radio_pressing', False),
+            'relay_pressing': self._relay_radio_pressing,
             'sdr1_enabled': bool(self.sdr_plugin and self.sdr_plugin.tuner1_enabled),
             'sdr2_enabled': bool(self.sdr_plugin and self.sdr_plugin.tuner2_enabled),
             'speaker_enabled': bool(self.speaker_stream),
@@ -712,26 +771,26 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             # other than that button (Stop, a queued announcement, a
             # restart). Without it the button stayed lit for ever.
             'loop_active': bool(getattr(self.playback_source, 'loop_active', False)),
-            'bgm': (self.bgm_source.bgm_state() if getattr(self, 'bgm_source', None) else []),
-            'netplayer': (self.netplayer_source.state() if getattr(self, 'netplayer_source', None) else None),
+            'bgm': (self.bgm_source.bgm_state() if self.bgm_source else []),
+            'netplayer': (self.netplayer_source.state() if self.netplayer_source else None),
             'playback_slots': int(getattr(self.playback_source, 'slot_count', 9))
                               if self.playback_source else 0,
-            'tts_enabled': bool(getattr(self, 'tts_engine', None)),
+            'tts_enabled': bool(self.tts_engine),
             'tts_voices': self._get_tts_voices(),
-            'tts_backend': getattr(self, '_tts_backend', 'edge'),
+            'tts_backend': self._tts_backend,
             'smart_announce_enabled': bool(self.smart_announce),
             # Broadcastify / Icecast streaming
             'streaming_enabled': bool(self.config.ENABLE_STREAM_OUTPUT),
-            'stream_connected': bool(getattr(self, 'stream_output', None) and getattr(self.stream_output, 'connected', False)),
-            'stream_pipe_ok': bool(getattr(self, 'stream_output', None) and getattr(self.stream_output, 'connected', False)),
-            'stream_restarts': getattr(getattr(self, 'stream_output', None), '_reconnect_count', 0),
+            'stream_connected': bool(self.stream_output and getattr(self.stream_output, 'connected', False)),
+            'stream_pipe_ok': bool(self.stream_output and getattr(self.stream_output, 'connected', False)),
+            'stream_restarts': getattr(self.stream_output, '_reconnect_count', 0),
             # Reconnect-storm instrumentation. A rising 'superseded' count is
             # the fix working (late workers retiring instead of clobbering a
             # live connection); a rising 'wedged' count means connects are
             # hanging — historically DNS. Both flat is the healthy steady state.
-            'stream_reconnect_superseded': getattr(getattr(self, 'stream_output', None), '_reconnect_superseded', 0),
-            'stream_reconnect_wedged': getattr(getattr(self, 'stream_output', None), '_reconnect_wedged', 0),
-            'stream_health': bool(getattr(self, 'stream_output', None) and getattr(self.stream_output, 'connected', False)),
+            'stream_reconnect_superseded': getattr(self.stream_output, '_reconnect_superseded', 0),
+            'stream_reconnect_wedged': getattr(self.stream_output, '_reconnect_wedged', 0),
+            'stream_health': bool(self.stream_output and getattr(self.stream_output, 'connected', False)),
             'encoder_stats': self._get_stream_stats(),
             'notifications': list(self._notifications),
             'automation_enabled': bool(self.automation_engine),
@@ -765,7 +824,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             return
         # Dedupe: two callers (one-shot in setup_gdrive + on_url_changed
         # callback) can race; skip if the URL on GDrive is already this one.
-        if getattr(self, '_last_published_tunnel_url', None) == url:
+        if self._last_published_tunnel_url == url:
             return
         import datetime
         data = {

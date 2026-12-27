@@ -68,7 +68,7 @@ def speak_text(gw, text, voice=None):
     # under _tts_lock by apply_tts_engine(), so reading them separately mid-swap
     # could pair 'kokoro' with the edge module. Snapshotting rather than holding
     # the lock means a hot-swap never has to wait for a long synthesis to end.
-    _lock = getattr(gw, '_tts_lock', None)
+    _lock = gw._tts_lock
     if _lock is not None:
         with _lock:
             _backend, _engine = gw._tts_backend, gw.tts_engine
@@ -439,9 +439,8 @@ def _cmd_status(gw, args):
         sources.append(f"SDR2 ({'muted' if gw.sdr2_muted else 'active'})")
     if gw.remote_audio_source:
         sources.append(f"Remote ({'muted' if gw.remote_audio_muted else 'active'})")
-    if hasattr(gw, 'announce_source') and gw.announce_source:
-        ann_muted = getattr(gw, 'announce_muted', False)
-        sources.append(f"Announce ({'muted' if ann_muted else 'active'})")
+    if gw.announce_input_source:
+        sources.append(f"Announce ({'muted' if gw.announce_input_muted else 'active'})")
     if sources:
         s.append(f"  Sources: {', '.join(sources)}")
 
@@ -557,7 +556,7 @@ def _cmd_smart(gw, args):
 
 def _cmd_endpoints(gw, args):
     """!endpoints / !ep: list link endpoints with their last reported health."""
-    eps = getattr(gw, 'link_endpoints', {})
+    eps = gw.link_endpoints
     if not eps:
         gw.send_text_message("No link endpoints connected")
     else:
@@ -580,7 +579,7 @@ def _cmd_endpoints(gw, args):
 
 def _cmd_loop(gw, args):
     """!loop: report how many buses and segments the loop recorder holds."""
-    if hasattr(gw, 'loop_recorder') and gw.loop_recorder:
+    if gw.loop_recorder:
         lr = gw.loop_recorder
         buses = lr.get_active_buses() if hasattr(lr, 'get_active_buses') else []
         total = sum(lr.get_segment_count(b) for b in buses) if hasattr(lr, 'get_segment_count') else 0

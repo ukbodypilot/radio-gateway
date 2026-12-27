@@ -103,7 +103,7 @@ class OffloadEmbedder:
 def transcriber_workers(gateway):
     """The registered transcription workers, from the live transcriber's pool."""
     def workers():
-        tr = getattr(gateway, 'transcriber', None) if gateway else None
+        tr = gateway.transcriber if gateway else None
         if tr is None:
             return []
         lock = getattr(tr, '_pool_lock', None)

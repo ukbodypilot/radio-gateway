@@ -23,7 +23,7 @@ class EmailNotifier:
         return bool(self._address and self._password)
 
     def _tunnel_url(self):
-        tun = getattr(self.gateway, 'cloudflare_tunnel', None) if self.gateway else None
+        tun = self.gateway.cloudflare_tunnel if self.gateway else None
         return tun.get_url() if tun else None
 
     def _short_lines(self, url):
