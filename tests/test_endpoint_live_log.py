@@ -26,3 +26,8 @@ def test_lines_reach_a_pipe_at_once_without_dash_u():
     finally:
         child.kill()
         child.wait()
+
+
+if __name__ == '__main__':
+    test_lines_reach_a_pipe_at_once_without_dash_u()
+    print('PASS')
