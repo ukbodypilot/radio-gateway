@@ -180,6 +180,7 @@ def _build_host(log, sandbox):
             self.bus_manager = None
             self.mixer = None
             self._external_plugins = {}
+            self._startup_steps = []
 
         # Seams run() calls directly
         def setup_audio(self):

@@ -446,6 +446,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self._tts_lock = threading.Lock()
         self._tts_backend = str(config.TTS_ENGINE).lower().strip()
         self._kokoro_instance = None      # built on first use
+        self._startup_steps = []          # [{phase, name, seconds, ok, error}]
         # lifecycle.run() builds these:
         self.loop_recorder = None
         self._external_plugins = {}       # {plugin_id: plugin} from plugins/

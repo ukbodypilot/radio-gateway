@@ -15,8 +15,11 @@ Conventions:
     PortAudio init); CAT serial connect must come after TH9800Plugin
     has produced the cat_client.
 
-Add a new phase by writing a new top-level function here and adding a call
-in RadioGateway.setup_audio().
+Add a new phase by writing a new top-level function here and adding it to
+SETUP_STEPS at the bottom, where the order and its reasons are listed.
+run_steps() runs a list of steps: each is timed and isolated, so one that
+raises is reported and the rest still run, and the gateway keeps the record
+in gw._startup_steps.
 """
 
 from log_util import log_exc
@@ -1065,3 +1068,59 @@ def _cat_connect(gw, cat):
     cat.setup_radio(gw.config)
     if cat._stop:
         print("\n  CAT setup interrupted")
+
+
+# ── The start-up order ─────────────────────────────────────────────────────
+# (name, function). The order is the contract; tests/test_startup_steps.py
+# checks the constraints marked "before".
+SETUP_STEPS = (
+    ('SDR', setup_sdr),                        # before TH-9800: rtl_airband forks before PortAudio starts
+    ('TH-9800', setup_th9800),                 # makes gw.cat_client, so before CAT connect
+    ('Playback', setup_playback),
+    ('Text-to-speech', setup_tts),
+    ('Remote audio', setup_remote_audio),
+    ('Announcement input', setup_announce_input),
+    ('Web audio', setup_web_audio),
+    ('Gateway link', setup_gateway_link),      # before KV4P: its endpoints connect to 127.0.0.1:9700
+    ('KV4P endpoints', setup_kv4p_loopback_endpoints),
+    ('Packet', setup_packet),
+    ('Mumble servers', setup_mumble_servers),
+    ('Smart announcements', setup_smart_announce),
+    ('Web server', setup_web_config),
+    ('Fleet Manager', setup_manager_engine),
+    ('Alert engine', setup_alert_engine),
+    ('DDNS', setup_ddns),
+    ('Cloudflare tunnel', setup_cloudflare_tunnel),   # before Google Drive, which publishes its URL
+    ('Supervised streamers', setup_supervised_streamers),
+    ('Email', setup_email),
+    ('Google Drive', setup_gdrive),
+    ('GPS', setup_gps),
+    ('Repeaters', setup_repeaters),
+    ('EchoLink', setup_echolink),
+    ('Broadcastify', setup_streaming),
+    ('CAT connect', setup_cat_connect),
+)
+
+SLOW_STEP_S = 2.0
+
+
+def run_steps(gw, steps, phase):
+    """Run (name, fn) steps in order, each given gw. A step that raises is
+    reported and the next one still runs: the steps leave their attribute
+    None on failure, so later steps cope. Each step's time and result is kept
+    in gw._startup_steps, and a slow one is printed (a restart is silence on
+    every bus, so the slow steps are worth knowing)."""
+    for name, fn in steps:
+        t0 = time.monotonic()
+        ok, err = True, ''
+        try:
+            fn(gw)
+        except Exception as e:
+            ok, err = False, f'{type(e).__name__}: {e}'
+            print(f"✗ Start-up step '{name}' failed: {err}")
+            traceback.print_exc()
+        took = time.monotonic() - t0
+        gw._startup_steps.append({'phase': phase, 'name': name, 'seconds': round(took, 3),
+                                  'ok': ok, 'error': err})
+        if took > SLOW_STEP_S:
+            print(f"  [Startup] {name} took {took:.1f}s")

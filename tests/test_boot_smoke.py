@@ -10,7 +10,7 @@ run() deletes old logs in <repo>/logs).
 
 Checks:
 1. /status answers within 60 s and is JSON.
-2. The main pages and a shared script load.
+2. The main pages and a shared script load, and no start-up step raised.
 3. The gateway stops cleanly within 30 s of running = False.
 """
 import os
@@ -70,6 +70,8 @@ for path in ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js'
         st, b = get(path); say('PAGE', path, st, len(b))
     except Exception as e:
         say('PAGE', path, 'ERR', e)
+bad = [r['name'] + ': ' + r['error'] for r in gw._startup_steps if not r['ok']]
+say('STEPS', len(gw._startup_steps), 'FAILED', '; '.join(bad) if bad else 'none')
 gw.running = False
 t.join(30)
 say('STOPPED', not t.is_alive())
@@ -104,6 +106,9 @@ print("\n2. main pages load")
 for path in ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js'):
     row = next((ln for ln in lines if ln.startswith(f'PAGE {path} ')), '')
     check(f'{path} answers 200', row.split()[2:3] == ['200'], row or 'no answer')
+
+row = next((ln for ln in lines if ln.startswith('STEPS ')), '')
+check('every start-up step ran without raising', row.endswith('FAILED none') and int(row.split()[1]) >= 30, row)
 
 print("\n3. the gateway stops cleanly")
 check('stopped within 30 s', 'STOPPED True' in lines, log[-600:])

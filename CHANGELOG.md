@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Start-up is a list of named steps.** `gateway_setup.SETUP_STEPS` lists the 25 setup phases in order with the reason
+  for each constraint, and `run()` builds its subsystems from `SUBSYSTEM_STEPS`. Each step is timed and isolated: one
+  that raises is reported and the rest still run (before, one exception in a phase stopped every later phase and the
+  gateway exited). Slow steps (over 2 s) are printed. `tests/test_startup_steps.py` checks the order.
 - **Every gateway attribute is declared in one place** (`RadioGateway.__init__` and `_declare_setup_attrs`), so code
   that holds the gateway reads `gw.name` directly: about 300 `getattr(gw, 'name', None)` and `hasattr` checks are gone.
   `getattr` stays only where the gateway itself may be absent (a transcriber or plugin built without one).

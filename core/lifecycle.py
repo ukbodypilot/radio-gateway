@@ -210,6 +210,19 @@ class _LifecycleMixin:
         # A runtime transcriber swap must unfreeze first — see the 'restart'
         # handler in web_routes_transcribe.py.
 
+        import gateway_setup as gs
+        gs.run_steps(self, self.SUBSYSTEM_STEPS, 'run')
+
+        # Main loop
+        try:
+            while self.running:
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            print("\n\nShutting down...")
+        finally:
+            self.cleanup()
+    
+    def _start_loop_recorder(self):
         # Initialize Loop Recorder (per-bus continuous recording)
         try:
             from loop_recorder import LoopRecorder
@@ -220,6 +233,7 @@ class _LifecycleMixin:
             print(f"  [LoopRec] Failed to initialize: {e}")
             self.loop_recorder = None
 
+    def _start_automation(self):
         # Start Automation Engine if enabled
         if self.config.ENABLE_AUTOMATION:
             try:
@@ -230,6 +244,7 @@ class _LifecycleMixin:
                 print(f"[Automation] Failed to start: {e}")
                 self.automation_engine = None
 
+    def _start_transcription_log(self):
         # Transcription log (persistent SQLite store)
         if self.config.ENABLE_TRANSCRIPTION_LOG:
             try:
@@ -239,6 +254,7 @@ class _LifecycleMixin:
             except Exception as e:
                 print(f'  [TxLog] Failed to open log: {e}')
 
+    def _start_speaker_id(self):
         # Speaker ID listens to the transcriber's utterances, so it must exist
         # BEFORE the transcriber is constructed (which attaches it).
         if self.config.ENABLE_SPEAKER_ID and self.config.ENABLE_TRANSCRIPTION:
@@ -250,6 +266,7 @@ class _LifecycleMixin:
                 print(f"[SpeakerID] Failed to start: {e}")
                 self.speaker_id = None
 
+    def _start_transcriber(self):
         # Start Transcriber if enabled
         if self.config.ENABLE_TRANSCRIPTION:
             try:
@@ -260,6 +277,7 @@ class _LifecycleMixin:
                 print(f"[Transcribe] Failed to start: {e}")
                 self.transcriber = None
 
+    def _start_bus_manager(self):
         # Start Bus Manager (additional busses from routing config)
         try:
             from bus_manager import BusManager
@@ -276,6 +294,7 @@ class _LifecycleMixin:
             print(f"  [BusManager] Failed to start: {e}")
             self.bus_manager = None
 
+    def _start_plugins(self):
         # Load external plugins from plugins/ directory
         self._external_plugins = {}
         try:
@@ -295,15 +314,20 @@ class _LifecycleMixin:
         except Exception as e:
             print(f"  [Plugins] Discovery failed: {e}")
 
-        # Main loop
-        try:
-            while self.running:
-                time.sleep(0.1)
-        except KeyboardInterrupt:
-            print("\n\nShutting down...")
-        finally:
-            self.cleanup()
-    
+    # Built after setup_audio() and Mumble, in this order: Speaker ID before
+    # the transcriber (which attaches it), everything long-lived before the
+    # bus manager starts (see the GC note in run()), plugins last because
+    # the bus manager rebuilds its busses once they exist.
+    SUBSYSTEM_STEPS = (
+        ('Loop recorder', _start_loop_recorder),
+        ('Automation', _start_automation),
+        ('Transcription log', _start_transcription_log),
+        ('Speaker ID', _start_speaker_id),
+        ('Transcriber', _start_transcriber),
+        ('Bus manager', _start_bus_manager),
+        ('Plugins', _start_plugins),
+    )
+
     def _watchdog_trace_loop(self):
         from audio_trace import watchdog_trace_loop
         watchdog_trace_loop(self)
