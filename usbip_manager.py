@@ -37,9 +37,9 @@ class USBIPManager:
     # ------------------------------------------------------------------ start/stop
 
     def start(self):
-        if not getattr(self.config, 'ENABLE_USBIP', False):
+        if not self.config.ENABLE_USBIP:
             return
-        server = str(getattr(self.config, 'USBIP_SERVER', '')).strip()
+        server = str(self.config.USBIP_SERVER).strip()
         if not server:
             print('[USBIP] ENABLE_USBIP=true but USBIP_SERVER is empty — not starting')
             return
@@ -120,8 +120,8 @@ class USBIPManager:
         return False
 
     def _run(self):
-        server = str(getattr(self.config, 'USBIP_SERVER', '')).strip()
-        wanted_raw = str(getattr(self.config, 'USBIP_DEVICES', '')).strip()
+        server = str(self.config.USBIP_SERVER).strip()
+        wanted_raw = str(self.config.USBIP_DEVICES).strip()
         wanted = {b.strip() for b in wanted_raw.split(',') if b.strip()} if wanted_raw else set()
 
         while not self._stop.is_set():
@@ -168,8 +168,8 @@ class USBIPManager:
         """Return dict for /usbipstatus JSON endpoint."""
         with self._lock:
             return {
-                'enabled':          getattr(self.config, 'ENABLE_USBIP', False),
-                'server':           str(getattr(self.config, 'USBIP_SERVER', '')),
+                'enabled':          self.config.ENABLE_USBIP,
+                'server':           str(self.config.USBIP_SERVER),
                 'server_reachable': self.server_reachable,
                 'devices':          list(self.exported_devices),
                 'last_error':       self.last_error,

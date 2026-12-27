@@ -291,13 +291,13 @@ class _SysinfoMixin:
 
             # Hostname
             info['hostname'] = socket.gethostname()
-            info['gateway_name'] = str(getattr(self.config, 'GATEWAY_NAME', '') or '').strip() if self.gateway else ''
+            info['gateway_name'] = str(self.config.GATEWAY_NAME or '').strip() if self.gateway else ''
             # Callsign (from PACKET_CALLSIGN) — shown in the shell identity plate.
-            cs = str(getattr(self.config, 'PACKET_CALLSIGN', '') or '').strip().upper()
+            cs = str(self.config.PACKET_CALLSIGN or '').strip().upper()
             info['callsign'] = cs if cs and cs != 'N0CALL' else ''
             # Apps menu (APP_LINKS = "Name=URL, Name=URL"); a list even when empty, so the shell knows the
             # server is new enough to own the menu
-            info['apps'] = parse_app_links(getattr(self.config, 'APP_LINKS', '') if self.gateway else '')
+            info['apps'] = parse_app_links(self.config.APP_LINKS if self.gateway else '')
 
             # Cloudflare tunnel URL for display in system status
             if self.gateway and self.gateway.cloudflare_tunnel:

@@ -36,7 +36,7 @@ def setup_sdr(gw):
     will SIGSEGV if a fork happens after init).
     """
     gw.sdr_plugin = None
-    if not (gw.config.ENABLE_SDR or getattr(gw.config, 'ENABLE_SDR2', False)):
+    if not (gw.config.ENABLE_SDR or gw.config.ENABLE_SDR2):
         return
     try:
         from plugins.sdr import SDRPlugin
@@ -168,7 +168,7 @@ def _make_kokoro(gw):
     Kokoro, loaded only when first needed. Off: the local Kokoro, loaded now.
     Raises if the local model can't load and no remote path is configured.
     """
-    if getattr(gw.config, 'TTS_REMOTE_WORKER', True):
+    if gw.config.TTS_REMOTE_WORKER:
         import os as _os
         import tts_offload
         # Check the fallback exists NOW (cheap), load it later. Otherwise a
@@ -241,7 +241,7 @@ def setup_tts(gw):
     import threading
     gw.tts_engine = None
     gw._tts_lock = threading.Lock()
-    gw._tts_backend = str(getattr(gw.config, 'TTS_ENGINE', 'kokoro')).lower().strip()
+    gw._tts_backend = str(gw.config.TTS_ENGINE).lower().strip()
     gw._kokoro_instance = None  # lazy-initialised on first use
     if not gw.config.ENABLE_TTS:
         print("  Text-to-speech: DISABLED (set ENABLE_TTS = true to enable)")
@@ -251,7 +251,7 @@ def setup_tts(gw):
         if gw._tts_backend == 'kokoro':
             import os as _os
             _base, _model, _voices = _kokoro_files()
-            _remote = bool(getattr(gw.config, 'TTS_REMOTE_WORKER', True))
+            _remote = bool(gw.config.TTS_REMOTE_WORKER)
             if not _remote and (not _os.path.exists(_model) or not _os.path.exists(_voices)):
                 print(f"⚠ Kokoro model files missing in {_base}")
                 print(f"  Download with:")
@@ -294,7 +294,7 @@ def setup_tts(gw):
 def setup_remote_audio(gw):
     """Initialize remote-audio TX server and RX source if enabled."""
     from audio_sources import RemoteAudioServer, RemoteAudioSource
-    role = getattr(gw.config, 'REMOTE_AUDIO_ROLE', 'disabled').lower().strip("'\"")
+    role = gw.config.REMOTE_AUDIO_ROLE.lower().strip("'\"")
     if role == 'disabled':
         return
 
@@ -314,7 +314,7 @@ def setup_remote_audio(gw):
 
     # RX source: listens for inbound audio
     try:
-        rx_port = int(getattr(gw.config, 'REMOTE_AUDIO_RX_PORT', 9602))
+        rx_port = int(gw.config.REMOTE_AUDIO_RX_PORT)
         print(f"Initializing remote audio RX source (listening on 0.0.0.0:{rx_port})...")
         gw.remote_audio_source = RemoteAudioSource(gw.config, gw)
         if gw.remote_audio_source.setup_audio(port_override=rx_port):
@@ -334,7 +334,7 @@ def setup_remote_audio(gw):
 
 def setup_announce_input(gw):
     from audio_sources import NetworkAnnouncementSource
-    if not getattr(gw.config, 'ENABLE_ANNOUNCE_INPUT', False):
+    if not gw.config.ENABLE_ANNOUNCE_INPUT:
         return
     try:
         bind_host = gw.config.ANNOUNCE_INPUT_HOST or '0.0.0.0'
@@ -358,7 +358,7 @@ def setup_announce_input(gw):
 def setup_web_audio(gw):
     """Browser mic → radio TX, and browser mic → mixer (no PTT)."""
     from audio_sources import WebMicSource, WebMonitorSource
-    if getattr(gw.config, 'ENABLE_WEB_MIC', True):
+    if gw.config.ENABLE_WEB_MIC:
         try:
             gw.web_mic_source = WebMicSource(gw.config, gw)
             if gw.web_mic_source.setup_audio():
@@ -367,7 +367,7 @@ def setup_web_audio(gw):
             print(f"⚠ Warning: Could not initialize web mic source: {e}")
             gw.web_mic_source = None
 
-    if getattr(gw.config, 'ENABLE_WEB_MONITOR', True):
+    if gw.config.ENABLE_WEB_MONITOR:
         try:
             gw.web_monitor_source = WebMonitorSource(gw.config, gw)
             if gw.web_monitor_source.setup_audio():
@@ -408,7 +408,7 @@ def setup_kv4p_loopback_endpoints(gw):
     if not sections:
         return
 
-    link_port = int(getattr(gw.config, 'LINK_PORT', 9700))
+    link_port = int(gw.config.LINK_PORT)
     repo_root = os.path.dirname(os.path.abspath(__file__))
     endpoint_script = os.path.join(repo_root, 'tools', 'link_endpoint.py')
 
@@ -468,7 +468,7 @@ def setup_kv4p_loopback_endpoints(gw):
 
 def setup_packet(gw):
     gw.packet_plugin = None
-    if not getattr(gw.config, 'ENABLE_PACKET', False):
+    if not gw.config.ENABLE_PACKET:
         return
     try:
         from plugins.packet import PacketRadioPlugin
@@ -684,11 +684,11 @@ def _make_link_callbacks(gw):
 
 def setup_gateway_link(gw):
     """Start the Gateway Link server (duplex audio + command protocol)."""
-    if not getattr(gw.config, 'ENABLE_GATEWAY_LINK', False):
+    if not gw.config.ENABLE_GATEWAY_LINK:
         return
     try:
         from gateway_link import GatewayLinkServer
-        link_port = int(getattr(gw.config, 'LINK_PORT', 9700))
+        link_port = int(gw.config.LINK_PORT)
         print(f"Initializing Gateway Link server (port {link_port})...")
         gw._load_link_settings()
 
@@ -708,11 +708,11 @@ def setup_gateway_link(gw):
             on_endpoint_status=on_endpoint_status,
             on_log_lines=gw.endpoint_log_store.append,
             supervisor=gw.process_supervisor,
-            ptt_timeout=getattr(gw.config, 'PTT_TIMEOUT_SECONDS', 180),
+            ptt_timeout=gw.config.PTT_TIMEOUT_SECONDS,
             on_ptt_timeout=lambda name: gw._link_ptt_active.__setitem__(name, False),
-            bind=str(getattr(gw.config, 'LINK_BIND', '') or ''),
+            bind=str(gw.config.LINK_BIND or ''),
             secret=_link_master_secret(gw.config),
-            enroll_new=bool(getattr(gw.config, 'LINK_ENROLL_NEW', True)),
+            enroll_new=bool(gw.config.LINK_ENROLL_NEW),
             enroll_path=os.path.expanduser('~/.config/radio-gateway/link_enrolled.json'),
         )
         gw.link_server.start()
@@ -756,7 +756,7 @@ def setup_mumble_servers(gw):
 # ── Phase 12-21: small services with the same pattern ─────────────────────
 
 def setup_smart_announce(gw):
-    if not getattr(gw.config, 'ENABLE_SMART_ANNOUNCE', False):
+    if not gw.config.ENABLE_SMART_ANNOUNCE:
         return
     try:
         from smart_announce import SmartAnnouncementManager
@@ -767,7 +767,7 @@ def setup_smart_announce(gw):
 
 
 def setup_web_config(gw):
-    if not getattr(gw.config, 'ENABLE_WEB_CONFIG', False):
+    if not gw.config.ENABLE_WEB_CONFIG:
         return
     try:
         from web_server import WebConfigServer
@@ -795,14 +795,13 @@ def setup_alert_engine(gw):
     fine without it, the only loss is alerting (and the Manager docs already
     cover threshold queries from their side).
     """
-    if not getattr(gw.config, 'ENABLE_ALERT_ENGINE', False):
+    if not gw.config.ENABLE_ALERT_ENGINE:
         print(f"  [Alerts] disabled via config")
         return
     try:
         from alerts import AlertEngine
-        prom_url = str(getattr(gw.config, 'PROMETHEUS_URL',
-                               'http://127.0.0.1:9090/prometheus')).strip()
-        poll = int(getattr(gw.config, 'ALERT_POLL_INTERVAL', 30))
+        prom_url = str(gw.config.PROMETHEUS_URL).strip()
+        poll = int(gw.config.ALERT_POLL_INTERVAL)
         gw.alert_engine = AlertEngine(gw, prom_url=prom_url, poll_interval=poll)
         gw.alert_engine.start()
     except Exception as e:
@@ -810,7 +809,7 @@ def setup_alert_engine(gw):
 
 
 def setup_ddns(gw):
-    if not getattr(gw.config, 'ENABLE_DDNS', False):
+    if not gw.config.ENABLE_DDNS:
         return
     try:
         from gateway_utils import DDNSUpdater
@@ -831,7 +830,7 @@ def setup_supervised_streamers(gw):
     if not sup:
         return
 
-    if bool(getattr(gw.config, 'SUPERVISE_MUMBLE', False)):
+    if bool(gw.config.SUPERVISE_MUMBLE):
         # mumble-server-gw1.service / -gw2 are still defined; flipping this
         # flag tells the supervisor to spawn murmurd directly so the gateway
         # owns the process. Requires running as root or with sudoers entries.
@@ -870,7 +869,7 @@ def setup_supervised_streamers(gw):
 def _link_master_secret(config):
     """LINK_SECRET if set, else the gateway's own generated secret, kept
     0600 in ~/.config/radio-gateway/link_secret (created on first start)."""
-    secret = str(getattr(config, 'LINK_SECRET', '') or '').strip()
+    secret = str(config.LINK_SECRET or '').strip()
     if secret:
         return secret
     from gateway_link import load_or_create_master_secret
@@ -879,10 +878,10 @@ def _link_master_secret(config):
 
 
 def setup_cloudflare_tunnel(gw):
-    if not getattr(gw.config, 'ENABLE_CLOUDFLARE_TUNNEL', False):
+    if not gw.config.ENABLE_CLOUDFLARE_TUNNEL:
         return
-    if not getattr(gw.config, 'WEB_CONFIG_PASSWORD', ''):
-        if getattr(gw.config, 'WEB_TUNNEL_ALLOW_NO_PASSWORD', False):
+    if not gw.config.WEB_CONFIG_PASSWORD:
+        if gw.config.WEB_TUNNEL_ALLOW_NO_PASSWORD:
             print("  [Tunnel] WARNING: no WEB_CONFIG_PASSWORD and "
                   "WEB_TUNNEL_ALLOW_NO_PASSWORD = true — the whole web UI, "
                   "including the manager, is open to anyone with the URL")
@@ -902,16 +901,16 @@ def setup_cloudflare_tunnel(gw):
 
 
 def setup_email(gw):
-    if not getattr(gw.config, 'ENABLE_EMAIL', False):
+    if not gw.config.ENABLE_EMAIL:
         return
     try:
         from gateway_utils import EmailNotifier
         gw.email_notifier = EmailNotifier(gw.config, gw)
         if gw.email_notifier.is_configured():
             print(f"  [Email] Notifier ready ({gw.email_notifier._recipient})")
-            if getattr(gw.config, 'EMAIL_ON_STARTUP', True):
+            if gw.config.EMAIL_ON_STARTUP:
                 gw.email_notifier.send_startup_delayed()
-            periodic_hours = int(getattr(gw.config, 'EMAIL_PERIODIC_HOURS', 24) or 0)
+            periodic_hours = int(gw.config.EMAIL_PERIODIC_HOURS or 0)
             if periodic_hours > 0:
                 gw.email_notifier.start_periodic_status(periodic_hours * 3600)
         else:
@@ -923,13 +922,13 @@ def setup_email(gw):
 
 def setup_gdrive(gw):
     gw.gdrive = None
-    if not getattr(gw.config, 'ENABLE_GDRIVE', False):
+    if not gw.config.ENABLE_GDRIVE:
         return
     try:
         from gdrive import GDriveClient
-        _remote = str(getattr(gw.config, 'GDRIVE_REMOTE', 'gdrive'))
-        _folder = str(getattr(gw.config, 'GDRIVE_FOLDER', 'radio-gateway'))
-        _rclone_conf = str(getattr(gw.config, 'GDRIVE_RCLONE_CONFIG', '') or '')
+        _remote = str(gw.config.GDRIVE_REMOTE)
+        _folder = str(gw.config.GDRIVE_FOLDER)
+        _rclone_conf = str(gw.config.GDRIVE_RCLONE_CONFIG or '')
         gw.gdrive = GDriveClient(
             remote=_remote,
             folder_path=_folder,
@@ -942,7 +941,7 @@ def setup_gdrive(gw):
 
 
 def setup_gps(gw):
-    if not getattr(gw.config, 'ENABLE_GPS', False):
+    if not gw.config.ENABLE_GPS:
         return
     try:
         from gateway_utils import GPSManager
@@ -953,7 +952,7 @@ def setup_gps(gw):
 
 
 def setup_repeaters(gw):
-    if not getattr(gw.config, 'ENABLE_REPEATER_DB', False):
+    if not gw.config.ENABLE_REPEATER_DB:
         return
     try:
         from repeater_manager import RepeaterManager

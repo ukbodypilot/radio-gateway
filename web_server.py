@@ -53,7 +53,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'MUMBLE_PORT': 'port (1–65535)',
         'MUMBLE_CHANNEL': 'blank = root channel',
         'MUMBLE_BITRATE': 'bps (typical: 32000–128000)',
-        'MUMBLE_JITTER_BUFFER': 'ms',
         'MUMBLE_LOOP_RATE': 'seconds',
         # Radio
         'AIOC_VID': 'hex USB vendor ID',
@@ -61,7 +60,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         # Audio
         'AUDIO_RATE': 'Hz (samples/sec)',
         'AUDIO_CHUNK_SIZE': 'samples (rate ÷ 20 = 50ms)',
-        'MAX_MUMBLE_BUFFER_SECONDS': 'seconds',
         # Levels
         'INPUT_VOLUME': 'multiplier (0.1–3.0, 1.0 = normal)',
         'OUTPUT_VOLUME': 'multiplier (1.0 = normal)',
@@ -75,18 +73,12 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'PTT_PREKEY_BUFFER_MS': 'ms of TX audio buffered during key-up (0 = off)',
         'LINK_JITTER_PREFILL': '50ms chunks (4 = 200ms cushion; 2 ok on wired LAN)',
         'REMOTE_AUDIO_JITTER_PREFILL': '50ms chunks (8 = 400ms cushion)',
-        'PTT_ACTIVATION_DELAY': 'seconds',
-        'PTT_TTS_DELAY': 'seconds (silence before TTS)',
-        'PTT_ANNOUNCEMENT_DELAY': 'seconds (silence after PTT key-up)',
         # VAD
         'VAD_THRESHOLD': 'dBFS (−60 to 0, lower = more sensitive)',
         'VAD_ATTACK': 'seconds',
         'VAD_RELEASE': 'seconds',
         'VAD_MIN_DURATION': 'seconds',
         # VOX
-        'VOX_THRESHOLD': 'dBFS (−60 to 0, lower = more sensitive)',
-        'VOX_ATTACK_TIME': 'seconds',
-        'VOX_RELEASE_TIME': 'seconds',
         # Processing
         'NOISE_GATE_THRESHOLD': 'dBFS (−60 to 0)',
         'NOISE_GATE_ATTACK': 'seconds',
@@ -100,11 +92,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'SDR_PROC_HPF_CUTOFF': 'Hz',
         'SDR_PROC_LPF_CUTOFF': 'Hz',
         # D75 Processing
-        'D75_PROC_NOISE_GATE_THRESHOLD': 'dBFS (−60 to 0)',
-        'D75_PROC_NOISE_GATE_ATTACK': 'seconds',
-        'D75_PROC_NOISE_GATE_RELEASE': 'seconds',
-        'D75_PROC_HPF_CUTOFF': 'Hz',
-        'D75_PROC_LPF_CUTOFF': 'Hz',
         # KV4P HT
         'KV4P_PORT': 'serial port (e.g. /dev/ttyUSB0)',
         'KV4P_FREQ': 'MHz',
@@ -125,19 +112,11 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'USBIP_DEVICES': 'comma-separated bus IDs to attach, e.g. 1-1.4,1-1.3 — leave empty to attach all exported devices',
         # SDR — RSPduo Dual Tuner (Tuner 1 = Master, Tuner 2 = Slave)
         'SDR_DEVICE_NAME': 'PipeWire monitor for Tuner 1 (default: pw:sdr_capture)',
-        'SDR_MIX_RATIO': 'multiplier (when ducking disabled)',
         'SDR_DISPLAY_GAIN': 'multiplier (display sensitivity)',
         'SDR_AUDIO_BOOST': 'multiplier (1.0 = normal, 2.0 = 2× louder)',
-        'SDR_BUFFER_MULTIPLIER': '× normal buffer (~50ms per unit)',
-        'SDR_WATCHDOG_TIMEOUT': 'seconds',
-        'SDR_WATCHDOG_MAX_RESTARTS': 'attempts',
         'SDR2_DEVICE_NAME': 'PipeWire monitor for Tuner 2 (default: pw:sdr_capture2)',
-        'SDR2_MIX_RATIO': 'multiplier (when ducking disabled)',
         'SDR2_DISPLAY_GAIN': 'multiplier (display sensitivity)',
         'SDR2_AUDIO_BOOST': 'multiplier (1.0 = normal, 2.0 = 2× louder)',
-        'SDR2_BUFFER_MULTIPLIER': '× normal buffer (~50ms per unit)',
-        'SDR2_WATCHDOG_TIMEOUT': 'seconds',
-        'SDR2_WATCHDOG_MAX_RESTARTS': 'attempts',
         'SDR_PRIORITY_ORDER': 'which SDR ducks the other when both have signal',
         # Switching
         'SIGNAL_ATTACK_TIME': 'seconds (signal needed before switch)',
@@ -159,7 +138,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'ANNOUNCE_INPUT_VOLUME': 'multiplier',
         # Playback
         'PLAYBACK_DIRECTORY': 'directory path',
-        'PLAYBACK_ANNOUNCEMENT_FILE': 'file path (blank = disabled)',
         'PLAYBACK_ANNOUNCEMENT_INTERVAL': 'seconds (0 = disabled)',
         'PLAYBACK_VOLUME': 'multiplier (1.0 = normal)',
         'CW_WPM': 'words per minute',
@@ -178,8 +156,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'STREAM_PORT': 'port (1–65535)',
         'STREAM_BITRATE': 'kbps',
         'STREAM_MOUNT': 'mount point path',
-        'STREAM_RESTART_INTERVAL': 'seconds',
-        'STREAM_RESTART_IDLE_TIME': 'seconds',
         # Echolink
         'ECHOLINK_RX_PIPE': 'named pipe path',
         'ECHOLINK_TX_PIPE': 'named pipe path',
@@ -275,7 +251,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'LOG_FILE_DAYS': 'days (log retention)',
         'LOOP_RECORD_KBPS': 'kbps MP3 per loop-recorded bus (48 ≈ 0.5 GB/day)',
         'STATUS_UPDATE_INTERVAL': 'seconds',
-        'NETWORK_TIMEOUT': 'seconds',
     }
 
     # Keys with a fixed set of valid values — rendered as dropdowns
@@ -298,7 +273,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         'TTS_ENGINE': [('kokoro', 'kokoro — Kokoro ONNX (offline, high quality)'), ('edge', 'edge — Microsoft Neural (natural)'), ('gtts', 'gtts — Google Translate (robotic)')],
         'WEB_CONFIG_HTTPS': ['false', 'self-signed', 'letsencrypt'],
         'WEB_THEME': ['grey', 'blue', 'red', 'green', 'purple', 'amber', 'teal', 'pink'],
-        'STREAM_FORMAT': ['mp3'],
         'CAT_LEFT_POWER': ['', 'L', 'M', 'H'],
         'CAT_RIGHT_POWER': ['', 'L', 'M', 'H'],
         'KV4P_CTCSS_TX': [('0', 'None')] + [(str(i+1), f'{t} Hz') for i, t in enumerate([
@@ -408,19 +382,19 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
 
     def _get_theme(self):
         """Return the current theme color dict."""
-        name = str(getattr(self.config, 'WEB_THEME', 'grey')).lower().strip()
+        name = str(self.config.WEB_THEME).lower().strip()
         return self.THEMES.get(name, self.THEMES['grey'])
 
     def start(self):
         """Start the HTTP server on a daemon thread."""
-        port = int(getattr(self.config, 'WEB_CONFIG_PORT', 8080))
-        password = str(getattr(self.config, 'WEB_CONFIG_PASSWORD', '') or '')
+        port = int(self.config.WEB_CONFIG_PORT)
+        password = str(self.config.WEB_CONFIG_PASSWORD or '')
 
         # SDR manager: use gateway's sdr_plugin (set after gateway init)
         self.sdr_manager = None  # will be set to gateway.sdr_plugin
 
         # Initialize USB/IP manager
-        if getattr(self.config, 'ENABLE_USBIP', False):
+        if self.config.ENABLE_USBIP:
             try:
                 from usbip_manager import USBIPManager
                 self.usbip_manager = USBIPManager(self.config)
@@ -432,19 +406,18 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         # Bind this server and its auth settings onto a per-server subclass.
         Handler = type('Handler', (GatewayRequestHandler,), {
             'parent': self,
-            'username': str(getattr(self.config, 'WEB_CONFIG_USERNAME', '') or 'user'),
+            'username': str(self.config.WEB_CONFIG_USERNAME or 'user'),
             'password': password,
             'extra_users': __import__('web_users').parse(self.config.WEB_EXTRA_USERS),
             'lan_no_login': str(self.config.WEB_LAN_NO_LOGIN).strip().lower() in ('true', '1', 'yes', 'on'),
-            'tunnel_allow_open': bool(getattr(
-                self.config, 'WEB_TUNNEL_ALLOW_NO_PASSWORD', False)),
+            'tunnel_allow_open': bool(self.config.WEB_TUNNEL_ALLOW_NO_PASSWORD),
         })
 
         try:
             self._server = ThreadedServer(('0.0.0.0', port), Handler)
 
             # HTTPS: false, self-signed, or letsencrypt
-            https_mode = str(getattr(self.config, 'WEB_CONFIG_HTTPS', 'false')).lower().strip()
+            https_mode = str(self.config.WEB_CONFIG_HTTPS).lower().strip()
             if https_mode in ('true', '1', 'yes', 'self-signed'):
                 https_mode = 'self-signed'
             elif https_mode in ('letsencrypt', 'lets-encrypt', 'le'):
@@ -785,7 +758,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
     def _wrap_html(self, title, body):
         """Wrap body content in the standard HTML shell."""
         t = self._get_theme()
-        gw_name = str(getattr(self.config, 'GATEWAY_NAME', '') or '').strip()
+        gw_name = str(self.config.GATEWAY_NAME or '').strip()
         _title_prefix = f'{gw_name} - ' if gw_name else ''
         return f'''<!DOCTYPE html>
 <html><head>
@@ -913,7 +886,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
             if getattr(gw, 'announce_input_source', None):
                 sources.append({**{'id': 'announce', 'name': 'Remote Audio [PTT]', 'enabled': True,
                                 'can_rx': False, 'can_tx': True, 'can_ptt': True,
-                                'port': getattr(gw.announce_input_source, '_port', None) or int(getattr(gw.config, 'ANNOUNCE_INPUT_PORT', 9601))},
+                                'port': getattr(gw.announce_input_source, '_port', None) or int(gw.config.ANNOUNCE_INPUT_PORT)},
                                 **_src_info(gw.announce_input_source)})
             if getattr(gw, 'web_monitor_source', None):
                 sources.append({**{'id': 'monitor', 'name': 'Room Monitor', 'enabled': True,
@@ -925,7 +898,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
             if getattr(gw, 'remote_audio_source', None):
                 sources.append({**{'id': 'remote_audio', 'name': 'Remote Audio [RX]', 'enabled': True,
                                 'can_rx': True, 'can_tx': False, 'can_ptt': False,
-                                'port': getattr(gw.remote_audio_source, 'port', None) or int(getattr(gw.config, 'REMOTE_AUDIO_PORT', 9602))},
+                                'port': getattr(gw.remote_audio_source, 'port', None) or int(gw.config.REMOTE_AUDIO_PORT)},
                                 **_src_info(gw.remote_audio_source)})
             # Link endpoints — all dynamic, using pre-computed source_id
             for _ep_name, _ep_src in gw.link_endpoints.items():
@@ -955,7 +928,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         # cannot be represented in the graph, so there is nothing to validate
         # and nothing for the user to get wrong.
         _bcfy_on = bool(gw and getattr(gw, 'stream_output', None))
-        if bool(getattr(gw.config, 'STREAM_DUAL_CHANNEL', True)) if gw else False:
+        if bool(gw.config.STREAM_DUAL_CHANNEL) if gw else False:
             sinks.append({'id': 'broadcastify_l', 'name': 'Broadcastify [L]',
                           'type': 'Stream', 'enabled': _bcfy_on})
             sinks.append({'id': 'broadcastify_r', 'name': 'Broadcastify [R]',
@@ -963,7 +936,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
         else:
             sinks.append({'id': 'broadcastify', 'name': 'Broadcastify',
                           'type': 'Stream', 'enabled': _bcfy_on})
-        _spk_mode = str(getattr(gw.config, 'SPEAKER_MODE', 'virtual')).lower() if gw else 'virtual'
+        _spk_mode = str(gw.config.SPEAKER_MODE).lower() if gw else 'virtual'
         sinks.append({'id': 'speaker', 'name': 'Speaker', 'type': 'Local',
                       'enabled': True, 'speaker_mode': _spk_mode})
         # 'recording' sink removed — it was a v1 stub that never got a

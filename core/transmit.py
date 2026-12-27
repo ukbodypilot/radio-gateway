@@ -267,8 +267,8 @@ class _TransmitMixin:
                         _kv4p_snap.get('tx_input_rms', 0.0),  # 45: RMS of PCM fed to encoder
                         _kv4p_snap.get('tx_errors', 0),       # 46: encoder exceptions
                         self.announcement_delay_active and not (
-                            (str(getattr(self.config, 'TX_RADIO', '')).lower() == 'kv4p'
-                             or str(getattr(self.config, 'TX_RADIO', '')).lower().startswith('kv4p-'))
+                            (str(self.config.TX_RADIO).lower() == 'kv4p'
+                             or str(self.config.TX_RADIO).lower().startswith('kv4p-'))
                             and bool(self.kv4p_plugin)),  # 47: TX to KV4P silenced by PTT settle delay (False when TX_RADIO=kv4p*, fix in place)
                         0.0,  # 48: SDR2 sample discontinuity (abs delta)
                         -1,  # 49: SDR2 sub-buffer bytes after serve

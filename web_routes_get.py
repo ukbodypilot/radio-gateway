@@ -96,7 +96,7 @@ def handle_theme(handler, parent):
     """GET /theme"""
     # Theme config JSON — used by static HTML pages
     t = parent._get_theme()
-    gw_name = str(getattr(parent.config, 'GATEWAY_NAME', '') or '').strip()
+    gw_name = str(parent.config.GATEWAY_NAME or '').strip()
     theme = str(parent.config.WEB_THEME).lower().strip()
     data = {**t, 'gateway_name': gw_name, 'theme': theme if theme in parent.THEMES else 'grey'}
     try:
@@ -170,7 +170,7 @@ def handle_catstatus(handler, parent):
     # JSON radio CAT state endpoint
     data = {'connected': False, 'cat_enabled': False}
     if parent.gateway:
-        data['cat_enabled'] = getattr(parent.gateway.config, 'ENABLE_CAT_CONTROL', False)
+        data['cat_enabled'] = parent.gateway.config.ENABLE_CAT_CONTROL
         if parent.gateway.cat_client:
             data = parent.gateway.cat_client.get_radio_state()
             data['cat_enabled'] = True
@@ -455,7 +455,7 @@ def handle_d75status(handler, parent):
             'service_running': False, 'status_detail': ''}
     if parent.gateway:
         gw = parent.gateway
-        data['d75_enabled'] = getattr(gw.config, 'ENABLE_D75', False)
+        data['d75_enabled'] = gw.config.ENABLE_D75
         data['d75_mode'] = 'disabled'
 
         # Check for D75 link endpoint first
@@ -731,7 +731,7 @@ def handle_adsbstatus(handler, parent):
     import subprocess
     data = {'enabled': False, 'dump1090': False, 'web': False, 'fr24feed': False,
             'aircraft': 0, 'messages': 0, 'messages_rate': 0.0}
-    data['enabled'] = bool(getattr(parent.config, 'ENABLE_ADSB', False)) if parent.config else False
+    data['enabled'] = bool(parent.config.ENABLE_ADSB) if parent.config else False
     if data['enabled']:
         # Service liveness checks
         for _svc, _key in [('dump1090-fa', 'dump1090'), ('dump1090-fa-web', 'web'), ('fr24feed', 'fr24feed')]:
@@ -778,8 +778,8 @@ def handle_usbipstatus(handler, parent):
     if parent.usbip_manager:
         data = parent.usbip_manager.get_status()
     else:
-        data = {'enabled': bool(getattr(parent.config, 'ENABLE_USBIP', False)),
-                'server': str(getattr(parent.config, 'USBIP_SERVER', '')),
+        data = {'enabled': bool(parent.config.ENABLE_USBIP),
+                'server': str(parent.config.USBIP_SERVER),
                 'server_reachable': False, 'devices': [],
                 'last_error': '', 'last_check': None}
     try:
@@ -799,7 +799,7 @@ def handle_gpsstatus(handler, parent):
     if gw and gw.gps_manager:
         data = gw.gps_manager.get_status()
     else:
-        data = {'enabled': bool(getattr(parent.config, 'ENABLE_GPS', False)),
+        data = {'enabled': bool(parent.config.ENABLE_GPS),
                 'connected': False, 'fix': 0, 'satellites': []}
     try:
         handler.send_response(200)
@@ -1125,7 +1125,7 @@ def handle_pat_proxy(handler, parent):
 def handle_adsb_proxy(handler, parent):
     """GET /adsb or /adsb/* — reverse proxy to the dump1090-fa web interface."""
     from web.proxy import reverse_proxy
-    port = int(getattr(parent.config, 'ADSB_PORT', 30080)) if parent.config else 30080
+    port = int(parent.config.ADSB_PORT) if parent.config else 30080
     reverse_proxy(handler, port, handler.path[5:] or '/', prefix='/adsb',
                   forward=('Accept', 'Accept-Language', 'If-Modified-Since', 'If-None-Match'),
                   timeout=10, allow_body=False,

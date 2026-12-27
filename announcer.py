@@ -109,7 +109,7 @@ def synthesize(gw, text, voice=''):
     try:
         if backend == 'kokoro':
             import soundfile as sf
-            vid = str(voice or getattr(gw.config, 'KOKORO_DEFAULT_VOICE', 'af_heart'))
+            vid = str(voice or gw.config.KOKORO_DEFAULT_VOICE)
             lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es',
                         'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
             samples, rate = engine.create(
@@ -127,7 +127,7 @@ def synthesize(gw, text, voice=''):
             lang, tld, _ = gw.TTS_VOICES[n]
             engine(text, lang=lang, tld=tld, slow=False).save(path)
 
-        pcm = ps._decode_file(path, target_rms_db=getattr(gw.config, 'TTS_TARGET_RMS_DB', None))
+        pcm = ps._decode_file(path, target_rms_db=gw.config.TTS_TARGET_RMS_DB)
         if not pcm:
             return None, 'could not decode the synthesised audio'
         return pcm, ''

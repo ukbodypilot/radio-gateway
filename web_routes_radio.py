@@ -539,7 +539,7 @@ def handle_catcmd(handler, parent):
             else:
                 result = {'ok': False, 'error': 'unknown radio'}
         elif cmd == 'GET_TX_RADIO' and gw:
-            result = {'ok': True, 'radio': str(getattr(gw.config, 'TX_RADIO', 'th9800')).lower()}
+            result = {'ok': True, 'radio': str(gw.config.TX_RADIO).lower()}
         elif cmd == 'CAT_DISCONNECT' and gw and gw.cat_client:
             _release_th9800(gw)
             gw.cat_client._stop = True
@@ -605,9 +605,9 @@ def handle_catcmd(handler, parent):
                 result = {'ok': ok}
             else:
                 # Create fresh client
-                host = str(getattr(gw.config, 'CAT_HOST', '127.0.0.1'))
-                port = int(getattr(gw.config, 'CAT_PORT', 9800))
-                pw = str(getattr(gw.config, 'CAT_PASSWORD', '') or '')
+                host = str(gw.config.CAT_HOST)
+                port = int(gw.config.CAT_PORT)
+                pw = str(gw.config.CAT_PASSWORD or '')
                 cat = RadioCATClient(host, port, pw)
                 if cat.connect():
                     cat.start_background_drain()
@@ -844,7 +844,7 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
             if cfg is None:
                 cfg = getattr(gw, 'config', None)
             if cfg is not None:
-                power_pct = int(getattr(cfg, 'PACKET_TX_POWER_PCT', 25))
+                power_pct = int(cfg.PACKET_TX_POWER_PCT)
         except Exception:
             log_exc()
         p = link_server.send_command_to_and_wait(

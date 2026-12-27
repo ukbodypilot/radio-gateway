@@ -1026,7 +1026,7 @@ class AudioProcessor:
         if rms_db > self.AGC_FLOOR_DBFS:
             want = max(self.AGC_MIN_GAIN_DB,
                        min(self.AGC_MAX_GAIN_DB, self.AGC_TARGET_DBFS - rms_db))
-            dt = n / float(getattr(self.config, 'AUDIO_RATE', 48000) or 48000)
+            dt = n / float(self.config.AUDIO_RATE or 48000)
             tc = self.AGC_ATTACK_S if want < g0 else self.AGC_RELEASE_S
             g1 = g0 + (want - g0) * (1.0 - _math.exp(-dt / tc))
         return g0, g1

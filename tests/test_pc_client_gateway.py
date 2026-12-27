@@ -11,6 +11,7 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _hwstubs  # noqa: E402,F401
+from _cfg import stub_config  # noqa: E402
 import numpy as np  # noqa: E402
 import pc_client as pc  # noqa: E402
 from routing_rules import find_sink_conflicts  # noqa: E402
@@ -27,7 +28,7 @@ def check(name, ok, detail=''):
 
 
 # ── talk key over a real socket ────────────────────────────────────────────
-cfg = types.SimpleNamespace(
+cfg = stub_config(
     REMOTE_AUDIO_PRIORITY=2, REMOTE_AUDIO_DUCK=False, AUDIO_CHUNK_SIZE=2400,
     REMOTE_AUDIO_JITTER_PREFILL=2, REMOTE_AUDIO_DISPLAY_GAIN=1.0,
     REMOTE_AUDIO_AUDIO_BOOST=1.0, REMOTE_AUDIO_PORT=0, VERBOSE_LOGGING=False)
@@ -83,7 +84,7 @@ src.cleanup()
 
 # ── the gateway dials back as soon as the PC appears ───────────────────────
 from sources.network import RemoteAudioServer  # noqa: E402
-srv = RemoteAudioServer(types.SimpleNamespace(REMOTE_AUDIO_HOST='127.0.0.1', REMOTE_AUDIO_PORT=1))
+srv = RemoteAudioServer(stub_config(REMOTE_AUDIO_HOST='127.0.0.1', REMOTE_AUDIO_PORT=1))
 srv._running = True
 t0 = time.monotonic(); srv.peer_host_fn = lambda: '1.2.3.4' if time.monotonic() - t0 > 0.6 else None
 srv._wait_retry(30)

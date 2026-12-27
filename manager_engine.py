@@ -246,8 +246,8 @@ class ManagerEngine:
 
         # With WEB_CONFIG_PASSWORD set, the web UI wants Basic auth from us
         # too. Pass it as a curl config on stdin so it never shows in `ps`.
-        _pw = str(getattr(self.config, 'WEB_CONFIG_PASSWORD', '') or '')
-        _cred = str(getattr(self.config, 'WEB_CONFIG_USERNAME', '') or 'user') + ':' + _pw
+        _pw = str(self.config.WEB_CONFIG_PASSWORD or '')
+        _cred = str(self.config.WEB_CONFIG_USERNAME or 'user') + ':' + _pw
         _auth_in = ('user = "' + _cred.replace('\\', '\\\\').replace('"', '\\"')
                     + '"\n') if _pw else ''
         _auth_args = ['-K', '-'] if _pw else []
@@ -414,7 +414,7 @@ class ManagerEngine:
         )
 
     def _claude_bin(self) -> str:
-        return str(getattr(self.config, 'MANAGER_CLAUDE_BIN', '') or
+        return str(self.config.MANAGER_CLAUDE_BIN or
                    os.environ.get('CLAUDE_BIN', '') or
                    '/home/user/.local/bin/claude')
 
@@ -440,9 +440,9 @@ class ManagerEngine:
         ~370k cache-write tokens apiece. A fresh process per run makes that
         growth structurally impossible.
         """
-        model = str(getattr(self.config, 'MANAGER_CLAUDE_MODEL', 'sonnet') or 'sonnet')
+        model = str(self.config.MANAGER_CLAUDE_MODEL or 'sonnet')
         try:
-            max_turns = int(getattr(self.config, 'MANAGER_MAX_TURNS', 40) or 40)
+            max_turns = int(self.config.MANAGER_MAX_TURNS or 40)
         except (TypeError, ValueError):
             max_turns = 40
         cmd = [
@@ -461,9 +461,9 @@ class ManagerEngine:
         # A file, not the env var itself, so the password never lands in a
         # command line or `ps`; removed as soon as the run ends.
         _auth_path = None
-        _pw = str(getattr(self.config, 'WEB_CONFIG_PASSWORD', '') or '')
+        _pw = str(self.config.WEB_CONFIG_PASSWORD or '')
         if _pw:
-            _cred = (str(getattr(self.config, 'WEB_CONFIG_USERNAME', '') or 'user')
+            _cred = (str(self.config.WEB_CONFIG_USERNAME or 'user')
                      + ':' + _pw)
             try:
                 import tempfile

@@ -15,9 +15,9 @@ class EmailNotifier:
     def __init__(self, config, gateway=None):
         self.config = config
         self.gateway = gateway
-        self._address = str(getattr(config, 'EMAIL_ADDRESS', '') or '').strip()
-        self._password = str(getattr(config, 'EMAIL_APP_PASSWORD', '') or '').strip()
-        self._recipient = str(getattr(config, 'EMAIL_RECIPIENT', '') or '').strip() or self._address
+        self._address = str(config.EMAIL_ADDRESS or '').strip()
+        self._password = str(config.EMAIL_APP_PASSWORD or '').strip()
+        self._recipient = str(config.EMAIL_RECIPIENT or '').strip() or self._address
 
     def is_configured(self):
         return bool(self._address and self._password)
@@ -115,7 +115,7 @@ class EmailNotifier:
                 lines.append("")
 
         # LAN link
-        port = int(getattr(self.config, 'WEB_CONFIG_PORT', 8080))
+        port = int(self.config.WEB_CONFIG_PORT)
         try:
             import socket
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -130,13 +130,13 @@ class EmailNotifier:
         lines.append("")
 
         # Mumble server
-        mumble_srv = str(getattr(self.config, 'MUMBLE_SERVER', '') or '')
-        mumble_port = int(getattr(self.config, 'MUMBLE_PORT', 64738))
+        mumble_srv = str(self.config.MUMBLE_SERVER or '')
+        mumble_port = int(self.config.MUMBLE_PORT)
         if mumble_srv:
             lines.append(f"Mumble:    {mumble_srv}:{mumble_port}")
 
         # DDNS
-        ddns_host = str(getattr(self.config, 'DDNS_HOSTNAME', '') or '')
+        ddns_host = str(self.config.DDNS_HOSTNAME or '')
         if ddns_host:
             lines.append(f"DDNS:      {ddns_host}")
 
@@ -191,7 +191,7 @@ class EmailNotifier:
                 lines.append(f"Monitor App: {url}/ws_monitor")
                 lines.append("")
 
-        port = int(getattr(self.config, 'WEB_CONFIG_PORT', 8080))
+        port = int(self.config.WEB_CONFIG_PORT)
         try:
             import socket
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -205,12 +205,12 @@ class EmailNotifier:
         lines.append(f"Local:     http://localhost:{port}")
         lines.append("")
 
-        mumble_srv = str(getattr(self.config, 'MUMBLE_SERVER', '') or '')
-        mumble_port = int(getattr(self.config, 'MUMBLE_PORT', 64738))
+        mumble_srv = str(self.config.MUMBLE_SERVER or '')
+        mumble_port = int(self.config.MUMBLE_PORT)
         if mumble_srv:
             lines.append(f"Mumble:    {mumble_srv}:{mumble_port}")
 
-        ddns_host = str(getattr(self.config, 'DDNS_HOSTNAME', '') or '')
+        ddns_host = str(self.config.DDNS_HOSTNAME or '')
         if ddns_host:
             lines.append(f"DDNS:      {ddns_host}")
 
@@ -267,7 +267,7 @@ class EmailNotifier:
             try:
                 s = self.gateway.get_status_dict()
 
-                gw_name = getattr(self.gateway.config, 'GATEWAY_NAME', '') or ''
+                gw_name = self.gateway.config.GATEWAY_NAME or ''
                 if gw_name:
                     lines.append(f"Name:          {gw_name}")
                 lines.append(f"Version:       {__version__}")
@@ -328,8 +328,8 @@ class EmailNotifier:
                 # KV4P
                 if s.get('kv4p_enabled'):
                     kv4p_conn = 'connected' if s.get('kv4p_connected') else 'enabled'
-                    kv4p_freq = getattr(self.gateway.config, 'KV4P_FREQ', '') if self.gateway else ''
-                    kv4p_ctcss = getattr(self.gateway.config, 'KV4P_CTCSS_TX', 0) if self.gateway else 0
+                    kv4p_freq = self.gateway.config.KV4P_FREQ if self.gateway else ''
+                    kv4p_ctcss = self.gateway.config.KV4P_CTCSS_TX if self.gateway else 0
                     kv4p_line = f"KV4P:          {kv4p_conn}"
                     if kv4p_freq:
                         kv4p_line += f"  {kv4p_freq} MHz"
@@ -348,7 +348,7 @@ class EmailNotifier:
 
                 # SDR
                 if s.get('sdr1_enabled'):
-                    sdr_name = getattr(self.gateway.config, 'SDR_DEVICE_NAME', '') if self.gateway else ''
+                    sdr_name = self.gateway.config.SDR_DEVICE_NAME if self.gateway else ''
                     sdr_line = f"SDR1:          enabled"
                     if sdr_name:
                         sdr_line += f"  ({sdr_name})"

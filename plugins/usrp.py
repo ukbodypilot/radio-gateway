@@ -778,15 +778,15 @@ class UsrpPlugin:
 
         self._config = config
         self._gateway = gateway
-        self.remote_host = str(getattr(config, 'USRP_REMOTE_HOST', '127.0.0.1'))
-        self.remote_port = int(getattr(config, 'USRP_REMOTE_PORT', 32001))
-        self.listen_port = int(getattr(config, 'USRP_LISTEN_PORT', 34001))
+        self.remote_host = str(config.USRP_REMOTE_HOST)
+        self.remote_port = int(config.USRP_REMOTE_PORT)
+        self.listen_port = int(config.USRP_LISTEN_PORT)
         # AMI control surface (defaults: AMI on the same host as the USRP socket)
-        self.node = str(getattr(config, 'USRP_NODE', '0'))
-        self.ami_host = str(getattr(config, 'USRP_AMI_HOST', '')) or self.remote_host
-        self.ami_port = int(getattr(config, 'USRP_AMI_PORT', 5038))
-        self.ami_user = str(getattr(config, 'USRP_AMI_USER', ''))
-        self.ami_secret = str(getattr(config, 'USRP_AMI_SECRET', ''))
+        self.node = str(config.USRP_NODE)
+        self.ami_host = str(config.USRP_AMI_HOST) or self.remote_host
+        self.ami_port = int(config.USRP_AMI_PORT)
+        self.ami_user = str(config.USRP_AMI_USER)
+        self.ami_secret = str(config.USRP_AMI_SECRET)
         self._recent_path = os.path.join(_gw_root(), 'usrp_recent.json')
         self._recent = self._load_recent()
         self._desired_path = os.path.join(_gw_root(), 'usrp_desired.json')

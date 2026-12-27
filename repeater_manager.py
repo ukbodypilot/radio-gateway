@@ -102,7 +102,7 @@ class RepeaterManager:
         self.last_error = ''
 
     def start(self):
-        if not getattr(self.config, 'ENABLE_REPEATER_DB', False):
+        if not self.config.ENABLE_REPEATER_DB:
             return
         os.makedirs(_CACHE_DIR, exist_ok=True)
         self._stop.clear()
@@ -122,7 +122,7 @@ class RepeaterManager:
                 'loaded': len(self._repeaters),
                 'states': list(self._loaded_states),
                 'nearby_count': len(self._nearby),
-                'radius_km': float(getattr(self.config, 'REPEATER_RADIUS_KM', self.DEFAULT_RADIUS)),
+                'radius_km': float(self.config.REPEATER_RADIUS_KM),
                 'last_refresh': self._last_refresh,
                 'last_error': self.last_error,
             }
@@ -137,7 +137,7 @@ class RepeaterManager:
         if lat == 0.0 and lon == 0.0:
             return []
         if radius_km is None:
-            radius_km = float(getattr(self.config, 'REPEATER_RADIUS_KM', self.DEFAULT_RADIUS))
+            radius_km = float(self.config.REPEATER_RADIUS_KM)
 
         with self._lock:
             reps = self._repeaters
@@ -194,8 +194,8 @@ class RepeaterManager:
             if s.get('fix', 0) > 0:
                 return s['lat'], s['lon']
         # Fallback to config
-        lat = float(getattr(self.config, 'AUTOMATION_REPEATER_LAT', 0))
-        lon = float(getattr(self.config, 'AUTOMATION_REPEATER_LON', 0))
+        lat = float(self.config.AUTOMATION_REPEATER_LAT)
+        lon = float(self.config.AUTOMATION_REPEATER_LON)
         return lat, lon
 
     def _run(self):
@@ -234,7 +234,7 @@ class RepeaterManager:
 
     def _load_for_position(self, lat, lon):
         """Determine needed states, download if needed, load into memory."""
-        radius = float(getattr(self.config, 'REPEATER_RADIUS_KM', self.DEFAULT_RADIUS))
+        radius = float(self.config.REPEATER_RADIUS_KM)
         states = self._states_for_position(lat, lon, radius)
         if not states:
             with self._lock:

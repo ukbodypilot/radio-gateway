@@ -62,7 +62,7 @@ class CloudflareTunnel:
         if self._supervisor is None:
             print("  [Tunnel] No ProcessSupervisor attached — cannot start")
             return
-        port = int(getattr(self.config, 'WEB_CONFIG_PORT', 8080))
+        port = int(self.config.WEB_CONFIG_PORT)
 
         # Seed the cached URL from the file/log so callers see something
         # immediately, even before adoption settles. But only if cloudflared

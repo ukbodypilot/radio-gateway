@@ -128,7 +128,7 @@ class _USBAudioMixin:
         if not self.config.ENABLE_SPEAKER_OUTPUT:
             return
 
-        speaker_mode = str(getattr(self.config, 'SPEAKER_MODE', 'auto')).lower()
+        speaker_mode = str(self.config.SPEAKER_MODE).lower()
 
         if speaker_mode == 'virtual':
             # Virtual speaker — metering only, no real audio

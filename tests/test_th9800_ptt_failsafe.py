@@ -22,6 +22,7 @@ import time
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _cfg import stub_config  # noqa: E402
 
 import web_routes_radio                              # noqa: E402
 from cat_client import RadioCATClient                # noqa: E402
@@ -94,7 +95,7 @@ class Hid:
 def plugin(method='software', tot=30):
     r = Radio()
     p = TH9800Plugin()
-    p._config = types.SimpleNamespace(TX_RADIO='th9800', AIOC_VID=0x1209, AIOC_PID=0x7388,
+    p._config = stub_config(TX_RADIO='th9800', AIOC_VID=0x1209, AIOC_PID=0x7388,
                                       AUDIO_RATE=48000, AUDIO_CHANNELS=1, AUDIO_CHUNK_SIZE=2400)
     p._gateway = types.SimpleNamespace(config=p._config, ptt_active=True, manual_ptt_mode=True)
     p._ptt_method, p._cat_client, p._aioc_device = method, Cat(r), Hid(r)

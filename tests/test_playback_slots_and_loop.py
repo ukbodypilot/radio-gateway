@@ -5,6 +5,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
 from _tmpdirs import mkdtemp  # noqa: E402
 import audio_sources  # noqa: E402
 
@@ -25,7 +26,7 @@ def make_src(slots=20, files=(), enable_soundboard=False):
     for f in files:
         open(os.path.join(d, f), 'wb').write(b'\0' * 16)
     s = object.__new__(FP)
-    s.config = types.SimpleNamespace(
+    s.config = stub_config(
         PLAYBACK_SLOTS=slots, PLAYBACK_DIRECTORY=d, ENABLE_SOUNDBOARD=enable_soundboard,
         PLAYBACK_ANNOUNCEMENT_INTERVAL=0, VERBOSE_LOGGING=False,
         SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=15)

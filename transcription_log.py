@@ -82,7 +82,7 @@ class TranscriptionLog:
         self._claude_bin = None
 
         _default = os.path.expanduser('~/.config/radio-gateway/transcriptions.db')
-        self._db_path = str(getattr(config, 'TRANSCRIPTION_LOG_PATH', '') or _default)
+        self._db_path = str(config.TRANSCRIPTION_LOG_PATH or _default)
 
         self._open()
         self._find_claude()
@@ -158,7 +158,7 @@ class TranscriptionLog:
 
     def check_keywords(self, result: dict, keywords_override: str | None = None):
         """Return the first watched keyword found in the result, or None."""
-        raw = keywords_override if keywords_override is not None else str(getattr(self._config, 'TRANSCRIPTION_ALERT_KEYWORDS', '') or '')
+        raw = keywords_override if keywords_override is not None else str(self._config.TRANSCRIPTION_ALERT_KEYWORDS or '')
         keywords = [k.strip().lower() for k in raw.split(',') if k.strip()]
         if not keywords:
             return None

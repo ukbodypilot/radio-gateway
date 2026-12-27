@@ -528,21 +528,21 @@ class AutomationEngine:
         self.radio = RadioController(gateway)
         self.recorder = AudioRecorder(
             gateway,
-            getattr(self._config, 'AUTOMATION_RECORDINGS_DIR', 'recordings')
+            self._config.AUTOMATION_RECORDINGS_DIR
         )
         self.repeater_db = None
 
         # Load repeater database if configured
-        csv_path = getattr(self._config, 'AUTOMATION_REPEATER_FILE', '')
+        csv_path = self._config.AUTOMATION_REPEATER_FILE
         if csv_path and os.path.exists(csv_path):
             self.repeater_db = RepeaterDatabase(
                 csv_path,
-                home_lat=getattr(self._config, 'AUTOMATION_REPEATER_LAT', 0) or None,
-                home_lon=getattr(self._config, 'AUTOMATION_REPEATER_LON', 0) or None,
+                home_lat=self._config.AUTOMATION_REPEATER_LAT or None,
+                home_lon=self._config.AUTOMATION_REPEATER_LON or None,
             )
 
         # Load scheme
-        self._scheme_file = getattr(self._config, 'AUTOMATION_SCHEME_FILE', 'automation_scheme.txt')
+        self._scheme_file = self._config.AUTOMATION_SCHEME_FILE
         if not os.path.isabs(self._scheme_file):
             self._scheme_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), self._scheme_file)
         self.reload_scheme()
@@ -715,8 +715,8 @@ class AutomationEngine:
 
     def _in_time_window(self):
         """Check if current time is within the automation time window."""
-        start_str = getattr(self._config, 'AUTOMATION_START_TIME', '06:00')
-        end_str = getattr(self._config, 'AUTOMATION_END_TIME', '23:00')
+        start_str = self._config.AUTOMATION_START_TIME
+        end_str = self._config.AUTOMATION_END_TIME
         try:
             now = datetime.now()
             start_h, start_m = map(int, start_str.split(':'))
@@ -736,7 +736,7 @@ class AutomationEngine:
 
     def _execute_task(self, task):
         """Execute a single task with radio lock."""
-        max_duration = getattr(self._config, 'AUTOMATION_MAX_TASK_DURATION', 600)
+        max_duration = self._config.AUTOMATION_MAX_TASK_DURATION
 
         # Acquire radio lock (timeout = max task duration)
         if not self._radio_lock.acquire(timeout=max_duration):
@@ -970,7 +970,7 @@ class AutomationEngine:
             return {'error': 'no text'}
 
         # Variable substitution
-        callsign = getattr(self._config, 'MUMBLE_USERNAME', 'RadioGateway')
+        callsign = self._config.MUMBLE_USERNAME
         text = text.replace('{callsign}', callsign)
         text = text.replace('{time}', datetime.now().strftime('%H:%M'))
         text = text.replace('{date}', datetime.now().strftime('%B %d'))

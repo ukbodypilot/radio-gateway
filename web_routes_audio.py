@@ -308,8 +308,8 @@ def handle_mixer(handler, parent):
                 'remote': s.get('cl_ducked', False),
             }, 'flags': {
                 'vad': s.get('vad_enabled', False),
-                'agc': getattr(gw.config, 'ENABLE_AGC', False),
-                'echo_cancel': getattr(gw.config, 'ENABLE_ECHO_CANCELLATION', False),
+                'agc': gw.config.ENABLE_AGC,
+                'echo_cancel': gw.config.ENABLE_ECHO_CANCELLATION,
                 'talkback': getattr(gw, 'tx_talkback', False),
                 'manual_ptt': s.get('manual_ptt', False),
             }, 'boost': {

@@ -2,10 +2,10 @@
 import os
 import shutil
 import sys
-import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
 from _tmpdirs import mkdtemp  # noqa: E402
 import audio_sources  # noqa: E402
 
@@ -22,7 +22,7 @@ def check(name, cond, detail=''):
 
 def src(value):
     s = object.__new__(FP)
-    s.config = types.SimpleNamespace(SOUNDBOARD_CATEGORIES=value)
+    s.config = stub_config(SOUNDBOARD_CATEGORIES=value)
     return s
 
 
@@ -91,7 +91,7 @@ check("picks up the change immediately",
 
 print("\n9. missing attribute entirely (older config file)")
 s = object.__new__(FP)
-s.config = types.SimpleNamespace()
+s.config = stub_config()
 check("defaults to the full pool", len(s._select_soundboard_pool()[0]) == TOTAL)
 
 print("\n10. picking never hands the same clip to two slots")
@@ -101,7 +101,7 @@ import random  # noqa: E402
 def run_pick(cat_filter, slots=9, seed=0):
     """Drive the real _fill_soundboard_slots with downloads stubbed out."""
     s = object.__new__(FP)
-    s.config = types.SimpleNamespace(SOUNDBOARD_CATEGORIES=cat_filter)
+    s.config = stub_config(SOUNDBOARD_CATEGORIES=cat_filter)
     s.announcement_directory = mkdtemp('soundboard-test')
     s.slot_count = 9      # these cases are written around 9 numbered slots
     s.file_status = {str(k): {'exists': False, 'path': '', 'filename': ''}
@@ -157,7 +157,7 @@ import json  # noqa: E402
 def cap_src(max_secs, durations, tmpdir=None):
     """Source whose downloads are stubbed; `durations` maps id -> seconds."""
     s = object.__new__(FP)
-    s.config = types.SimpleNamespace(SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=max_secs)
+    s.config = stub_config(SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=max_secs)
     s.announcement_directory = tmpdir or mkdtemp('soundboard-test')
     s.slot_count = 9
     s.file_status = {str(k): {'exists': False, 'path': '', 'filename': ''} for k in range(10)}

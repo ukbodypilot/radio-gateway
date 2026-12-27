@@ -191,7 +191,7 @@ class _TunerCapture:
         self.enabled = True
         # Bus compat — allows direct registration as a source node
         self.ptt_control = True
-        self.duck = getattr(config, 'SDR_DUCK', True)
+        self.duck = config.SDR_DUCK
         self.priority = 2
         self.sdr_priority = 1
         self.volume = 1.0
@@ -209,8 +209,8 @@ class _TunerCapture:
         self.last_read_time = 0
         self._stream_trace = None  # set by gateway
 
-        self._audio_rate = getattr(config, 'AUDIO_RATE', 48000)
-        self._chunk_size = getattr(config, 'AUDIO_CHUNK_SIZE', 2400)
+        self._audio_rate = config.AUDIO_RATE
+        self._chunk_size = config.AUDIO_CHUNK_SIZE
         self._chunk_bytes = self._chunk_size * 2 * 2  # stereo 16-bit = 4 bytes/sample
         self.voice_filter = _VoiceFilter(self._audio_rate)
         # Diagnostics
@@ -711,9 +711,9 @@ class SDRPlugin:
         self._load_settings()
 
         # Signal detection config
-        self._signal_threshold = getattr(config, 'SDR_SIGNAL_THRESHOLD', -60.0)
-        self._signal_attack_time = getattr(config, 'SIGNAL_ATTACK_TIME', 2.0)
-        self._signal_release_time = getattr(config, 'SIGNAL_RELEASE_TIME', 3.0)
+        self._signal_threshold = config.SDR_SIGNAL_THRESHOLD
+        self._signal_attack_time = config.SIGNAL_ATTACK_TIME
+        self._signal_release_time = config.SIGNAL_RELEASE_TIME
 
         # Create processing chains (isolated IIR filter state per tuner)
         self._processor1 = AudioProcessor("sdr", config)
@@ -724,22 +724,22 @@ class SDRPlugin:
         # Internal ducking
         self._duck_group = DuckGroup(
             switch_padding_time=0.0,  # no padding for internal SDR ducking
-            reduck_inhibit_time=getattr(config, 'SDR_DUCK_COOLDOWN', 3.0),
+            reduck_inhibit_time=config.SDR_DUCK_COOLDOWN,
             blob_gap_hold_time=0.5,
         )
 
         # Bus compat
-        self.duck = getattr(config, 'SDR_DUCK', True)
+        self.duck = config.SDR_DUCK
 
         # Determine sink names
-        sdr1_device = getattr(config, 'SDR_DEVICE_NAME', 'pw:sdr_capture')
-        sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+        sdr1_device = config.SDR_DEVICE_NAME
+        sdr2_device = config.SDR2_DEVICE_NAME
         sink1 = sdr1_device.split(':', 1)[1] if ':' in sdr1_device else sdr1_device
         sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
 
         # SDR priority order: 'sdr1' / 'sdr2' pick which tuner ducks the other,
         # 'equal' mixes both. Unknown values fall back to 'sdr1'.
-        sdr_order = str(getattr(config, 'SDR_PRIORITY_ORDER', 'sdr1')).strip().lower()
+        sdr_order = str(config.SDR_PRIORITY_ORDER).strip().lower()
         if sdr_order not in ('sdr1', 'sdr2', 'equal'):
             sdr_order = 'sdr1'
         self._sdr_order = sdr_order
@@ -761,7 +761,7 @@ class SDRPlugin:
         # Persisted mode from sdr_channels.json takes priority.
         # SDR_MODE config key only used as fallback if no persisted mode exists.
         if self._sdr_mode not in ('dual', 'single'):
-            self._sdr_mode = str(getattr(config, 'SDR_MODE', 'dual')).lower()
+            self._sdr_mode = str(config.SDR_MODE).lower()
 
         if _already_running:
             print(f"  rtl_airband already running (adopted, mode={self._sdr_mode})")
@@ -812,8 +812,8 @@ class SDRPlugin:
                 log_exc()
 
         # Create tuner captures
-        enable_sdr1 = getattr(config, 'ENABLE_SDR', True)
-        enable_sdr2 = (getattr(config, 'ENABLE_SDR2', False) and self._sdr_mode == 'dual') or \
+        enable_sdr1 = config.ENABLE_SDR
+        enable_sdr2 = (config.ENABLE_SDR2 and self._sdr_mode == 'dual') or \
                       (self._sdr_mode == 'single' and len(self._single_channels) >= 2)
 
         success = False
@@ -840,9 +840,9 @@ class SDRPlugin:
 
         # Set initial mute state
         if self._tuner1:
-            self._tuner1.muted = getattr(config, 'SDR_MUTE_DEFAULT', False)
+            self._tuner1.muted = config.SDR_MUTE_DEFAULT
         if self._tuner2:
-            self._tuner2.muted = getattr(config, 'SDR2_MUTE_DEFAULT', False)
+            self._tuner2.muted = config.SDR2_MUTE_DEFAULT
 
         # PipeWire link guard — remove unauthorized links to SDR sinks
         self._guard_sdr_links()
@@ -1379,14 +1379,14 @@ class SDRPlugin:
     @staticmethod
     def _sync_processor(proc, config):
         """Sync config flags into an AudioProcessor instance."""
-        proc.enable_noise_gate = getattr(config, 'SDR_PROC_ENABLE_NOISE_GATE', False)
-        proc.gate_threshold = getattr(config, 'SDR_PROC_NOISE_GATE_THRESHOLD', -40)
-        proc.gate_attack = getattr(config, 'SDR_PROC_NOISE_GATE_ATTACK', 0.01)
-        proc.gate_release = getattr(config, 'SDR_PROC_NOISE_GATE_RELEASE', 0.1)
-        proc.enable_hpf = getattr(config, 'SDR_PROC_ENABLE_HPF', True)
-        proc.hpf_cutoff = getattr(config, 'SDR_PROC_HPF_CUTOFF', 300)
-        proc.enable_lpf = getattr(config, 'SDR_PROC_ENABLE_LPF', True)
-        proc.lpf_cutoff = getattr(config, 'SDR_PROC_LPF_CUTOFF', 3000)
+        proc.enable_noise_gate = config.SDR_PROC_ENABLE_NOISE_GATE
+        proc.gate_threshold = config.SDR_PROC_NOISE_GATE_THRESHOLD
+        proc.gate_attack = config.SDR_PROC_NOISE_GATE_ATTACK
+        proc.gate_release = config.SDR_PROC_NOISE_GATE_RELEASE
+        proc.enable_hpf = config.SDR_PROC_ENABLE_HPF
+        proc.hpf_cutoff = config.SDR_PROC_HPF_CUTOFF
+        proc.enable_lpf = config.SDR_PROC_ENABLE_LPF
+        proc.lpf_cutoff = config.SDR_PROC_LPF_CUTOFF
 
     # -- Internal: tuning settings persistence --
 
@@ -2002,25 +2002,25 @@ class SDRPlugin:
 
         # Step 5: Re-setup captures
         config = self._config
-        sdr1_device = getattr(config, 'SDR_DEVICE_NAME', 'pw:sdr_capture')
+        sdr1_device = config.SDR_DEVICE_NAME
         sink1 = sdr1_device.split(':', 1)[1] if ':' in sdr1_device else sdr1_device
 
         if new_mode == 'single':
             self._tuner1 = _TunerCapture('SDR-Ch1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
             capture_ok = self._tuner1.setup()
             if len(self._single_channels) >= 2:
-                sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+                sdr2_device = config.SDR2_DEVICE_NAME
                 sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
                 self._tuner2 = _TunerCapture('SDR-Ch2', config, sink2, self._processor2, filter_spec=lambda: self._voice_filter_spec(2))
                 self._tuner2.setup()
             else:
                 self._tuner2 = None
         else:
-            sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+            sdr2_device = config.SDR2_DEVICE_NAME
             sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
             self._tuner1 = _TunerCapture('SDR1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
             capture_ok = self._tuner1.setup()
-            if getattr(config, 'ENABLE_SDR2', False):
+            if config.ENABLE_SDR2:
                 self._tuner2 = _TunerCapture('SDR2', config, sink2, self._processor2, filter_spec=lambda: self._voice_filter_spec(2))
                 self._tuner2.setup()
 

@@ -25,6 +25,7 @@ import gateway_setup                                                 # noqa: E40
 import radio_gateway                                                 # noqa: E402
 from gateway_link import GatewayLinkClient, GatewayLinkServer        # noqa: E402
 from link_endpoint import PttLease                                   # noqa: E402
+from _cfg import stub_config                                         # noqa: E402
 from plugins.th9800 import TH9800Plugin                              # noqa: E402
 
 os.chdir(tempfile.mkdtemp())        # cat_client writes cat_debug.log in the cwd
@@ -168,7 +169,7 @@ def test_link_loss():
 
 def plugin(delay=0.0, ok=True):
     p = TH9800Plugin()
-    p._config, p._ptt_method, p.log = NS(TX_RADIO='th9800'), 'software', []
+    p._config, p._ptt_method, p.log = stub_config(TX_RADIO='th9800'), 'software', []
 
     def soft(state):
         time.sleep(delay)
@@ -180,7 +181,7 @@ def plugin(delay=0.0, ok=True):
 
 class Gw(_PTTMixin):
     def __init__(self, p, tx):
-        self.config, self.th9800_plugin = NS(TX_RADIO=tx), p
+        self.config, self.th9800_plugin = stub_config(TX_RADIO=tx), p
         self.manual_ptt_mode, self.ptt_active = True, False
         self.link_endpoints, self.sent = {}, []
         self.link_server = NS(send_command_to=lambda n, c: self.sent.append((n, c['state'])))
@@ -241,7 +242,7 @@ def test_worker():
     check("one radio failing doesn't hold back the other", w.applied and good.log == [True], str(good.log))
     w.shutdown()
 
-    bus = SimplexRepeaterBus('s', NS(SIMPLEX_TAIL_TIME=0.0))
+    bus = SimplexRepeaterBus('s', stub_config(SIMPLEX_TAIL_TIME=0.0))
     bus.KEY_WAIT = 0.3
     loud = b'\x00\x40' * 2400
     feed = {'a': loud}
@@ -339,7 +340,7 @@ def test_start_without():
     print("5. starting before the CAT server or the AIOC is there")
     port, seen = free_port(), []
     p = TH9800Plugin()
-    cfg = NS(ENABLE_CAT_CONTROL=True, CAT_HOST='127.0.0.1', CAT_PORT=port, CAT_PASSWORD='x',
+    cfg = stub_config(ENABLE_CAT_CONTROL=True, CAT_HOST='127.0.0.1', CAT_PORT=port, CAT_PASSWORD='x',
              AUDIO_RATE=48000, AUDIO_CHANNELS=1, AUDIO_CHUNK_SIZE=2400, AIOC_VID=0xDEAD,
              AIOC_PID=0xBEEF, AIOC_DEVICE_NAME='no such card', PTT_METHOD='software',
              ENABLE_HIGHPASS_FILTER=False, HIGHPASS_CUTOFF_FREQ=500,
@@ -429,7 +430,7 @@ def test_restart():
     real_run = radio_gateway.subprocess.run
     radio_gateway.subprocess.run = lambda argv, **k: ran.append(argv)
     try:
-        radio_gateway._cleanup_services(NS(ENABLE_TH9800=True))
+        radio_gateway._cleanup_services(stub_config(ENABLE_TH9800=True))
     finally:
         radio_gateway.subprocess.run = real_run
     stop = [a for a in ran if 'th9800-cat.service' in a]

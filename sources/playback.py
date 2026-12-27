@@ -23,7 +23,7 @@ class FilePlaybackSource(AudioSource):
         self.gateway = gateway
         self.priority = 0  # HIGHEST priority - announcements interrupt radio
         self.ptt_control = True  # File playback triggers PTT
-        self.volume = getattr(config, 'PLAYBACK_VOLUME', 4.0)
+        self.volume = config.PLAYBACK_VOLUME
         
         self.audio_level = 0      # Output level for routing display
 
@@ -40,8 +40,8 @@ class FilePlaybackSource(AudioSource):
         
         # Periodic announcement - auto-detect station_id file
         self.last_announcement_time = 0
-        self.announcement_interval = config.PLAYBACK_ANNOUNCEMENT_INTERVAL if hasattr(config, 'PLAYBACK_ANNOUNCEMENT_INTERVAL') else 0
-        self.announcement_directory = config.PLAYBACK_DIRECTORY if hasattr(config, 'PLAYBACK_DIRECTORY') else './audio/'
+        self.announcement_interval = config.PLAYBACK_ANNOUNCEMENT_INTERVAL
+        self.announcement_directory = config.PLAYBACK_DIRECTORY
         
         # Playback slots. Slot '0' is always the station ID; '1'..PLAYBACK_SLOTS
         # are the soundboard. Keys are STRINGS throughout because slot 0 is
@@ -51,7 +51,7 @@ class FilePlaybackSource(AudioSource):
         # Only 1-9 can ever be reached from the physical keyboard — a keypress
         # is one character, so there is no way to type slot 12. Higher slots are
         # addressable from the web UI, `!play 12` in Mumble, and MCP.
-        self.slot_count = max(1, min(99, int(getattr(config, 'PLAYBACK_SLOTS', 20))))
+        self.slot_count = max(1, min(99, int(config.PLAYBACK_SLOTS)))
         self.file_status = {
             k: {'exists': False, 'playing': False, 'path': None}
             for k in self.slot_keys(include_station_id=True)
@@ -167,7 +167,7 @@ class FilePlaybackSource(AudioSource):
         # (no timeout on urlretrieve), so broadcastify and everything after
         # setup_playback never came up. Background thread + per-request
         # timeout keeps soundboard slot population best-effort.
-        if getattr(self.config, 'ENABLE_SOUNDBOARD', True):
+        if self.config.ENABLE_SOUNDBOARD:
             import threading
             threading.Thread(target=self._fill_soundboard_slots, args=(file_map,),
                              daemon=True, name="Soundboard-prefetch").start()
@@ -408,7 +408,7 @@ class FilePlaybackSource(AudioSource):
         cached, so saving the config page (which calls config.load_config())
         takes effect on the very next refresh with no gateway restart.
         """
-        raw = str(getattr(self.config, 'SOUNDBOARD_CATEGORIES', '') or '').strip()
+        raw = str(self.config.SOUNDBOARD_CATEGORIES or '').strip()
         available = self.soundboard_categories()
         full = list(self.SOUNDBOARD_POOL)
         if not raw:
@@ -523,7 +523,7 @@ class FilePlaybackSource(AudioSource):
             print(f"  [Soundboard] {note}")
         random.shuffle(pool)
 
-        max_secs = float(getattr(self.config, 'SOUNDBOARD_MAX_SECONDS', 15) or 0)
+        max_secs = float(self.config.SOUNDBOARD_MAX_SECONDS or 0)
         meta = self._load_soundboard_meta()
         meta_dirty = False
         byte_ceiling = max_secs * self._MAX_MP3_BYTES_PER_SEC if max_secs > 0 else 0
@@ -1078,7 +1078,7 @@ class FilePlaybackSource(AudioSource):
                 print(f"\n[Playback] Finished: {os.path.basename(self.current_file) if self.current_file else 'unknown'}")
             
             # Reset volume to configured level (in case TTS boosted it)
-            self.volume = getattr(self.gateway.config, 'PLAYBACK_VOLUME', 4.0)
+            self.volume = self.gateway.config.PLAYBACK_VOLUME
             if self.gateway.config.VERBOSE_LOGGING:
                 print(f"[Playback] Volume reset to {self.volume}x")
             
@@ -1208,7 +1208,7 @@ class LoopPlaybackSource(AudioSource):
 
     def _diag_print(self):
         """Print diagnostic summary to console (gated by VERBOSE_LOGGING)."""
-        if not getattr(self.config, 'VERBOSE_LOGGING', False):
+        if not self.config.VERBOSE_LOGGING:
             return
         dt = time.monotonic() - self._diag_time
         if dt < 0.1:
@@ -1265,7 +1265,7 @@ class LoopPlaybackSource(AudioSource):
 
         offset = max(0, start_epoch - segments[0]['start'])
         duration = end_epoch - start_epoch
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
 
         # ffmpeg decodes flat-out; the reader thread paces its pipe reads at
         # real-time so the clock advances regardless of bus consumption.
@@ -1352,7 +1352,7 @@ class LoopPlaybackSource(AudioSource):
         the queue fills and we drop the oldest chunk on each new put so the
         reader never stalls.
         """
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
         chunk_bytes = int(self.SAMPLE_RATE * 0.05) * channels * 2  # 50ms
         tick_s = chunk_bytes / (self.SAMPLE_RATE * channels * 2)  # 0.05s
         next_tick = time.monotonic()
@@ -1469,7 +1469,7 @@ class LoopPlaybackSource(AudioSource):
 
         self._diag_get_ok += 1
 
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
         expected = chunk_size * channels * 2
         _extra = ''
         if len(data) < expected:

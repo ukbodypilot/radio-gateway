@@ -17,9 +17,9 @@ import json
 import os
 import subprocess
 import sys
-import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
 from _tmpdirs import mkdtemp
 import manager_engine as ME
 
@@ -39,7 +39,7 @@ class Stub:
     _ONESHOT_SYSTEM     = ME_cls._ONESHOT_SYSTEM
 
     def __init__(self, **cfg):
-        self.config = types.SimpleNamespace(**cfg)
+        self.config = stub_config(**cfg)
         import threading
         self._lock  = threading.Lock()
         self._state = {'unread_alerts': False}

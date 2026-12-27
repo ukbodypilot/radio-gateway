@@ -124,17 +124,17 @@ class PacketRadioPlugin(_AGWPEProxyMixin, _EndpointMixin, _PatMixin,
         self._start_time = time.monotonic()
 
         # Read config
-        self._callsign = str(getattr(config, 'PACKET_CALLSIGN', 'N0CALL')).strip().upper()
-        self._ssid = int(getattr(config, 'PACKET_SSID', 0))
-        self._modem_rate = int(getattr(config, 'PACKET_MODEM', 1200))
-        self._remote_tnc = str(getattr(config, 'PACKET_REMOTE_TNC', '')).strip()
-        self._endpoint_pref = str(getattr(config, 'PACKET_RADIO_ENDPOINT', '')).strip()
-        self._kiss_port = int(getattr(config, 'PACKET_KISS_PORT', 8001))
-        self._pat_port = int(getattr(config, 'PACKET_PAT_PORT', 8082))
-        self._aprs_comment = str(getattr(config, 'PACKET_APRS_COMMENT', 'Radio Gateway'))
-        self._aprs_symbol = str(getattr(config, 'PACKET_APRS_SYMBOL', '/#'))
-        self._aprs_beacon_interval = int(getattr(config, 'PACKET_APRS_BEACON_INTERVAL', 600))
-        self._digipeat = bool(getattr(config, 'PACKET_DIGIPEAT', True))
+        self._callsign = str(config.PACKET_CALLSIGN).strip().upper()
+        self._ssid = int(config.PACKET_SSID)
+        self._modem_rate = int(config.PACKET_MODEM)
+        self._remote_tnc = str(config.PACKET_REMOTE_TNC).strip()
+        self._endpoint_pref = str(config.PACKET_RADIO_ENDPOINT).strip()
+        self._kiss_port = int(config.PACKET_KISS_PORT)
+        self._pat_port = int(config.PACKET_PAT_PORT)
+        self._aprs_comment = str(config.PACKET_APRS_COMMENT)
+        self._aprs_symbol = str(config.PACKET_APRS_SYMBOL)
+        self._aprs_beacon_interval = int(config.PACKET_APRS_BEACON_INTERVAL)
+        self._digipeat = bool(config.PACKET_DIGIPEAT)
 
         if not self._remote_tnc:
             print(f"  [Packet] PACKET_REMOTE_TNC not set — will auto-discover AIOC endpoint")

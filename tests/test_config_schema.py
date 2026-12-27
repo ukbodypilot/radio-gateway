@@ -10,8 +10,12 @@ Pins:
 - one bad value no longer aborts the load of every key after it
 - the section reader uses the same comment rules as the flat loader
   ('/#' is a value, not a comment)
+- every key is read somewhere (45 form settings had no reader, 2026-12-27)
+- code reads `cfg.KEY`, never `getattr(cfg, 'KEY', fallback)`: 63 fallbacks
+  had drifted from the schema, so stub-config tests ran on other defaults
 """
 
+import ast
 import os
 import re
 import sys
@@ -43,6 +47,73 @@ def write(text):
     return path
 
 
+# Directories that are not gateway code: tests, docs, examples, the endpoint
+# side (tools/, windows_client/, which take dict configs), and a shelved
+# experiment.
+_NOT_GATEWAY = {'.git', 'tests', 'docs', 'examples', 'tools', 'windows_client',
+                'ftm150-re', 'bak', '.claude'}
+# Keys read through a built name (f'MUMBLE_SERVER_{n}_PORT' and so on).
+_BUILT_NAMES = re.compile(r'^(MUMBLE_SERVER_\d_|ENABLE_MUMBLE_SERVER_\d$|SMART_ANNOUNCE_\d_|USRP2_)')
+
+
+def _gateway_files(exts, skip_dirs):
+    for root, dirs, files in os.walk(REPO):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for f in files:
+            if f.endswith(exts):
+                yield os.path.join(root, f)
+
+
+def _hint_free(path):
+    """web_server.py without its _FIELD_HINTS / _SELECT_OPTIONS tables: a
+    hint names a key without reading it."""
+    text = open(path, encoding='utf-8', errors='ignore').read()
+    lines = text.split('\n')
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id in ('_FIELD_HINTS', '_SELECT_OPTIONS')
+                for t in node.targets):
+            for i in range(node.lineno - 1, node.end_lineno):
+                lines[i] = ''
+    return '\n'.join(lines)
+
+
+def unread_keys():
+    """Schema keys that nothing outside the schema reads. tools/ counts as a
+    reader here (some tools read the gateway config)."""
+    skip = {'.git', 'tests', 'docs', 'examples', 'ftm150-re', 'bak', '.claude'}
+    parts = []
+    for p in _gateway_files(('.py', '.js', '.html', '.sh'), skip):
+        name = os.path.basename(p)
+        if name in ('config_schema.py', 'fix_config.sh'):
+            continue
+        if p == os.path.join(REPO, 'web_server.py'):
+            parts.append(_hint_free(p))
+        else:
+            parts.append(open(p, encoding='utf-8', errors='ignore').read())
+    blob = '\n'.join(parts)
+    return sorted(k for k in cs.DEFAULTS if not _BUILT_NAMES.match(k)
+                  and not re.search(r'\b' + re.escape(k) + r'\b', blob))
+
+
+def getattr_reads():
+    """getattr(x, 'KEY', fallback) / hasattr(x, 'KEY') on schema keys in
+    gateway code. Config sets every key, so the fallback never runs in
+    production and only drifts. A getattr on a call result (the object
+    itself may be missing) is allowed."""
+    found = []
+    for p in _gateway_files(('.py',), _NOT_GATEWAY):
+        tree = ast.parse(open(p, encoding='utf-8').read())
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id in ('getattr', 'hasattr') and len(n.args) >= 2
+                    and isinstance(n.args[1], ast.Constant)
+                    and n.args[1].value in cs.DEFAULTS
+                    and not isinstance(n.args[0], ast.Call)):
+                found.append(f"{os.path.relpath(p, REPO)}:{n.lineno} {n.args[1].value}")
+    return found
+
+
 def main():
     print("1. one list of settings")
     form = cs.layout_keys()
@@ -72,6 +143,15 @@ def main():
                 unknown.append(m.group(1))
     check("no unknown keys", not unknown, str(unknown))
     check("retired keys really are unread", not set(cs.RETIRED) & set(cs.DEFAULTS))
+
+    print("\n2b. every key is read, and read as cfg.KEY")
+    unread = unread_keys()
+    check("every schema key has a reader (or move it to RETIRED)", not unread, str(unread))
+    reads = getattr_reads()
+    check("no getattr/hasattr fallbacks on schema keys (read cfg.KEY)", not reads,
+          f"{len(reads)}: " + ', '.join(reads[:8]))
+    check("retired secrets stay hidden from the browser",
+          'PACKET_APRS_IS_PASSCODE' in cs.secret_keys())
 
     print("\n3. coerce and infer")
     check("bool", cs.coerce('ENABLE_GPS', 'yes') is True and cs.coerce('ENABLE_GPS', 'off') is False)

@@ -363,7 +363,6 @@ Gateway side, in `gateway_config.txt` (`[link]` on the config page):
 | `LINK_AUDIO_DUCK` | `false` | Whether link audio ducks SDR sources |
 | `LINK_AUDIO_BOOST` | `1.0` | Level multiplier for incoming link audio |
 | `LINK_AUDIO_DISPLAY_GAIN` | `1.0` | Display gain for the level bars |
-| `LINK_RX_MUTED`, `LINK_TX_MUTED` | `false` | Start-up mute state |
 | `LINK_AUTO_PTT_THRESHOLD` | `10` | Bus level (0-100) that keys an endpoint's TX |
 | `LINK_AUTO_PTT_HOLD` | `0.5` | Seconds to hold the key after the last loud chunk |
 | `LINK_JITTER_PREFILL` | `4` | 50 ms chunks buffered before an endpoint's audio plays |

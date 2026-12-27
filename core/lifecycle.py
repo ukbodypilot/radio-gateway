@@ -87,7 +87,7 @@ class _LifecycleMixin:
             log_path = os.path.join(log_dir, f'gateway-{today}.log')
             log_file = open(log_path, 'a', encoding='utf-8')
             # Clean up old log files beyond retention
-            keep_days = int(getattr(self.config, 'LOG_FILE_DAYS', 30))
+            keep_days = int(self.config.LOG_FILE_DAYS)
             import glob
             for old_log in sorted(glob.glob(os.path.join(log_dir, 'gateway-*.log'))):
                 try:
@@ -116,11 +116,11 @@ class _LifecycleMixin:
         # Deferred import: LogWriter and __version__ live in gateway_core
         # which imports this module — top-level import here would loop.
         from gateway_core import LogWriter, __version__
-        buf_lines = int(getattr(self.config, 'LOG_BUFFER_LINES', 2000))
+        buf_lines = int(self.config.LOG_BUFFER_LINES)
         self._status_writer = LogWriter(
             sys.stdout, buffer_lines=buf_lines, log_file=log_file,
             log_dir=getattr(self, '_log_dir', None),
-            keep_days=int(getattr(self.config, 'LOG_FILE_DAYS', 30)),
+            keep_days=int(self.config.LOG_FILE_DAYS),
         )
         sys.stdout = self._status_writer
         self._orig_stderr = sys.stderr
@@ -214,14 +214,14 @@ class _LifecycleMixin:
         try:
             from loop_recorder import LoopRecorder
             self.loop_recorder = LoopRecorder(
-                kbps=int(getattr(self.config, 'LOOP_RECORD_KBPS', 48) or 48))
+                kbps=int(self.config.LOOP_RECORD_KBPS or 48))
             print("✓ Loop Recorder initialized")
         except Exception as e:
             print(f"  [LoopRec] Failed to initialize: {e}")
             self.loop_recorder = None
 
         # Start Automation Engine if enabled
-        if getattr(self.config, 'ENABLE_AUTOMATION', False):
+        if self.config.ENABLE_AUTOMATION:
             try:
                 from radio_automation import AutomationEngine
                 self.automation_engine = AutomationEngine(self)
@@ -231,7 +231,7 @@ class _LifecycleMixin:
                 self.automation_engine = None
 
         # Transcription log (persistent SQLite store)
-        if getattr(self.config, 'ENABLE_TRANSCRIPTION_LOG', True):
+        if self.config.ENABLE_TRANSCRIPTION_LOG:
             try:
                 from transcription_log import TranscriptionLog
                 self.transcription_log = TranscriptionLog(self.config)
@@ -241,7 +241,7 @@ class _LifecycleMixin:
 
         # Speaker ID listens to the transcriber's utterances, so it must exist
         # BEFORE the transcriber is constructed (which attaches it).
-        if self.config.ENABLE_SPEAKER_ID and getattr(self.config, 'ENABLE_TRANSCRIPTION', False):
+        if self.config.ENABLE_SPEAKER_ID and self.config.ENABLE_TRANSCRIPTION:
             try:
                 from speaker_id.service import SpeakerID
                 self.speaker_id = SpeakerID(self.config, self)
@@ -251,7 +251,7 @@ class _LifecycleMixin:
                 self.speaker_id = None
 
         # Start Transcriber if enabled
-        if getattr(self.config, 'ENABLE_TRANSCRIPTION', False):
+        if self.config.ENABLE_TRANSCRIPTION:
             try:
                 from transcriber import RadioTranscriber
                 self.transcriber = RadioTranscriber(self.config, self)

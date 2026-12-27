@@ -100,7 +100,7 @@ class _AudioProcMixin:
                     plugin.tx_audio_boost = gain_pct / 100.0
                 else:
                     plugin.audio_boost = gain_pct / 100.0
-                if getattr(self.config, 'VERBOSE_LOGGING', False):
+                if self.config.VERBOSE_LOGGING:
                     print(f"  [Gains] Restored {source_id} = {gain_pct}%")
 
     # process_audio_for_sdr removed — SDRPlugin handles processing internally

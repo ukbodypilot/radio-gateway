@@ -29,10 +29,8 @@ DEFAULTS = {
     'AUDIO_RATE': 48000,
     'AUDIO_CHUNK_SIZE': 2400,
     'AUDIO_CHANNELS': 1,
-    'AUDIO_BITS': 16,
     'MUMBLE_BITRATE': 72000,
     'MUMBLE_VBR': True,
-    'MUMBLE_JITTER_BUFFER': 10,
     'TX_RADIO': 'th9800',              # 'th9800', 'd75', or 'kv4p' — which radio for playback/TTS/announce TX
     'TX_TALKBACK': False,              # When True, TX audio (TTS/CW/announce) is also sent to local outputs (speaker/Mumble/stream/PCM)
     'PTT_METHOD': 'aioc',              # 'aioc', 'relay', or 'software'
@@ -46,7 +44,6 @@ DEFAULTS = {
     'PTT_PREKEY_BUFFER_MS': 500,     # ms of TX audio held while a bus PTT key is still being applied (0=off)
     'LINK_JITTER_PREFILL': 4,        # 50ms chunks buffered before a link endpoint starts playing (latency vs dropout)
     'REMOTE_AUDIO_JITTER_PREFILL': 8, # same for the Windows remote-audio client (burstier, needs more)
-    'PTT_ACTIVATION_DELAY': 0.1,
     'AIOC_VID': 0x1209,
     'AIOC_PID': 0x7388,
     'ENABLE_AGC': False,
@@ -75,33 +72,20 @@ DEFAULTS = {
     'OUTPUT_VOLUME': 1.0,
     'MUMBLE_LOOP_RATE': 0.01,
     'MUMBLE_STEREO': False,
-    'MUMBLE_RECONNECT': True,
     'MUMBLE_DEBUG': False,
-    'NETWORK_TIMEOUT': 10,
-    'HEADLESS_MODE': True,          # No console status bar, log to file + web UI
     'LOG_BUFFER_LINES': 2000,      # Lines kept in memory for web /logs viewer
     'LOG_FILE_DAYS': 30,           # Days to keep rolling log files
     'VERBOSE_LOGGING': False,
     'STATUS_UPDATE_INTERVAL': 1.0,  # seconds
     'LOOP_RECORD_KBPS': 48,  # Loop-recorder MP3 bitrate (CBR mono); 128 was ~1.3 GiB/day per bus
-    'MAX_MUMBLE_BUFFER_SECONDS': 1.0,
-    'BUFFER_MANAGEMENT_VERBOSE': False,
     'ENABLE_VAD': True,
     'VAD_THRESHOLD': -45,
     'VAD_ATTACK': 0.02,  # float (seconds)
     'VAD_RELEASE': 1.0,  # float (seconds)
     'VAD_MIN_DURATION': 0.1,  # float (seconds)
-    'ENABLE_STREAM_HEALTH': False,
-    'STREAM_RESTART_INTERVAL': 60,
-    'STREAM_RESTART_IDLE_TIME': 3,
-    'ENABLE_VOX': False,
-    'VOX_THRESHOLD': -30,
-    'VOX_ATTACK_TIME': 0.05,  # float (seconds)
-    'VOX_RELEASE_TIME': 0.5,  # float (seconds)
     # File Playback
     'ENABLE_PLAYBACK': True,
     'PLAYBACK_DIRECTORY': './audio/',
-    'PLAYBACK_ANNOUNCEMENT_FILE': '',
     'PLAYBACK_ANNOUNCEMENT_INTERVAL': 0,  # seconds, 0 = disabled
     'PLAYBACK_VOLUME': 1.0,               # float (multiplier; >1.0 boosts, audio is clipped to int16 range)
     # Morse Code (CW)
@@ -118,31 +102,19 @@ DEFAULTS = {
     'TTS_TARGET_RMS_DB': -16.0,  # Loudness-normalise synthesised TTS to this RMS (all 3 engines land quieter); tanh soft-clip, one-way
     'TTS_SPEED': 1.0,   # Speech speed (1.0 = normal, 1.3 = 30% faster, 0.8 = slower, requires ffmpeg)
     'TTS_DEFAULT_VOICE': 1, # gTTS/Edge voice (1=US, 2=British, 3=Australian, 4=Indian, 5=SA, 6=Canadian, 7=Irish, 8=French, 9=German)
-    'PTT_TTS_DELAY': 0.5,   # Silence padding before TTS (seconds) to prevent cutoff
-    'PTT_ANNOUNCEMENT_DELAY': 0.5,  # Seconds after PTT key-up before announcement audio starts
     # SDR Integration
     'SDR_MODE': 'dual',             # 'dual' (master+slave) or 'single' (one tuner, multi-channel)
     'ENABLE_SDR': True,
     'SDR_DEVICE_NAME': 'pw:sdr_capture',  # PipeWire sink (recommended) or ALSA device (e.g., 'hw:6,1')
     'SDR_DUCK': True,             # Duck SDR: silence SDR when higher priority source is active
-    'SDR_MIX_RATIO': 1.0,        # Volume/mix ratio when ducking is disabled (1.0 = full volume)
     'SDR_DISPLAY_GAIN': 1.0,     # Display sensitivity multiplier (1.0 = normal, higher = more sensitive bar)
     'SDR_AUDIO_BOOST': 1.0,      # Actual audio volume boost (1.0 = no change, 2.0 = 2x louder)
-    'SDR_BUFFER_MULTIPLIER': 4,  # Buffer size multiplier (4 = 4x normal buffer, ~200ms per ALSA read)
-    'SDR_WATCHDOG_TIMEOUT': 10,        # seconds with no successful read before recovery
-    'SDR_WATCHDOG_MAX_RESTARTS': 5,    # max recovery attempts before giving up
-    'SDR_WATCHDOG_MODPROBE': False,    # enable kernel module reload (requires sudoers entry)
     # SDR2 Integration (second SDR receiver)
     'ENABLE_SDR2': False,
     'SDR2_DEVICE_NAME': 'pw:sdr_capture2',
     'SDR2_DUCK': True,
-    'SDR2_MIX_RATIO': 1.0,
     'SDR2_DISPLAY_GAIN': 1.0,
     'SDR2_AUDIO_BOOST': 1.5,
-    'SDR2_BUFFER_MULTIPLIER': 4,
-    'SDR2_WATCHDOG_TIMEOUT': 10,
-    'SDR2_WATCHDOG_MAX_RESTARTS': 5,
-    'SDR2_WATCHDOG_MODPROBE': False,
     'SDR_DAILY_RESTART_TIME': '04:00',  # HH:MM local: daily rtl_airband + sdrplay restart; empty = never
     'SDR_PRIORITY_ORDER': 'sdr1',    # which SDR ducks the other: sdr1 / sdr2 / equal
     # Signal Detection Hysteresis (prevents stuttering from rapid on/off)
@@ -193,7 +165,6 @@ DEFAULTS = {
     'STREAM_NAME': 'Radio Gateway',
     'STREAM_DESCRIPTION': 'Radio to Mumble Gateway',
     'STREAM_BITRATE': 16,
-    'STREAM_FORMAT': 'mp3',
     # Speaker Output (local monitoring)
     'ENABLE_SPEAKER_OUTPUT': True,
     'SPEAKER_OUTPUT_DEVICE': '',   # '' = system default; or partial name e.g. 'USB Audio', 'hw:2,0'
@@ -318,13 +289,8 @@ DEFAULTS = {
     'ENABLE_D75': False,
     # D75 audio processing
     'D75_PROC_ENABLE_NOISE_GATE': False,
-    'D75_PROC_NOISE_GATE_THRESHOLD': -40,
-    'D75_PROC_NOISE_GATE_ATTACK': 0.01,
-    'D75_PROC_NOISE_GATE_RELEASE': 0.1,
     'D75_PROC_ENABLE_HPF': True,
-    'D75_PROC_HPF_CUTOFF': 300,
     'D75_PROC_ENABLE_LPF': False,
-    'D75_PROC_LPF_CUTOFF': 3000,
     # KV4P HT Radio (USB serial, Opus audio)
     'ENABLE_KV4P': False,
     'KV4P_PORT': '/dev/ttyUSB0',       # Serial port for KV4P HT
@@ -358,18 +324,12 @@ DEFAULTS = {
     'PACKET_DIREWOLF_PATH': '/usr/bin/direwolf',
     'PACKET_REMOTE_TNC': '',
     'PACKET_RADIO_ENDPOINT': '',     # Link-endpoint name to use for packet; blank = first capable
-    'PACKET_UDP_RX_PORT': 7355,
     'PACKET_KISS_PORT': 8001,
-    'PACKET_AGW_PORT': 8000,
     'PACKET_PAT_PORT': 8082,
-    'PACKET_LOOPBACK_CARD': 'Loopback_1',
     'PACKET_APRS_COMMENT': 'Radio Gateway',
     'PACKET_APRS_SYMBOL': '/#',
     'PACKET_APRS_BEACON_INTERVAL': 600,
     'PACKET_DIGIPEAT': True,
-    'PACKET_APRS_IS': False,
-    'PACKET_APRS_IS_SERVER': 'noam.aprs2.net',
-    'PACKET_APRS_IS_PASSCODE': '',
     # Dynamic DNS (No-IP compatible)
     # Web Configuration UI
     'ENABLE_WEB_CONFIG': True,
@@ -394,8 +354,6 @@ DEFAULTS = {
     # new tab instead, for apps that refuse to be framed. Blank = no menu.
     'APP_LINKS': '',
     # Cloudflare Tunnel (free public HTTPS access, no port forwarding needed)
-    'SDR_INTERNAL_AUTOSTART': True,    # Auto-start internal SDR (rtl_airband) on gateway startup
-    'SDR_INTERNAL_AUTOSTART_CHANNEL': 1,   # Channel slot to recall on autostart (-1 = use last settings)
     'ENABLE_CLOUDFLARE_TUNNEL': False,
     # Requests through the tunnel get 403 while WEB_CONFIG_PASSWORD is blank,
     # except the link and endpoint-update routes. true restores the old
@@ -497,7 +455,6 @@ DEFAULTS = {
     'MANAGER_MAX_TURNS': 40,
 
     # Advanced
-    'START_CLAUDE_CODE': False,
 }
 
 # Keys that had a web-form field but no default. Each default is the
@@ -518,8 +475,6 @@ DEFAULTS.update({
     'TRANSCRIBE_VAD_HOLD': 1.0,
     'TRANSCRIBE_MIN_DURATION': 0.5,
     'TRANSCRIBE_FORWARD_MUMBLE': True,
-    'LINK_RX_MUTED': False,
-    'LINK_TX_MUTED': False,
     'MUMBLE_VAD_THRESHOLD': -40.0,
     'MONITOR_VAD_THRESHOLD': -40.0,
     'WEB_MONITOR_VOLUME': 1.0,
@@ -616,6 +571,52 @@ _FILE_ONLY_DOCUMENTED = (
 RETIRED = {
     'SDR_PRIORITY': 'no longer read',
     'SUPERVISE_DARKICE': 'no longer read (scripts/install.sh still mentions it)',
+    # Retired 2026-12-27: on the web form, but no code read them.
+    'AUDIO_BITS': 'no longer read: audio is always 16-bit',
+    'BUFFER_MANAGEMENT_VERBOSE': 'no longer read',
+    'HEADLESS_MODE': 'no longer read: the gateway always logs to file + web UI',
+    'START_CLAUDE_CODE': 'no longer read',
+    'NETWORK_TIMEOUT': 'no longer read',
+    'MUMBLE_JITTER_BUFFER': 'no longer read',
+    'MUMBLE_RECONNECT': 'no longer read: Mumble always reconnects',
+    'MAX_MUMBLE_BUFFER_SECONDS': 'no longer read',
+    'ENABLE_VOX': 'VOX was never implemented; VAD and bus auto-PTT do this',
+    'VOX_THRESHOLD': 'VOX was never implemented',
+    'VOX_ATTACK_TIME': 'VOX was never implemented',
+    'VOX_RELEASE_TIME': 'VOX was never implemented',
+    'PTT_ACTIVATION_DELAY': 'no longer read',
+    'PTT_TTS_DELAY': 'no longer read: TTS_PTT_SETTLE_MS and PTT_PREKEY_BUFFER_MS do this',
+    'PTT_ANNOUNCEMENT_DELAY': 'no longer read',
+    'PLAYBACK_ANNOUNCEMENT_FILE': 'no longer read',
+    'ENABLE_STREAM_HEALTH': 'no longer read: the stream supervisor always runs',
+    'STREAM_RESTART_INTERVAL': 'no longer read',
+    'STREAM_RESTART_IDLE_TIME': 'no longer read',
+    'STREAM_FORMAT': 'no longer read: the stream is always MP3',
+    'LINK_RX_MUTED': 'no longer read: mute state is saved per endpoint',
+    'LINK_TX_MUTED': 'no longer read: mute state is saved per endpoint',
+    'PACKET_AGW_PORT': 'no longer read',
+    'PACKET_UDP_RX_PORT': 'no longer read',
+    'PACKET_LOOPBACK_CARD': 'no longer read',
+    'PACKET_APRS_IS': 'APRS-IS was never implemented',
+    'PACKET_APRS_IS_SERVER': 'APRS-IS was never implemented',
+    'PACKET_APRS_IS_PASSCODE': 'APRS-IS was never implemented',
+    'SDR_INTERNAL_AUTOSTART': 'no longer read',
+    'SDR_INTERNAL_AUTOSTART_CHANNEL': 'no longer read',
+    'SDR_MIX_RATIO': 'no longer read (from the old ALSA SDR input)',
+    'SDR_BUFFER_MULTIPLIER': 'no longer read (from the old ALSA SDR input)',
+    'SDR_WATCHDOG_TIMEOUT': 'no longer read (from the old ALSA SDR input)',
+    'SDR_WATCHDOG_MAX_RESTARTS': 'no longer read (from the old ALSA SDR input)',
+    'SDR_WATCHDOG_MODPROBE': 'no longer read (from the old ALSA SDR input)',
+    'SDR2_MIX_RATIO': 'no longer read (from the old ALSA SDR input)',
+    'SDR2_BUFFER_MULTIPLIER': 'no longer read (from the old ALSA SDR input)',
+    'SDR2_WATCHDOG_TIMEOUT': 'no longer read (from the old ALSA SDR input)',
+    'SDR2_WATCHDOG_MAX_RESTARTS': 'no longer read (from the old ALSA SDR input)',
+    'SDR2_WATCHDOG_MODPROBE': 'no longer read (from the old ALSA SDR input)',
+    'D75_PROC_NOISE_GATE_THRESHOLD': 'no longer read: the D75 endpoint does its own processing',
+    'D75_PROC_NOISE_GATE_ATTACK': 'no longer read: the D75 endpoint does its own processing',
+    'D75_PROC_NOISE_GATE_RELEASE': 'no longer read: the D75 endpoint does its own processing',
+    'D75_PROC_HPF_CUTOFF': 'no longer read: the D75 endpoint does its own processing',
+    'D75_PROC_LPF_CUTOFF': 'no longer read: the D75 endpoint does its own processing',
 }
 
 LAYOUT = [
@@ -627,8 +628,7 @@ LAYOUT = [
         'ANNOUNCE_INPUT_THRESHOLD', 'ANNOUNCE_INPUT_VOLUME',
     ]),
     ('audio', 'Audio Format & Buffering', [
-        'AUDIO_RATE', 'AUDIO_CHUNK_SIZE', 'AUDIO_CHANNELS', 'AUDIO_BITS',
-        'MAX_MUMBLE_BUFFER_SECONDS',
+        'AUDIO_RATE', 'AUDIO_CHUNK_SIZE', 'AUDIO_CHANNELS',
     ]),
     ('levels', 'Audio Levels', [
         'INPUT_VOLUME', 'OUTPUT_VOLUME',
@@ -650,9 +650,7 @@ LAYOUT = [
     ('streaming', 'Broadcastify Streaming', [
         'ENABLE_STREAM_OUTPUT', 'STREAM_SERVER', 'STREAM_PORT',
         'STREAM_PASSWORD', 'STREAM_MOUNT', 'STREAM_NAME',
-        'STREAM_DESCRIPTION', 'STREAM_BITRATE', 'STREAM_FORMAT',
-        'ENABLE_STREAM_HEALTH', 'STREAM_RESTART_INTERVAL',
-        'STREAM_RESTART_IDLE_TIME',
+        'STREAM_DESCRIPTION', 'STREAM_BITRATE',
     ]),
     ('ddns', 'Dynamic DNS', [
         'ENABLE_DDNS', 'DDNS_USERNAME', 'DDNS_PASSWORD', 'DDNS_HOSTNAME',
@@ -671,7 +669,7 @@ LAYOUT = [
     ]),
     ('playback', 'System Sounds', [
         'ENABLE_PLAYBACK', 'PLAYBACK_DIRECTORY',
-        'PLAYBACK_ANNOUNCEMENT_FILE', 'PLAYBACK_ANNOUNCEMENT_INTERVAL',
+        'PLAYBACK_ANNOUNCEMENT_INTERVAL',
         'PLAYBACK_VOLUME', 'PLAYBACK_SLOTS', 'BGM_FILES', 'BGM_DUCK_DB', 'BGM_DUCK_ATTACK', 'BGM_DUCK_HOLD',
         'BGM_DUCK_RELEASE', 'BGM_MAX_SECONDS', 'ANNOUNCER_INTERVAL',
         'ENABLE_SOUNDBOARD', 'SOUNDBOARD_CATEGORIES',
@@ -691,8 +689,8 @@ LAYOUT = [
     ('mumble', 'Mumble Server', [
         'MUMBLE_SERVER', 'MUMBLE_PORT', 'MUMBLE_USERNAME', 'MUMBLE_PASSWORD',
         'MUMBLE_CHANNEL', 'MUMBLE_BITRATE', 'MUMBLE_VBR',
-        'MUMBLE_JITTER_BUFFER', 'MUMBLE_LOOP_RATE', 'MUMBLE_STEREO',
-        'MUMBLE_RECONNECT', 'MUMBLE_DEBUG',
+        'MUMBLE_LOOP_RATE', 'MUMBLE_STEREO',
+        'MUMBLE_DEBUG',
         'MUMBLE_VAD_THRESHOLD',
     ]),
     ('mumble-server-1', 'Mumble Server 1', [
@@ -712,14 +710,13 @@ LAYOUT = [
     ('packet', 'Packet Radio (Direwolf TNC)', [
         'ENABLE_PACKET', 'PACKET_CALLSIGN', 'PACKET_SSID', 'PACKET_MODEM',
         'PACKET_REMOTE_TNC', 'PACKET_DIREWOLF_PATH',
-        'PACKET_KISS_PORT', 'PACKET_AGW_PORT',
+        'PACKET_KISS_PORT',
         'PACKET_APRS_COMMENT', 'PACKET_APRS_SYMBOL',
         'PACKET_APRS_BEACON_INTERVAL', 'PACKET_DIGIPEAT',
     ]),
     ('ptt', 'PTT (Push-to-Talk)', [
         'TX_RADIO', 'PTT_METHOD', 'PTT_RELAY_DEVICE', 'PTT_RELAY_BAUD',
-        'PTT_RELEASE_DELAY', 'PTT_ACTIVATION_DELAY',
-        'PTT_TTS_DELAY', 'PTT_ANNOUNCEMENT_DELAY',
+        'PTT_RELEASE_DELAY',
         'LINK_AUTO_PTT_THRESHOLD', 'LINK_AUTO_PTT_HOLD', 'PTT_PREKEY_BUFFER_MS',
         'LINK_JITTER_PREFILL', 'REMOTE_AUDIO_JITTER_PREFILL',
         'TX_TALKBACK', 'PTT_TIMEOUT_SECONDS',
@@ -747,14 +744,11 @@ LAYOUT = [
         'SDR_PROC_ENABLE_LPF', 'SDR_PROC_LPF_CUTOFF',
     ]),
     ('sdr', 'SDR — RSPduo Dual Tuner', [
-        'SDR_INTERNAL_AUTOSTART', 'SDR_INTERNAL_AUTOSTART_CHANNEL',
-        'ENABLE_SDR', 'SDR_DEVICE_NAME', 'SDR_DUCK', 'SDR_MIX_RATIO',
-        'SDR_DISPLAY_GAIN', 'SDR_AUDIO_BOOST', 'SDR_BUFFER_MULTIPLIER',
-        'SDR_WATCHDOG_TIMEOUT', 'SDR_WATCHDOG_MAX_RESTARTS', 'SDR_WATCHDOG_MODPROBE',
+        'ENABLE_SDR', 'SDR_DEVICE_NAME', 'SDR_DUCK',
+        'SDR_DISPLAY_GAIN', 'SDR_AUDIO_BOOST',
         'SDR_MUTE_DEFAULT',
-        'ENABLE_SDR2', 'SDR2_DEVICE_NAME', 'SDR2_DUCK', 'SDR2_MIX_RATIO',
-        'SDR2_DISPLAY_GAIN', 'SDR2_AUDIO_BOOST', 'SDR2_BUFFER_MULTIPLIER',
-        'SDR2_WATCHDOG_TIMEOUT', 'SDR2_WATCHDOG_MAX_RESTARTS', 'SDR2_WATCHDOG_MODPROBE',
+        'ENABLE_SDR2', 'SDR2_DEVICE_NAME', 'SDR2_DUCK',
+        'SDR2_DISPLAY_GAIN', 'SDR2_AUDIO_BOOST',
         'SDR2_MUTE_DEFAULT',
         'SDR_PRIORITY_ORDER', 'SDR_DAILY_RESTART_TIME',
     ]),
@@ -810,10 +804,9 @@ LAYOUT = [
     ]),
     ('d75', 'TH-D75 Control', [
         'ENABLE_D75',
-        'D75_PROC_ENABLE_HPF', 'D75_PROC_HPF_CUTOFF',
-        'D75_PROC_ENABLE_LPF', 'D75_PROC_LPF_CUTOFF',
-        'D75_PROC_ENABLE_NOISE_GATE', 'D75_PROC_NOISE_GATE_THRESHOLD',
-        'D75_PROC_NOISE_GATE_ATTACK', 'D75_PROC_NOISE_GATE_RELEASE',
+        'D75_PROC_ENABLE_HPF',
+        'D75_PROC_ENABLE_LPF',
+        'D75_PROC_ENABLE_NOISE_GATE',
     ]),
     ('gps', 'GPS Receiver', [
         'ENABLE_GPS', 'GPS_PORT', 'GPS_BAUD',
@@ -828,14 +821,10 @@ LAYOUT = [
         'ENABLE_GATEWAY_LINK', 'LINK_PORT', 'LINK_BIND', 'LINK_SECRET', 'LINK_ENROLL_NEW',
         'LINK_AUDIO_DUCK', 'LINK_AUDIO_PRIORITY',
         'LINK_AUDIO_BOOST', 'LINK_AUDIO_DISPLAY_GAIN',
-        'LINK_RX_MUTED', 'LINK_TX_MUTED',
     ]),
     ('vad', 'Voice Activity Detection', [
         'ENABLE_VAD', 'VAD_THRESHOLD', 'VAD_ATTACK', 'VAD_RELEASE',
         'VAD_MIN_DURATION',
-    ]),
-    ('vox', 'VOX', [
-        'ENABLE_VOX', 'VOX_THRESHOLD', 'VOX_ATTACK_TIME', 'VOX_RELEASE_TIME',
     ]),
     ('web', 'Web Configuration', [
         'ENABLE_WEB_CONFIG', 'WEB_CONFIG_PORT', 'WEB_CONFIG_USERNAME', 'WEB_CONFIG_PASSWORD',
@@ -864,9 +853,9 @@ LAYOUT = [
         'SPEAKER_ID_SPLIT_VETO_AT', 'SPEAKER_ID_SPLIT_VETO_MIN_N',
     ]),
     ('advanced', 'Advanced / Diagnostics', [
-        'HEADLESS_MODE', 'START_CLAUDE_CODE', 'LOG_BUFFER_LINES', 'LOG_FILE_DAYS',
+        'LOG_BUFFER_LINES', 'LOG_FILE_DAYS',
         'VERBOSE_LOGGING', 'STATUS_UPDATE_INTERVAL',
-        'NETWORK_TIMEOUT', 'BUFFER_MANAGEMENT_VERBOSE', 'LOOP_RECORD_KBPS',
+        'LOOP_RECORD_KBPS',
     ]),
 ]
 
@@ -874,16 +863,11 @@ NOT_IN_FORM = {
     'SPEAKER_ID_DB_PATH': 'a path to private data; blank default is right for every install',
     # Set in the file only; none of these has ever had a form field.
     'ENABLE_CAT_CONTROL': 'alias of ENABLE_TH9800, kept in sync by Config',
-    'PACKET_APRS_IS_PASSCODE': 'secret',
     'MANAGER_CLAUDE_BIN': 'file only',
     'MANAGER_CLAUDE_MODEL': 'file only',
     'MANAGER_MAX_TURNS': 'file only',
-    'PACKET_APRS_IS': 'file only',
-    'PACKET_APRS_IS_SERVER': 'file only',
-    'PACKET_LOOPBACK_CARD': 'file only',
     'PACKET_PAT_PORT': 'file only',
     'PACKET_RADIO_ENDPOINT': 'file only',
-    'PACKET_UDP_RX_PORT': 'file only',
     'SDR_MODE': 'file only; the SDR page persists its own mode',
     'SUPERVISE_MUMBLE': 'file only',
     'TTS_TARGET_RMS_DB': 'file only',
@@ -958,5 +942,7 @@ def secret_keys():
     whose name contains PASSWORD, SECRET, PASSCODE or TOKEN. A pattern
     rather than a list, because a hand-kept list missed four Mumble/CAT
     passwords, which /config then showed in clear."""
-    return {k for k, v in DEFAULTS.items()
-            if isinstance(v, str) and _SECRET_RE.search(k)}
+    # Retired names too: an old config file may still hold a value for one.
+    return ({k for k, v in DEFAULTS.items()
+             if isinstance(v, str) and _SECRET_RE.search(k)}
+            | {k for k in RETIRED if _SECRET_RE.search(k)})

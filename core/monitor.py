@@ -69,7 +69,7 @@ class _MonitorMixin:
             # dropped session mid-manual-TX means a stuck transmitter. The
             # bus auto-PTT path has a 180s failsafe; this is the manual
             # equivalent. MANUAL_PTT_MAX_SECS=0 disables it.
-            _manual_max = float(getattr(self.config, 'MANUAL_PTT_MAX_SECS', 300))
+            _manual_max = float(self.config.MANUAL_PTT_MAX_SECS)
             if self.ptt_active and self.manual_ptt_mode and _manual_max > 0:
                 if not getattr(self, '_manual_ptt_keyed_at', 0):
                     self._manual_ptt_keyed_at = current_time
@@ -109,7 +109,7 @@ class _MonitorMixin:
             
             # Broadcastify stream health check (every 30s)
             so = getattr(self, 'stream_output', None)
-            if (so and getattr(self.config, 'ENABLE_STREAM_OUTPUT', False) and
+            if (so and self.config.ENABLE_STREAM_OUTPUT and
                     current_time - self._last_stream_health_check > 30):
                 self._last_stream_health_check = current_time
                 # `connected` alone is the handshake, not the stream: during
@@ -214,8 +214,8 @@ class _MonitorMixin:
                     # Stable for 3s — confirm the change
                     self._mumble_client_was_connected = mumble_alive
                     del self._mumble_pending_state
-                    srv = getattr(self.config, 'MUMBLE_SERVER', '?')
-                    port = getattr(self.config, 'MUMBLE_PORT', 64738)
+                    srv = self.config.MUMBLE_SERVER
+                    port = self.config.MUMBLE_PORT
                     if mumble_alive:
                         print(f"\n[Mumble] Connected to {srv}:{port}")
                     else:

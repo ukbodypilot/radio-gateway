@@ -356,7 +356,7 @@ def handle_ws_link(handler, parent):
         return
 
     gw = parent.gateway if parent else None
-    link_port = int(getattr(gw.config, 'LINK_PORT', 9700)) if gw else 9700
+    link_port = int(gw.config.LINK_PORT) if gw else 9700
 
     ws_sock = _ws_handshake(handler, ws_key)
     _client_ip = handler.client_address[0]

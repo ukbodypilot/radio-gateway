@@ -151,14 +151,14 @@ class NetPlayerSource(AudioSource):
     @property
     def _rate(self):
         try:
-            return int(getattr(self.config, 'AUDIO_RATE', 48000) or 48000)
+            return int(self.config.AUDIO_RATE or 48000)
         except (TypeError, ValueError):
             return 48000
 
     @property
     def _channels(self):
         try:
-            return max(1, int(getattr(self.config, 'AUDIO_CHANNELS', 1) or 1))
+            return max(1, int(self.config.AUDIO_CHANNELS or 1))
         except (TypeError, ValueError):
             return 1
 
@@ -178,7 +178,7 @@ class NetPlayerSource(AudioSource):
     def audio_dir(self):
         ps = getattr(self.gateway, 'playback_source', None)
         base = (getattr(ps, 'announcement_directory', None)
-                or getattr(self.config, 'PLAYBACK_DIRECTORY', './audio/'))
+                or self.config.PLAYBACK_DIRECTORY)
         return os.path.join(base, 'net')
 
     def file_path(self, name):

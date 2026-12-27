@@ -4,6 +4,16 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **45 settings that did nothing are retired**: VOX, APRS-IS, the old ALSA SDR knobs (mix ratio, buffer multiplier,
+  watchdog), the PTT/TTS/announcement delays, the stream health and format keys, the D75 gate and filter values (the
+  endpoint does its own processing), `HEADLESS_MODE`, `START_CLAUDE_CODE` and others. They are off the web form; a
+  config file that still sets one loads as before, with one startup line naming the keys that can be deleted.
+- **`SDR2_DUCK` now applies to tuner 2** (both tuners used `SDR_DUCK`), and **`PACKET_DIREWOLF_PATH` is used** to start
+  direwolf (it was always `/usr/bin/direwolf`).
+- **Code reads `cfg.KEY` everywhere** (381 `getattr(config, 'KEY', fallback)` reads converted). 63 of those fallbacks
+  disagreed with the schema, so tests with stub configs ran on other defaults; `tests/_cfg.stub_config()` now builds
+  stubs from the schema. `test_config_schema` fails on a new `getattr` fallback or a key nothing reads.
+
 - **Security: update the claude.ai connector's packages** (`mcp` 1.30, `starlette`, `python-multipart`). Older ones let
   anyone who could reach the public login page use up memory or CPU. Existing installs: `pip install -U "mcp>=1.30,<2"
   "starlette>=1.3.1" "python-multipart>=0.0.31"`, then `systemctl --user restart rg-remote-mcp`.

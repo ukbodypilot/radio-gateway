@@ -428,14 +428,14 @@ class RadioTranscriber:
         # VAD config — threshold is now a probability [0.0–1.0].
         # Legacy dB values (<0) from pre-A2 saves are silently reset.
         _raw_thresh = float(_saved.get('vad_threshold',
-                                       getattr(config, 'TRANSCRIBE_VAD_THRESHOLD', 0.5)))
+                                       config.TRANSCRIBE_VAD_THRESHOLD))
         if _raw_thresh < 0 or _raw_thresh > 1:
             print(f"  [Transcribe] Ignoring legacy vad_threshold={_raw_thresh}; "
                   f"using default 0.5 (threshold is now a probability 0.0-1.0)")
             _raw_thresh = 0.5
         self._vad_threshold = _raw_thresh
-        self._vad_hold_time = float(_saved.get('vad_hold', getattr(config, 'TRANSCRIBE_VAD_HOLD', 1.0)))
-        self._min_duration = float(_saved.get('min_duration', getattr(config, 'TRANSCRIBE_MIN_DURATION', 0.5)))
+        self._vad_hold_time = float(_saved.get('vad_hold', config.TRANSCRIBE_VAD_HOLD))
+        self._min_duration = float(_saved.get('min_duration', config.TRANSCRIBE_MIN_DURATION))
 
         # Per-bus pipeline state. {source_id (=bus id): _StreamState}. Created
         # lazily on first feed() from that bus. Lock guards dict mutation
@@ -496,13 +496,13 @@ class RadioTranscriber:
         self._model_key = _raw_model
 
         # Mode: off / local / remote / pool
-        _saved_mode = _saved.get('mode', str(getattr(config, 'TRANSCRIBE_MODE', 'local') or 'local').lower())
+        _saved_mode = _saved.get('mode', str(config.TRANSCRIBE_MODE or 'local').lower())
         self._mode = _saved_mode if _saved_mode in ('off', 'local', 'remote', 'pool') else 'local'
 
         # Remote worker URLs — comma-separated; TRANSCRIBE_REMOTE_URL for compat
         _saved_urls = _saved.get('remote_urls', '')
-        _cfg_urls = str(getattr(config, 'TRANSCRIBE_REMOTE_URLS', '') or
-                        getattr(config, 'TRANSCRIBE_REMOTE_URL', '') or '').strip()
+        _cfg_urls = str(config.TRANSCRIBE_REMOTE_URLS or
+                        config.TRANSCRIBE_REMOTE_URL or '').strip()
         self._remote_urls = [u.strip() for u in (_saved_urls or _cfg_urls).split(',') if u.strip()]
 
         # Self-registering workers. Every other machine in the fleet dials
@@ -513,8 +513,8 @@ class RadioTranscriber:
         # Config URLs still work and take precedence — a pinned worker is
         # never TTL-expired.
         self._allow_registration = _as_bool(
-            getattr(config, 'TRANSCRIBE_ALLOW_WORKER_REGISTRATION', True), True)
-        self._worker_ttl = float(getattr(config, 'TRANSCRIBE_WORKER_TTL_SECS', 90) or 90)
+            config.TRANSCRIBE_ALLOW_WORKER_REGISTRATION, True)
+        self._worker_ttl = float(config.TRANSCRIBE_WORKER_TTL_SECS or 90)
         # url -> {'name', 'last_seen' (monotonic), 'engine', 'first_seen'}
         self._registered: dict = {}
         # Guards _pool and _registered. Registration arrives on an HTTP
@@ -546,12 +546,12 @@ class RadioTranscriber:
                         if self._pool and isinstance(self._pool[0], LocalInferenceEngine)
                         else 'remote')
 
-        self._sample_rate = int(getattr(config, 'AUDIO_RATE', 48000))
-        self._forward_mumble = _saved.get('forward_mumble', bool(getattr(config, 'TRANSCRIBE_FORWARD_MUMBLE', True)))
+        self._sample_rate = int(config.AUDIO_RATE)
+        self._forward_mumble = _saved.get('forward_mumble', bool(config.TRANSCRIBE_FORWARD_MUMBLE))
         self._keyword_last_sent = {}    # keyword -> monotonic time of last email
         self._audio_boost = float(_saved.get('audio_boost', 100)) / 100.0
-        self._log_results = _saved.get('log_results', bool(getattr(config, 'TRANSCRIBE_LOG_RESULTS', False)))
-        self._alert_keywords = _saved.get('alert_keywords', str(getattr(config, 'TRANSCRIPTION_ALERT_KEYWORDS', '') or ''))
+        self._log_results = _saved.get('log_results', bool(config.TRANSCRIBE_LOG_RESULTS))
+        self._alert_keywords = _saved.get('alert_keywords', str(config.TRANSCRIPTION_ALERT_KEYWORDS or ''))
         # NOTE: denoise moved entirely to the per-bus "D" filter on the
         # routing page. The transcription sink receives whatever audio the
         # bus produces (denoised by the bus's AudioProcessor if D is on),

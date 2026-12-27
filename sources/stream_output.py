@@ -32,7 +32,7 @@ class StreamOutputSource:
         # Broadcastify specifies 16 kbps per scanner, so a dual feed is 32 kbps
         # total — the same per-channel rate as the mono feed, not a step up in
         # quality per channel.
-        self._dual = bool(getattr(config, 'STREAM_DUAL_CHANNEL', True))
+        self._dual = bool(config.STREAM_DUAL_CHANNEL)
         self._channels = 2 if self._dual else 1
         # Keepalive silence must match whatever the encoder expects, so it
         # doubles in dual mode. Getting this wrong desynchronises the channels
@@ -97,7 +97,7 @@ class StreamOutputSource:
         # Measured clear time was under 10s; 15 gives headroom without making
         # ordinary reconnects sluggish. Configurable because a different Icecast
         # host may reap sources on a different schedule.
-        self._mount_wait = float(getattr(config, 'STREAM_MOUNT_WAIT', 15.0))
+        self._mount_wait = float(config.STREAM_MOUNT_WAIT)
         # True when the server may still be holding our previous source
         # connection: set on a detected drop AND on a 403 mount-in-use refusal,
         # cleared by a successful connect.
@@ -132,7 +132,7 @@ class StreamOutputSource:
         # _encoder_write. Must stay well under STREAM_MOUNT_WAIT so a wedged
         # encoder is reaped long before the reconnect delay elapses.
         self._encoder_write_timeout = float(
-            getattr(config, 'STREAM_ENCODER_WRITE_TIMEOUT', 1.0))
+            config.STREAM_ENCODER_WRITE_TIMEOUT)
         # How long a fresh connection gets to push its first byte before we
         # stop calling it a success. The keepalive feeds the encoder every
         # SILENCE_INTERVAL (50 ms) whether or not the radio is busy, so a
@@ -140,11 +140,11 @@ class StreamOutputSource:
         # a second -- 5 s is ~5x that, and a quiet channel is NOT a reason for
         # this to come up empty.
         self._connect_confirm = float(
-            getattr(config, 'STREAM_CONNECT_CONFIRM', 5.0))
+            config.STREAM_CONNECT_CONFIRM)
         # Longest gap between outgoing bytes that still counts as flowing.
         # Compared against the same ~1 s cadence, so this is 15x margin.
         self._flow_stale_after = float(
-            getattr(config, 'STREAM_FLOW_STALE_AFTER', 15.0))
+            config.STREAM_FLOW_STALE_AFTER)
 
         if config.ENABLE_STREAM_OUTPUT:
             self._connect()
@@ -153,16 +153,16 @@ class StreamOutputSource:
         """Connect to Icecast and start the MP3 encoder pipeline."""
         import base64
 
-        server = getattr(self.config, 'STREAM_SERVER', '')
-        port = int(getattr(self.config, 'STREAM_PORT', 8000))
-        mount = getattr(self.config, 'STREAM_MOUNT', '/stream')
-        password = getattr(self.config, 'STREAM_PASSWORD', '')
-        bitrate = int(getattr(self.config, 'STREAM_BITRATE', 16))
-        name = getattr(self.config, 'STREAM_NAME', 'Radio Gateway')
+        server = self.config.STREAM_SERVER
+        port = int(self.config.STREAM_PORT)
+        mount = self.config.STREAM_MOUNT
+        password = self.config.STREAM_PASSWORD
+        bitrate = int(self.config.STREAM_BITRATE)
+        name = self.config.STREAM_NAME
         # ice-description is listed in the Icecast SOURCE spec alongside
         # ice-name/ice-genre/ice-url; we had the config value all along
         # and simply never sent it.
-        description = getattr(self.config, 'STREAM_DESCRIPTION', '') or name
+        description = self.config.STREAM_DESCRIPTION or name
         # Encoder output sample rate. MUST stay below 32 kHz: at 32/44.1/48 kHz
         # the encoder is MPEG-1 Layer III, whose LOWEST Layer III bitrate is
         # 32 kbps, so lame silently clamps anything smaller and -b:a is ignored.
@@ -174,7 +174,7 @@ class StreamOutputSource:
         # 22.05 kHz carries 11 kHz of audio; narrowband FM voice is ~3 kHz, so
         # nothing audible is lost — the old 48 kHz feed was spending half its
         # bitrate on empty spectrum the radio never produced.
-        out_rate = int(getattr(self.config, 'STREAM_SAMPLE_RATE', 22050))
+        out_rate = int(self.config.STREAM_SAMPLE_RATE)
 
         if not server or not password:
             print("  ⚠ Broadcastify: missing server or password")

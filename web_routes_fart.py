@@ -60,7 +60,7 @@ def handle_fart_send(handler, parent):
     try:
         pcm, name = fart_player.random_fart()
         import text_commands
-        vol = getattr(gw.config, 'PLAYBACK_VOLUME', 4.0)
+        vol = gw.config.PLAYBACK_VOLUME
         text_commands.trigger_playback(
             gw,
             lambda pb, _b=pcm: pb.queue_pcm(_b, name="fart:" + name),

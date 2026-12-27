@@ -231,7 +231,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # Mute controls (keyboard toggle)
         self.tx_muted = False  # Mute Mumble → Radio (press 't')
         self.rx_muted = False  # Mute Radio → Mumble (press 'r')
-        self.tx_talkback = getattr(self.config, 'TX_TALKBACK', False)  # TX audio to local outputs
+        self.tx_talkback = self.config.TX_TALKBACK  # TX audio to local outputs
         
         # Manual PTT control (keyboard toggle)
         self.manual_ptt_mode = False  # Manual PTT control (press 'p')
@@ -383,7 +383,8 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # PacketTNC owns direwolf via the ProcessSupervisor. Constructed
         # here so packet_radio.py / web handlers can reach it via gw.packet_tnc.
         from packet_tnc import PacketTNC
-        self.packet_tnc = PacketTNC(self.process_supervisor)
+        self.packet_tnc = PacketTNC(self.process_supervisor,
+                                    direwolf_path=self.config.PACKET_DIREWOLF_PATH or '/usr/bin/direwolf')
 
         self.packet_plugin = None         # PacketRadioPlugin instance
         self.bus_manager = None           # BusManager (created in _setup_routing)
@@ -482,7 +483,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         usrp2_tx = getattr(_usrp2, 'tx_audio_level', 0) if _usrp2 else 0
 
         # PTT method tag
-        _ptt_m = str(getattr(self.config, 'PTT_METHOD', 'aioc')).lower()
+        _ptt_m = str(self.config.PTT_METHOD).lower()
         _ptt_tag = {'aioc': 'AIOC', 'relay': 'Relay', 'software': 'Software'}.get(_ptt_m, _ptt_m)
 
         # Processing flags (per-source)
@@ -537,7 +538,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
                 'left': self.cat_client._volume.get(self.cat_client.LEFT, 25),
                 'right': self.cat_client._volume.get(self.cat_client.RIGHT, 25),
             }
-        elif getattr(self.config, 'ENABLE_CAT_CONTROL', False):
+        elif self.config.ENABLE_CAT_CONTROL:
             cat_state = 'disconnected'
 
         # TH-9800 TX path health. The plugin's own get_status() is reachable
@@ -652,8 +653,8 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             'relay_charger_enabled': bool(self.relay_charger),
             'ms1_state': self.mumble_server_1.state if self.mumble_server_1 else None,
             'ms2_state': self.mumble_server_2.state if self.mumble_server_2 else None,
-            'cat_enabled': bool(self.cat_client) or getattr(self.config, 'ENABLE_CAT_CONTROL', False),
-            'd75_enabled': getattr(self.config, 'ENABLE_D75', False) or bool(_d75_link),
+            'cat_enabled': bool(self.cat_client) or self.config.ENABLE_CAT_CONTROL,
+            'd75_enabled': self.config.ENABLE_D75 or bool(_d75_link),
             'd75_connected': bool(_d75_link),
             'd75_radio_connected': _d75_radio,
             'd75_audio_connected': bool(_d75_link),
@@ -666,7 +667,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             **__import__('kv4p_endpoints').aggregate_status(self),
             'gps_enabled': bool(self.gps_manager),
             'repeater_db_enabled': bool(self.repeater_manager),
-            'adsb_enabled': getattr(self.config, 'ENABLE_ADSB', False),
+            'adsb_enabled': self.config.ENABLE_ADSB,
             'monitor_enabled': bool(self.web_monitor_source),
             'monitor_level': self.web_monitor_source.audio_level if self.web_monitor_source else 0,
             'link_enabled': bool(self.link_server),
@@ -721,7 +722,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
             'tts_backend': getattr(self, '_tts_backend', 'edge'),
             'smart_announce_enabled': bool(self.smart_announce),
             # Broadcastify / Icecast streaming
-            'streaming_enabled': bool(getattr(self.config, 'ENABLE_STREAM_OUTPUT', False)),
+            'streaming_enabled': bool(self.config.ENABLE_STREAM_OUTPUT),
             'stream_connected': bool(getattr(self, 'stream_output', None) and getattr(self.stream_output, 'connected', False)),
             'stream_pipe_ok': bool(getattr(self, 'stream_output', None) and getattr(self.stream_output, 'connected', False)),
             'stream_restarts': getattr(getattr(self, 'stream_output', None), '_reconnect_count', 0),

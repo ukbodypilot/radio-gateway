@@ -19,7 +19,7 @@ class _CertsMixin:
         os.makedirs(cert_dir, exist_ok=True)
 
         if mode == 'letsencrypt':
-            domain = str(getattr(self.config, 'DDNS_HOSTNAME', '') or '').strip()
+            domain = str(self.config.DDNS_HOSTNAME or '').strip()
             if not domain:
                 print(f"  [WebConfig] Let's Encrypt requires DDNS_HOSTNAME to be set")
                 return None, None
@@ -58,9 +58,9 @@ class _CertsMixin:
 
     def _run_certbot(self, domain, cert_dir):
         """Run certbot standalone to obtain/renew a certificate."""
-        email = str(getattr(self.config, 'DDNS_USERNAME', '') or '').strip()
+        email = str(self.config.DDNS_USERNAME or '').strip()
         email_args = ['--email', email, '--no-eff-email'] if email and '@' in email else ['--register-unsafely-without-email']
-        port = int(getattr(self.config, 'WEB_CONFIG_PORT', 8080))
+        port = int(self.config.WEB_CONFIG_PORT)
         cmd = [
             'certbot', 'certonly', '--standalone',
             '--preferred-challenges', 'http',
@@ -137,7 +137,7 @@ class _CertsMixin:
                 time.sleep(12 * 3600)  # 12 hours
                 try:
                     if self._cert_expiring_soon(cert_path, 30):
-                        domain = str(getattr(self.config, 'DDNS_HOSTNAME', '') or '').strip()
+                        domain = str(self.config.DDNS_HOSTNAME or '').strip()
                         cert_dir = os.path.dirname(cert_path)
                         if domain and self._run_certbot(domain, cert_dir):
                             print(f"\n[WebConfig] Certificate renewed — restart gateway to use new cert")

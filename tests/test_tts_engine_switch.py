@@ -7,6 +7,7 @@ import threading
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
 import gateway_setup  # noqa: E402
 import web_routes_automation as wa  # noqa: E402
 
@@ -21,7 +22,7 @@ def check(name, cond, detail=''):
 
 def new_gw(backend='kokoro'):
     gw = types.SimpleNamespace()
-    gw.config = types.SimpleNamespace(TTS_ENGINE=backend, ENABLE_TTS=True)
+    gw.config = stub_config(TTS_ENGINE=backend, ENABLE_TTS=True)
     gw._tts_lock = threading.Lock()
     gw.tts_engine = None
     gw._tts_backend = backend
@@ -176,7 +177,7 @@ if EDGE is None:
     EDGE = gateway_core.RadioGateway.EDGE_TTS_VOICES
     GTTS = gateway_core.RadioGateway.TTS_VOICES
 
-gwv = types.SimpleNamespace(config=types.SimpleNamespace(TTS_DEFAULT_VOICE=1))
+gwv = types.SimpleNamespace(config=stub_config(TTS_DEFAULT_VOICE=1))
 R = text_commands._resolve_voice_index
 
 check("web sends '12' (string) -> 12", R(gwv, '12', EDGE) == 12, str(R(gwv, '12', EDGE)))
@@ -186,7 +187,7 @@ check("None -> configured default", R(gwv, None, EDGE) == 1)
 check("out-of-range -> default", R(gwv, '999', EDGE) == 1, str(R(gwv, '999', EDGE)))
 check("stale kokoro id -> default", R(gwv, 'af_heart', EDGE) == 1)
 check("True is not voice 1", R(gwv, True, EDGE) == 1)
-gbad = types.SimpleNamespace(config=types.SimpleNamespace(TTS_DEFAULT_VOICE='oops'))
+gbad = types.SimpleNamespace(config=stub_config(TTS_DEFAULT_VOICE='oops'))
 check("non-numeric config default survives", R(gbad, None, EDGE) == 1)
 
 # THE regression: distinct selections must map to DISTINCT Microsoft voices.

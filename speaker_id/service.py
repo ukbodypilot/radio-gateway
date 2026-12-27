@@ -73,9 +73,9 @@ class SpeakerID:
         self._split_mod = _split
         self.split = bool(config.SPEAKER_ID_SPLIT)
         self.split_at = float(config.SPEAKER_ID_SPLIT_AT)
-        self.split_veto = bool(getattr(config, 'SPEAKER_ID_SPLIT_VETO', True))
-        self.veto_at = float(getattr(config, 'SPEAKER_ID_SPLIT_VETO_AT', 0.65))
-        self.veto_min_n = int(getattr(config, 'SPEAKER_ID_SPLIT_VETO_MIN_N', 3))
+        self.split_veto = bool(config.SPEAKER_ID_SPLIT_VETO)
+        self.veto_at = float(config.SPEAKER_ID_SPLIT_VETO_AT)
+        self.veto_min_n = int(config.SPEAKER_ID_SPLIT_VETO_MIN_N)
         self._alert_last = {}
         self.quality = {}          # window -> store.quality(), refreshed every 10 min when idle
         self._uls = uls

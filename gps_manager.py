@@ -28,7 +28,7 @@ class GPSManager:
         self._lock = threading.Lock()
 
         # Mode tracking
-        self._mode = 'simulate' if str(getattr(config, 'GPS_PORT', '')).strip() == 'simulate' else 'serial'
+        self._mode = 'simulate' if str(config.GPS_PORT).strip() == 'simulate' else 'serial'
 
         # Status fields
         self.connected = False
@@ -46,9 +46,9 @@ class GPSManager:
         self._gsv_buf = {}     # accumulate multi-sentence GSV
 
     def start(self):
-        if not getattr(self.config, 'ENABLE_GPS', False):
+        if not self.config.ENABLE_GPS:
             return
-        port = str(getattr(self.config, 'GPS_PORT', '/dev/ttyACM0')).strip()
+        port = str(self.config.GPS_PORT).strip()
         if not port:
             print('[GPS] ENABLE_GPS=true but GPS_PORT is empty — not starting')
             return
@@ -65,7 +65,7 @@ class GPSManager:
             self._thread.join(timeout=5)
 
     def get_status(self):
-        port = str(getattr(self.config, 'GPS_PORT', '/dev/ttyACM0'))
+        port = str(self.config.GPS_PORT)
         with self._lock:
             return {
                 'enabled': True,
@@ -112,7 +112,7 @@ class GPSManager:
         self._thread = threading.Thread(target=target, name='GPSManager', daemon=True)
         self._thread.start()
 
-        label = 'simulated' if mode == 'simulate' else str(getattr(self.config, 'GPS_PORT', '/dev/ttyACM0'))
+        label = 'simulated' if mode == 'simulate' else str(self.config.GPS_PORT)
         print(f'  [GPS] Switched to {label}')
         return True, f"Switched to {mode} mode"
 
@@ -137,8 +137,8 @@ class GPSManager:
 
     def _run(self):
         import serial
-        port = str(getattr(self.config, 'GPS_PORT', '/dev/ttyACM0')).strip()
-        baud = int(getattr(self.config, 'GPS_BAUD', 9600))
+        port = str(self.config.GPS_PORT).strip()
+        baud = int(self.config.GPS_BAUD)
 
         while not self._stop.is_set():
             ser = None

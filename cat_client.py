@@ -1000,12 +1000,12 @@ class RadioCATClient:
 
     def setup_radio(self, config):
         """Run full radio setup sequence from config. Prints concise summary."""
-        left_ch = getattr(config, 'CAT_LEFT_CHANNEL', -1)
-        right_ch = getattr(config, 'CAT_RIGHT_CHANNEL', -1)
-        left_vol = getattr(config, 'CAT_LEFT_VOLUME', -1)
-        right_vol = getattr(config, 'CAT_RIGHT_VOLUME', -1)
-        left_pwr = str(getattr(config, 'CAT_LEFT_POWER', '')).strip()
-        right_pwr = str(getattr(config, 'CAT_RIGHT_POWER', '')).strip()
+        left_ch = config.CAT_LEFT_CHANNEL
+        right_ch = config.CAT_RIGHT_CHANNEL
+        left_vol = config.CAT_LEFT_VOLUME
+        right_vol = config.CAT_RIGHT_VOLUME
+        left_pwr = str(config.CAT_LEFT_POWER).strip()
+        right_pwr = str(config.CAT_RIGHT_POWER).strip()
 
         # Set RTS to USB controlled once (no restore — simpler, avoids serial disruption)
         print("  CAT: Setting RTS to USB Controlled...")

@@ -10,6 +10,7 @@ import tempfile
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
 import short_links
 
 FAIL = []
@@ -41,7 +42,7 @@ short_links._shorten = fake_shorten
 
 
 def cfg(on=True, pw='s3cret-pass', apps='Tesla=/tesla/, Family=/family/, LAN=http://10.0.0.1:8480/', proxy=''):
-    return types.SimpleNamespace(TUNNEL_SHORT_LINKS=on, WEB_CONFIG_PASSWORD=pw, APP_LINKS=apps,
+    return stub_config(TUNNEL_SHORT_LINKS=on, WEB_CONFIG_PASSWORD=pw, APP_LINKS=apps,
                                  TUNNEL_SHORT_LINKS_PROXY=proxy)
 
 

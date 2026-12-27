@@ -225,7 +225,7 @@ class BusManager:
             self._pcm_drain_multi += 1
         self._last_pcm_drain_n = len(chunks)  # exposed for trace
         if time.time() - self._pcm_drain_diag > 10.0:
-            if getattr(self.config, 'VERBOSE_LOGGING', False):
+            if self.config.VERBOSE_LOGGING:
                 print(f"  [PCM-DIAG] drains={self._pcm_drain_count} multi={self._pcm_drain_multi} ({self._pcm_drain_multi*100//max(1,self._pcm_drain_count)}% double)")
             self._pcm_drain_count = 0
             self._pcm_drain_multi = 0
@@ -450,7 +450,7 @@ class BusManager:
             # 20 ms frames = 960 samples = 1920 bytes at 48 kHz mono.
             # pymumble requires whole-frame writes; partials get appended
             # to the in-flight last frame and confuse downstream encoding.
-            frame_bytes = int(ef * getattr(gw.config, 'AUDIO_RATE', 48000) * 2)
+            frame_bytes = int(ef * gw.config.AUDIO_RATE * 2)
             buf = getattr(self, '_mumble_drain_buf', b'') + audio
             while len(buf) >= frame_bytes:
                 so.add_sound(buf[:frame_bytes])
@@ -485,9 +485,9 @@ class BusManager:
             sink_gains=dict(getattr(gw, '_sink_gains', {}) or {}),
             link_endpoints=dict(getattr(gw, 'link_endpoints', {}) or {}),
             link_endpoint_settings=dict(getattr(gw, 'link_endpoint_settings', {}) or {}),
-            audio_rate=int(getattr(cfg, 'AUDIO_RATE', 48000)),
-            enable_vad=bool(getattr(cfg, 'ENABLE_VAD', False)),
-            radio_to_echolink=bool(getattr(cfg, 'RADIO_TO_ECHOLINK', False)),
+            audio_rate=int(cfg.AUDIO_RATE),
+            enable_vad=bool(cfg.ENABLE_VAD),
+            radio_to_echolink=bool(cfg.RADIO_TO_ECHOLINK),
             stream_trace=getattr(gw, '_stream_trace', None),
         )
 
@@ -504,7 +504,7 @@ class BusManager:
         True (matches gw.check_vad behavior).
         """
         cfg = self.config
-        if not getattr(cfg, 'ENABLE_VAD', False):
+        if not cfg.ENABLE_VAD:
             return True
         if not audio:
             return False
@@ -576,15 +576,15 @@ class BusManager:
             # tuner that wins, 1.5 for the one it ducks, 1 for both on 'equal').
             if getattr(_sdr, '_tuner1', None):
                 source_map['sdr1'] = (_sdr._tuner1, 10 + getattr(_sdr._tuner1, 'sdr_priority', 1),
-                                      getattr(gw.config, 'SDR_DUCK', True))
+                                      gw.config.SDR_DUCK)
                 _has_tuners = True
             if getattr(_sdr, '_tuner2', None):
                 source_map['sdr2'] = (_sdr._tuner2, 10 + getattr(_sdr._tuner2, 'sdr_priority', 1),
-                                      getattr(gw.config, 'SDR_DUCK', True))
+                                      gw.config.SDR2_DUCK)
                 _has_tuners = True
             # Only register combined 'sdr' if no individual tuners (backward compat)
             if not _has_tuners:
-                source_map['sdr'] = (_sdr, 11, getattr(gw.config, 'SDR_DUCK', True))
+                source_map['sdr'] = (_sdr, 11, gw.config.SDR_DUCK)
         if getattr(gw, 'th9800_plugin', None):
             source_map['aioc'] = (gw.th9800_plugin, 1, False)
         # kv4p has no in-core source any more — each kv4p endpoint registers
@@ -615,16 +615,16 @@ class BusManager:
             source_map['mumble_rx'] = (gw.mumble_source, 0, False)
         if getattr(gw, 'remote_audio_source', None):
             source_map['remote_audio'] = (gw.remote_audio_source,
-                                          int(getattr(gw.config, 'REMOTE_AUDIO_PRIORITY', 2)) + 10,
-                                          getattr(gw.config, 'REMOTE_AUDIO_DUCK', True))
+                                          int(gw.config.REMOTE_AUDIO_PRIORITY) + 10,
+                                          gw.config.REMOTE_AUDIO_DUCK)
         if getattr(gw, 'echolink_source', None):
             source_map['echolink'] = (gw.echolink_source, 2, False)
         # Link endpoints — use pre-computed source_id from registration
         for name, src in gw.link_endpoints.items():
             _sid = getattr(src, 'source_id', None) or _re.sub(r'[^a-z0-9_]', '_', name.lower())
             source_map[_sid] = (src,
-                                int(getattr(gw.config, 'LINK_AUDIO_PRIORITY', 3)) + 10,
-                                getattr(gw.config, 'LINK_AUDIO_DUCK', False))
+                                int(gw.config.LINK_AUDIO_PRIORITY) + 10,
+                                gw.config.LINK_AUDIO_DUCK)
         # External plugins (auto-discovered from plugins/)
         for pid, plugin in getattr(gw, '_external_plugins', {}).items():
             _prio = getattr(plugin, 'priority', 5)
@@ -1408,10 +1408,8 @@ class BusManager:
                                 # hardcoded (10 / 0.5 s); a quiet source could
                                 # never key, and a source with gaps re-keyed
                                 # constantly. Tune via gateway_config.txt.
-                                _ptt_threshold = float(getattr(
-                                    self.config, 'LINK_AUTO_PTT_THRESHOLD', 10))
-                                _ptt_hold_s = float(getattr(
-                                    self.config, 'LINK_AUTO_PTT_HOLD', 0.5))
+                                _ptt_threshold = float(self.config.LINK_AUTO_PTT_THRESHOLD)
+                                _ptt_hold_s = float(self.config.LINK_AUTO_PTT_HOLD)
                                 if _audio_level is not None and _audio_level >= _ptt_threshold:
                                     if not hasattr(self, '_sink_ptt_start'):
                                         self._sink_ptt_start = {}
@@ -1603,7 +1601,7 @@ class BusManager:
         systematic clock drift.  Previous code reset next_tick after each
         iteration, causing period = tick_interval + processing_time.
         """
-        chunk_size = getattr(self.config, 'AUDIO_CHUNK_SIZE', 2400)
+        chunk_size = self.config.AUDIO_CHUNK_SIZE
 
         # ── Thread priority ─────────────────────────────────────────────
         # v2.0 moved ALL mixing, source reads and sink delivery onto this

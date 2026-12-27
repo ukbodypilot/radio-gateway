@@ -58,7 +58,6 @@ TTS_DEFAULT_VOICE = 1
 
 TTS_VOLUME = 1.0                # Volume multiplier (1.0 = normal)
 TTS_SPEED  = 1.0                # Speed multiplier (1.0 = normal; >1.0 faster; requires ffmpeg)
-PTT_TTS_DELAY = 0.5             # PTT pre-key settle time before audio starts
 ```
 
 ---
@@ -298,7 +297,7 @@ Mumble User → !speak → Gateway → Kokoro ONNX synthesis → WAV (24kHz)
 - The dropdown is populated from the live status API — it updates within ~2 seconds of the status poll cycle.
 
 **TTS sounds slow / words cut off**
-- Try reducing `TTS_SPEED` (e.g. `1.0`) or increasing `PTT_TTS_DELAY` (e.g. `0.75`).
+- Try reducing `TTS_SPEED` (e.g. `1.0`) or increasing `TTS_PTT_SETTLE_MS` (e.g. `1000`).
 
 ---
 

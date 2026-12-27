@@ -26,8 +26,6 @@ case "$1" in
         echo "  ./scripts/service.sh start    — start now"
         echo "  ./scripts/service.sh logs     — view logs"
         echo ""
-        echo "IMPORTANT: Set HEADLESS_MODE = true in gateway_config.txt"
-        echo "  for proper headless operation (no console status bar)"
         ;;
     uninstall)
         echo "Uninstalling $SERVICE_NAME service..."

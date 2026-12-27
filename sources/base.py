@@ -10,7 +10,7 @@ def bgm_files(config):
     Module-level because two classes need it: BGMSource plays these, and
     FilePlaybackSource must keep them out of the numbered soundboard slots.
     """
-    raw = str(getattr(config, 'BGM_FILES', '') or '').strip()
+    raw = str(config.BGM_FILES or '').strip()
     names = ([n.strip() for n in raw.replace('\n', ',').split(',') if n.strip()]
              if raw else ['bgm1.mp3', 'bgm2.mp3', 'bgm3.mp3'])
     return list(enumerate(names, 1))

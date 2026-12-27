@@ -121,8 +121,8 @@ class SmartAnnouncementManager:
         try:
             if not self._init_claude_cli():
                 return
-            _sa_start = str(getattr(self.config, 'SMART_ANNOUNCE_START_TIME', '') or '')
-            _sa_end = str(getattr(self.config, 'SMART_ANNOUNCE_END_TIME', '') or '')
+            _sa_start = str(self.config.SMART_ANNOUNCE_START_TIME or '')
+            _sa_end = str(self.config.SMART_ANNOUNCE_END_TIME or '')
             if _sa_start and _sa_end:
                 print(f"  [SmartAnnounce] Time window: {_sa_start}-{_sa_end}")
             else:
@@ -159,8 +159,8 @@ class SmartAnnouncementManager:
         """Check if current time is within the configured start/end window.
         Returns True if no window configured or current time is inside it."""
         import datetime
-        start_str = str(getattr(self.config, 'SMART_ANNOUNCE_START_TIME', '') or '')
-        end_str = str(getattr(self.config, 'SMART_ANNOUNCE_END_TIME', '') or '')
+        start_str = str(self.config.SMART_ANNOUNCE_START_TIME or '')
+        end_str = str(self.config.SMART_ANNOUNCE_END_TIME or '')
         if not start_str or not end_str:
             return True
         try:
@@ -186,16 +186,16 @@ class SmartAnnouncementManager:
                 e['last_run'] = now
         _was_in_window = self._in_time_window()
         if _was_in_window:
-            start_str = str(getattr(self.config, 'SMART_ANNOUNCE_START_TIME', '') or '')
-            end_str = str(getattr(self.config, 'SMART_ANNOUNCE_END_TIME', '') or '')
+            start_str = str(self.config.SMART_ANNOUNCE_START_TIME or '')
+            end_str = str(self.config.SMART_ANNOUNCE_END_TIME or '')
             if start_str and end_str:
                 print(f"[SmartAnnounce] Active — time window {start_str}-{end_str}")
         while not self._stop:
             time.sleep(5)
             _in_window = self._in_time_window()
             if _in_window != _was_in_window:
-                start_str = str(getattr(self.config, 'SMART_ANNOUNCE_START_TIME', '') or '')
-                end_str = str(getattr(self.config, 'SMART_ANNOUNCE_END_TIME', '') or '')
+                start_str = str(self.config.SMART_ANNOUNCE_START_TIME or '')
+                end_str = str(self.config.SMART_ANNOUNCE_END_TIME or '')
                 if _in_window:
                     print(f"\n[SmartAnnounce] Active — time window {start_str}-{end_str} started")
                 else:
@@ -287,12 +287,12 @@ class SmartAnnouncementManager:
             if not top_text:
                 top_text = str(getattr(self.config, f'SMART_ANNOUNCE_{eid}_TOP_TEXT', '') or '').strip()
             if not top_text:
-                top_text = str(getattr(self.config, 'SMART_ANNOUNCE_TOP_TEXT', '') or '').strip()
+                top_text = str(self.config.SMART_ANNOUNCE_TOP_TEXT or '').strip()
             tail_text = str(entry.get('tail_text', '') or '').strip()
             if not tail_text:
                 tail_text = str(getattr(self.config, f'SMART_ANNOUNCE_{eid}_TAIL_TEXT', '') or '').strip()
             if not tail_text:
-                tail_text = str(getattr(self.config, 'SMART_ANNOUNCE_TAIL_TEXT', '') or '').strip()
+                tail_text = str(self.config.SMART_ANNOUNCE_TAIL_TEXT or '').strip()
             if top_text:
                 text = f"{top_text} ... {text}"
             if tail_text:

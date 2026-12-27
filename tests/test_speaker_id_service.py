@@ -16,6 +16,7 @@ import types
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _cfg import stub_config  # noqa: E402
 
 from speaker_id.service import SpeakerID   # noqa: E402
 from speaker_id.store import SpeakerStore  # noqa: E402
@@ -62,7 +63,7 @@ def cfg(**kw):
              SPEAKER_ID_BUSES='', SPEAKER_ID_DB_PATH='', SPEAKER_ID_CALLSIGNS=False,
              SPEAKER_ID_NIGHTLY_TIME='', SPEAKER_ID_CLIP_DAYS=30, SPEAKER_ID_MERGE_AT=0.80, SPEAKER_ID_OFFLOAD='local', SPEAKER_ID_ALERT='', SPEAKER_ID_SPLIT=False, SPEAKER_ID_SPLIT_AT=0.30)
     c.update(kw)
-    return types.SimpleNamespace(**c)
+    return stub_config(**c)
 
 
 _uid = iter(range(1, 10_000))

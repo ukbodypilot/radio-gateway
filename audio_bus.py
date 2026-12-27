@@ -595,17 +595,17 @@ class ListenBus(AudioBus):
 
         # Cross-tier duck state machine
         self.duck_group = DuckGroup(
-            switch_padding_time=getattr(config, 'SWITCH_PADDING_TIME', 1.0),
-            reduck_inhibit_time=getattr(config, 'REDUCK_INHIBIT_TIME', 2.0),
+            switch_padding_time=config.SWITCH_PADDING_TIME,
+            reduck_inhibit_time=config.REDUCK_INHIBIT_TIME,
             blob_gap_hold_time=1.0,
         )
 
         # Config for signal detection
-        self.signal_attack_time = getattr(config, 'SIGNAL_ATTACK_TIME', 2.0)
-        self.signal_release_time = getattr(config, 'SIGNAL_RELEASE_TIME', 3.0)
-        self.signal_threshold_db = getattr(config, 'SDR_SIGNAL_THRESHOLD', -60.0)
-        self.duck_cooldown_time = getattr(config, 'SDR_DUCK_COOLDOWN', 3.0)
-        self.verbose = getattr(config, 'VERBOSE_LOGGING', False)
+        self.signal_attack_time = config.SIGNAL_ATTACK_TIME
+        self.signal_release_time = config.SIGNAL_RELEASE_TIME
+        self.signal_threshold_db = config.SDR_SIGNAL_THRESHOLD
+        self.duck_cooldown_time = config.SDR_DUCK_COOLDOWN
+        self.verbose = config.VERBOSE_LOGGING
 
         # Backward compat
         self.call_count = 0
@@ -942,14 +942,14 @@ class SoloBus(AudioBus):
         self._extra_tx_radios = []
         self._ptt_active = False
         self._ptt_hold_until = 0.0
-        self._ptt_release_delay = float(getattr(config, 'PTT_RELEASE_DELAY', 1.0))
+        self._ptt_release_delay = float(config.PTT_RELEASE_DELAY)
         # Level (0-100) at which TX audio keys the radio on its own, for
         # sources that never assert the PTT flag. Defaults to the link
         # endpoints' existing threshold so both sink kinds behave alike; 0
         # disables and restores flag-only keying. See Phase 2 in tick().
         self._auto_ptt_level = float(getattr(
             config, 'AUTO_PTT_THRESHOLD',
-            getattr(config, 'LINK_AUTO_PTT_THRESHOLD', 10)))
+            config.LINK_AUTO_PTT_THRESHOLD))
         self.call_count = 0
         # Serialised off-tick PTT for every TX radio on this bus (primary +
         # extras), applied strictly in request order. See _PttWorker.
@@ -961,8 +961,8 @@ class SoloBus(AudioBus):
         )
         # TX audio produced while the key is still being applied.
         self._prekey = _PreKeyBuffer(
-            max_ms=float(getattr(config, 'PTT_PREKEY_BUFFER_MS', 500)),
-            rate=int(getattr(config, 'AUDIO_RATE', 48000)),
+            max_ms=float(config.PTT_PREKEY_BUFFER_MS),
+            rate=int(config.AUDIO_RATE),
         )
 
     def set_radio(self, radio_plugin, routing_id=None):
@@ -1187,16 +1187,16 @@ class DuplexRepeaterBus(AudioBus):
         self._b_ptt_active = False
         self._a_ptt_hold_until = 0.0
         self._b_ptt_hold_until = 0.0
-        self._ptt_hold_time = float(getattr(config, 'REPEATER_PTT_HOLD', 1.0))
-        self._signal_threshold = float(getattr(config, 'SDR_SIGNAL_THRESHOLD', -60.0))
+        self._ptt_hold_time = float(config.REPEATER_PTT_HOLD)
+        self._signal_threshold = float(config.SDR_SIGNAL_THRESHOLD)
         self.call_count = 0
         # Per-side off-tick PTT. Keying inline used to stall every bus on
         # the gateway for the 150-600 ms a CAT/HID key takes; each side also
         # needs its own worker so a slow radio on one side can't delay the
         # other. Cross-linked audio waits in _prekey_* until its side's key
         # actually lands (see _PreKeyBuffer).
-        _rate = int(getattr(config, 'AUDIO_RATE', 48000))
-        _prekey_ms = float(getattr(config, 'PTT_PREKEY_BUFFER_MS', 500))
+        _rate = int(config.AUDIO_RATE)
+        _prekey_ms = float(config.PTT_PREKEY_BUFFER_MS)
         self._ptt_a = _PttWorker(f"{name}:A", lambda: [self._side_a])
         self._ptt_b = _PttWorker(f"{name}:B", lambda: [self._side_b])
         self._prekey_a = _PreKeyBuffer(max_ms=_prekey_ms, rate=_rate)
@@ -1366,13 +1366,13 @@ class SimplexRepeaterBus(AudioBus):
         self._side_a = None
         self._side_b = None
         self._state = self.IDLE
-        self._signal_threshold = float(getattr(config, 'SDR_SIGNAL_THRESHOLD', -60.0))
-        self._tail_time = float(getattr(config, 'SIMPLEX_TAIL_TIME', 1.0))
+        self._signal_threshold = float(config.SDR_SIGNAL_THRESHOLD)
+        self._tail_time = float(config.SIMPLEX_TAIL_TIME)
         self._tail_expire = 0.0
         self._buffer = []           # list of PCM chunks
         self._buffer_pos = 0        # playback position in buffer
         self._key_deadline = 0.0
-        self._max_buffer_secs = float(getattr(config, 'SIMPLEX_MAX_BUFFER', 30.0))
+        self._max_buffer_secs = float(config.SIMPLEX_MAX_BUFFER)
         self._max_buffer_chunks = 0  # set in first tick
         self._ptt_active_a = False
         self._ptt_active_b = False

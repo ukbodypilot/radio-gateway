@@ -47,7 +47,7 @@ def _resolve_voice_index(gw, voice, table):
         n = int(voice.strip())
     if n is None or n not in table:
         try:
-            n = int(getattr(gw.config, 'TTS_DEFAULT_VOICE', 1))
+            n = int(gw.config.TTS_DEFAULT_VOICE)
         except (TypeError, ValueError):
             n = 1
     return n if n in table else 1
@@ -90,7 +90,7 @@ def speak_text(gw, text, voice=None):
 
         if _backend == 'kokoro':
             # Kokoro ONNX — offline, high quality
-            voice_id = voice if isinstance(voice, str) else str(getattr(gw.config, 'KOKORO_DEFAULT_VOICE', 'af_heart'))
+            voice_id = voice if isinstance(voice, str) else str(gw.config.KOKORO_DEFAULT_VOICE)
             lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es', 'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
             lang = lang_map.get(voice_id[0], 'en-us') if voice_id else 'en-us'
             if gw.config.VERBOSE_LOGGING:
@@ -162,7 +162,7 @@ def speak_text(gw, text, voice=None):
                 return False
 
         # Apply speed adjustment if configured
-        tts_speed = float(getattr(gw.config, 'TTS_SPEED', 1.0))
+        tts_speed = float(gw.config.TTS_SPEED)
         if tts_speed != 1.0 and 0.5 <= tts_speed <= 3.0:
             try:
                 import subprocess as sp
@@ -256,7 +256,7 @@ def speak_text(gw, text, voice=None):
                 print(f"[TTS] Boosting volume from {original_volume}x to {gw.config.TTS_VOLUME}x for TTS playback")
                 print(f"[TTS] Volume will auto-reset to 1.0x when TTS finishes")
 
-            _target_rms = getattr(gw.config, 'TTS_TARGET_RMS_DB', None)
+            _target_rms = gw.config.TTS_TARGET_RMS_DB
             result = gw.playback_source.queue_file(temp_path, target_rms_db=_target_rms)
 
             if gw.config.VERBOSE_LOGGING:
@@ -272,7 +272,7 @@ def speak_text(gw, text, voice=None):
             _ps = gw.playback_source
             if not _ps.current_file and len(_ps.playlist) == 1:
                 import time as _time
-                _settle = float(getattr(gw.config, 'TTS_PTT_SETTLE_MS', 750)) / 1000.0
+                _settle = float(gw.config.TTS_PTT_SETTLE_MS) / 1000.0
                 gw._announcement_ptt_delay_until = _time.time() + _settle
                 gw.announcement_delay_active = True
                 if gw.config.VERBOSE_LOGGING:
@@ -793,7 +793,7 @@ def handle_key(gw, char):
     elif char == 'e':
         gw.config.ENABLE_ECHO_CANCELLATION = not gw.config.ENABLE_ECHO_CANCELLATION
     elif char == 'p':
-        if gw.aioc_device or str(getattr(gw.config, 'PTT_METHOD', 'aioc')).lower() != 'aioc':
+        if gw.aioc_device or str(gw.config.PTT_METHOD).lower() != 'aioc':
             gw.manual_ptt_mode = not gw.manual_ptt_mode
             gw._pending_ptt_state = gw.manual_ptt_mode
             gw._trace_events.append((time.monotonic(), 'ptt', 'on' if gw.manual_ptt_mode else 'off'))
@@ -847,7 +847,7 @@ def handle_key(gw, char):
         if gw.playback_source and char in gw.playback_source.file_status:
             stored_path = gw.playback_source.file_status[char]['path']
             if stored_path:
-                _vol = getattr(gw.config, 'PLAYBACK_VOLUME', 4.0)
+                _vol = gw.config.PLAYBACK_VOLUME
                 trigger_playback(
                     gw,
                     lambda pb, _p=stored_path: pb.queue_file(_p),

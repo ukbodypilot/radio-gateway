@@ -92,7 +92,7 @@ class _ModeMixin:
             self._advance(step=STEP_START_LOCAL_TNC)
             gw_tnc.start(callsign=self._callsign, ssid=self._ssid,
                          modem=self._modem_rate, kiss_port=self._kiss_port,
-                         ptt_channel=int(getattr(self._config, 'AIOC_PTT_CHANNEL', 3)))
+                         ptt_channel=int(self._config.AIOC_PTT_CHANNEL))
         # Async startup steps. Threads update the state machine when they
         # succeed or fail — the connect loop calls _on_kiss_connected /
         # _on_kiss_failed; _delayed_pat_start calls _reach_steady or _fail.

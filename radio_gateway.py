@@ -63,6 +63,7 @@ class Config:
             print(f"WARNING: Config file '{self.config_file}' not found, using defaults")
             return
 
+        retired_seen = []
         try:
             in_plugin_section = False
             with open(self.config_file, 'r') as f:
@@ -83,6 +84,8 @@ class Config:
                     # Skip if value is empty after stripping comments
                     if not value:
                         continue
+                    if key in config_schema.RETIRED:
+                        retired_seen.append(key)
                     try:
                         setattr(self, key, config_schema.coerce(key, value))
                     except ValueError:
@@ -93,15 +96,20 @@ class Config:
                               f"keeping {self._defaults[key]!r}")
 
             print(f"✓ Configuration loaded from '{self.config_file}'")
+            if retired_seen:
+                # Harmless: nothing reads these. Say so once, so a setting
+                # that looks live on paper isn't trusted to do anything.
+                print(f"  Note: {len(retired_seen)} setting(s) in the config file are no longer "
+                      f"read and can be deleted: {', '.join(sorted(set(retired_seen)))}")
 
         except Exception as e:
             print(f"WARNING: Error loading config file: {e}")
             print("Using default values")
 
         # Sync ENABLE_TH9800 / ENABLE_CAT_CONTROL aliases (either one enables TH-9800)
-        if getattr(self, 'ENABLE_TH9800', False) and not getattr(self, 'ENABLE_CAT_CONTROL', False):
+        if self.ENABLE_TH9800 and not self.ENABLE_CAT_CONTROL:
             self.ENABLE_CAT_CONTROL = True
-        elif getattr(self, 'ENABLE_CAT_CONTROL', False) and not getattr(self, 'ENABLE_TH9800', False):
+        elif self.ENABLE_CAT_CONTROL and not self.ENABLE_TH9800:
             self.ENABLE_TH9800 = True
 
 from gateway_core import RadioGateway
@@ -187,7 +195,7 @@ def _pre_flight(config):
 
     # 2. Start TH-9800 CAT service
     print(f"[{time.strftime('%H:%M:%S')}] [2/4] Checking TH-9800 CAT control...")
-    if getattr(config, 'ENABLE_TH9800', False) or getattr(config, 'ENABLE_CAT_CONTROL', False):
+    if config.ENABLE_TH9800 or config.ENABLE_CAT_CONTROL:
         try:
             result = _run(['systemctl', 'is-active', '--quiet', 'th9800-cat.service'])
             if result.returncode == 0:
@@ -195,7 +203,7 @@ def _pre_flight(config):
             else:
                 _sudo(['systemctl', 'start', 'th9800-cat.service'])
             # Wait for TCP port
-            cat_port = int(getattr(config, 'CAT_PORT', 9800))
+            cat_port = int(config.CAT_PORT)
             for _ in range(20):
                 try:
                     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -257,7 +265,7 @@ def _pre_flight(config):
 def _cleanup_services(config):
     """Post-shutdown cleanup — stop services started by pre-flight."""
     try:
-        if getattr(config, 'ENABLE_TH9800', False) or getattr(config, 'ENABLE_CAT_CONTROL', False):
+        if config.ENABLE_TH9800 or config.ENABLE_CAT_CONTROL:
             # --no-block: that unit is ordered Before= ours, so when systemd is
             # stopping us its stop job waits for us to exit. Waiting for it in
             # turn hung every restart until TimeoutStopSec killed the gateway.

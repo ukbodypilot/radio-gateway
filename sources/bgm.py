@@ -52,7 +52,7 @@ class BGMSource(AudioSource):
     def _max_secs(self):
         """Seconds a bed may run before stopping itself. 0 disables the cap."""
         try:
-            return max(0.0, float(getattr(self.config, 'BGM_MAX_SECONDS', 120.0)))
+            return max(0.0, float(self.config.BGM_MAX_SECONDS))
         except (TypeError, ValueError):
             return 120.0
 
@@ -60,7 +60,7 @@ class BGMSource(AudioSource):
     def duck_level(self):
         """Linear gain used instead of muting when ducked (0.0-1.0)."""
         try:
-            db = float(getattr(self.config, 'BGM_DUCK_DB', -12.0))
+            db = float(self.config.BGM_DUCK_DB)
         except (TypeError, ValueError):
             db = -12.0
         return max(0.0, min(1.0, 10.0 ** (db / 20.0)))
@@ -99,7 +99,7 @@ class BGMSource(AudioSource):
         coefficient. Ramped per sample by the caller — stepping the gain once
         per chunk is audible as zipper noise on sustained music.
         """
-        chunk_secs = frames / float(getattr(self.config, 'AUDIO_RATE', 48000) or 48000)
+        chunk_secs = frames / float(self.config.AUDIO_RATE or 48000)
         self._audio_secs += chunk_secs
         target = self._duck_target()
         start = self._duck_gain
@@ -117,7 +117,7 @@ class BGMSource(AudioSource):
     def _audio_dir(self):
         ps = getattr(self.gateway, 'playback_source', None)
         return (getattr(ps, 'announcement_directory', None)
-                or getattr(self.config, 'PLAYBACK_DIRECTORY', './audio/'))
+                or self.config.PLAYBACK_DIRECTORY)
 
     def bgm_state(self):
         """Per-bed availability and which is playing, for the UI."""
@@ -210,7 +210,7 @@ class BGMSource(AudioSource):
         return self._pcm is not None
 
     def get_audio(self, chunk_size):
-        want = chunk_size * getattr(self.config, 'AUDIO_CHANNELS', 1) * 2
+        want = chunk_size * self.config.AUDIO_CHANNELS * 2
         with self._lock:
             pcm = self._pcm
             if not pcm:
@@ -311,7 +311,7 @@ class AnnouncerSource(AudioSource):
     @property
     def interval(self):
         try:
-            v = float(getattr(self.config, 'ANNOUNCER_INTERVAL', 10.0))
+            v = float(self.config.ANNOUNCER_INTERVAL)
         except (TypeError, ValueError):
             v = 10.0
         return max(2.0, v)
@@ -320,7 +320,7 @@ class AnnouncerSource(AudioSource):
         return self._pos is not None
 
     def get_audio(self, chunk_size):
-        want = chunk_size * getattr(self.config, 'AUDIO_CHANNELS', 1) * 2
+        want = chunk_size * self.config.AUDIO_CHANNELS * 2
         now = time.monotonic()
         with self._lock:
             if not self._enabled or not self._pcm:

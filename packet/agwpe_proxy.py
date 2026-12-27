@@ -126,7 +126,7 @@ class _AGWPEProxyMixin:
         # Per-frame trace is off by default — Pat sessions send hundreds of
         # small frames and the trace floods the log. Set
         # PACKET_AGWPE_TRACE = True in gateway_config.txt to enable.
-        _trace = bool(getattr(self._config, 'PACKET_AGWPE_TRACE', False)) if self._config else False
+        _trace = bool(self._config.PACKET_AGWPE_TRACE) if self._config else False
 
         def _fwd(src, dst, label):
             _bytes = 0
@@ -191,7 +191,7 @@ class _AGWPEProxyMixin:
         # in gateway_config.txt to skip — the state machine in
         # packet/state.py now surfaces transition failures explicitly,
         # so disabling this workaround no longer means silent breakage.
-        disable_forced = bool(getattr(self._config, 'PACKET_DISABLE_FORCED_RESTART', False)) if self._config else False
+        disable_forced = bool(self._config.PACKET_DISABLE_FORCED_RESTART) if self._config else False
         if self._mode in ('winlink', 'bbs') and not disable_forced:
             if _active_now > 1:
                 print("  [Packet] AGWPE proxy: new session active — skipping restart")
