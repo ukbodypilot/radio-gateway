@@ -267,7 +267,7 @@ function renderDisplays(s) {
     var st = d.endpoint_status || {}, p = st.panel || {};
     var n = esc(d.name);
     function row(label, value) {
-      return '<span class="st-item"><span class="st-label">'+label+'</span><span class="st-val white">'+esc(String(value))+'</span></span>';
+      return stItem(label, stVal(esc(String(value)), 'white'));
     }
     var doing = !p.running ? 'not running' : p.listening ? 'playing ' + p.listening.toUpperCase() : 'idle';
     var items = row('Panel', doing);

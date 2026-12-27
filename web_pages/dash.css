@@ -114,6 +114,10 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 .ep-card > .ep-head { margin:0 calc(-1 * var(--s-3)) var(--s-3); padding:var(--s-2) var(--s-3);
             background:var(--t-panel-hi); border-bottom:1px solid var(--t-border-hi); }
 .ep-card .ep-name { font-size:var(--f-md); }
+.ep-card .st-row { grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); }
+.ep-card .st-long { grid-column:span 2; white-space:normal; }
+.ep-card .st-long .st-val { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:600px) { .ep-card .st-long { grid-column:1 / -1; } }
 .ep-card.offline { border-color:color-mix(in srgb, var(--t-err) 55%, var(--t-border-hi)); }
 .ep-tags { display:flex; gap:var(--s-1); align-items:center; }
 

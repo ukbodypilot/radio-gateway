@@ -349,7 +349,9 @@ function stVal(text, cls) {
   return '<span class="st-val' + (cls ? ' ' + cls : '') + '">' + text + '</span>';
 }
 function stItem(label, valueHtml) {
-  return '<div class="st-item"><span class="st-label">' + label + '</span>'
+  // Too long for one column: marked, so a page's grid can give it more room.
+  var long = valueHtml.replace(/<[^>]*>/g, '').replace(/&[^;]+;/g, 'x').length > 14;
+  return '<div class="st-item' + (long ? ' st-long' : '') + '"><span class="st-label">' + label + '</span>'
        + valueHtml + '</div>';
 }
 function stRow(items, extraCls) {
