@@ -259,9 +259,6 @@ function buildPanel(instance, label, sublabel) {
             <span class="kv-label">CTCSS RX</span>
             <select class="kv-ctcss-rx kv-select">${_ctcssOpts()}</select>
           </div>
-          <div class="kv-ctrl" style="grid-column:1/-1">
-            <button class="rb rb-sm" data-set="ctcss-pair">Set CTCSS pair</button>
-          </div>
         </div>
       </div><!-- /kv-body -->
     </div><!-- /panel -->
@@ -327,11 +324,7 @@ Kv4pCtrl.prototype._setupHandlers = function() {
   this.root.querySelectorAll('[data-set]').forEach(function(btn) {
     btn.addEventListener('click', function() {
       var kind = btn.dataset.set;
-      if (kind === 'ctcss-pair') {
-        var tx = self._q('.kv-ctcss-tx').value;
-        var rx = self._q('.kv-ctcss-rx').value;
-        self.cmd('ctcss', tx + ' ' + rx);
-      } else if (btn.dataset.from) {
+      if (btn.dataset.from) {
         var input = self._q(btn.dataset.from);
         self.cmd(kind, input ? input.value : '');
       }
@@ -362,6 +355,13 @@ Kv4pCtrl.prototype._setupHandlers = function() {
   });
   this._q('.kv-bw').addEventListener('change', function() {
     self._editLock(3000); self.cmd('bandwidth', this.value);
+  });
+  // The radio takes both tones at once, so a change to either sends the pair.
+  ['.kv-ctcss-tx', '.kv-ctcss-rx'].forEach(function(sel) {
+    self._q(sel).addEventListener('change', function() {
+      self._editLock(3000);
+      self.cmd('ctcss', self._q('.kv-ctcss-tx').value + ' ' + self._q('.kv-ctcss-rx').value);
+    });
   });
 };
 

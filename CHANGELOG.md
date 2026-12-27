@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **KV4P tones are sent when you pick them**, like power and bandwidth. They needed a separate "Set CTCSS pair" press,
+  and the menu went back to None if that came more than 5 seconds later.
 - **Security: APRS, Winlink and endpoint names are escaped on the web pages.** The packet page put APRS calls,
   paths and comments, Winlink subjects and gateway directory fields into the page raw, so a beacon with HTML in its
   comment ran script in the logged-in dashboard. Endpoint names were raw in the shell's meter strip and inside the
