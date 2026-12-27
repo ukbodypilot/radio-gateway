@@ -26,7 +26,10 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from audio_util import AudioProcessor, pcm_level  # noqa: E402
-from gateway_link import EndpointPlugin                    # noqa: E402
+try:
+    from gateway_link import EndpointPlugin                # noqa: E402
+except ImportError:          # an older gateway_link.py (a stray copy in tools/, a partial update)
+    from gateway_link import RadioPlugin as EndpointPlugin  # noqa: E402
 
 
 _FREQ_RANGES = {

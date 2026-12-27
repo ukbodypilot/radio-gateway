@@ -27,10 +27,10 @@ import sys
 
 # Import usrp.py the way the loader does (plugins.usrp), so there is one
 # copy of the module. Run on its own from plugins/, fall back to the path.
+_here = os.path.dirname(os.path.abspath(__file__))    # setup() needs it too
 try:
     from plugins.usrp import UsrpPlugin
 except ImportError:
-    _here = os.path.dirname(os.path.abspath(__file__))
     if _here not in sys.path:
         sys.path.insert(0, _here)
     from usrp import UsrpPlugin  # noqa: E402
