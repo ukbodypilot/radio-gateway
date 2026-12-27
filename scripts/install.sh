@@ -1028,13 +1028,24 @@ if [ "$DISTRO" = "arch" ]; then
             fi
         fi
 
-        if pacman -Q soapysdrplay3-git 2>/dev/null | grep -q soapysdrplay3; then
-            echo "  ✓ SoapySDRPlay3 plugin already installed"
+        # SoapySDRPlay3 in USB bulk mode, see tools/soapysdrplay3/README.md: the
+        # stock build lost samples and got choppy after a few hours. An installed
+        # stock build is replaced. The AUR package is only the fallback.
+        _SOAPY_BUILD="$GATEWAY_DIR/tools/soapysdrplay3/build.sh"
+        if "$_SOAPY_BUILD" --check; then
+            echo "  ✓ SoapySDRPlay3 plugin (USB bulk mode) already installed"
+        elif echo "  Building SoapySDRPlay3 plugin (USB bulk mode)..." \
+            && sudo -u "$AUR_USER" "$_SOAPY_BUILD" >/tmp/soapysdrplay3_build.log 2>&1 \
+            && "$_SOAPY_BUILD" --check; then
+            echo "  ✓ SoapySDRPlay3 (USB bulk mode) installed; restart the SDR to use it"
+        elif pacman -Q soapysdrplay3-git 2>/dev/null | grep -q soapysdrplay3; then
+            echo "  ⚠ Bulk-mode build failed (/tmp/soapysdrplay3_build.log) — keeping the installed SoapySDRPlay3"
         else
             # Upstream CMakeLists.txt declares cmake_minimum_required < 3.5,
             # which CMake 4.x rejects. Patch the PKGBUILD to inject
             # -DCMAKE_POLICY_VERSION_MINIMUM=3.5 before invoking makepkg.
-            echo "  Installing SoapySDRPlay3 plugin from AUR (with CMake 4.x compat patch)..."
+            echo "  ⚠ Bulk-mode build failed (/tmp/soapysdrplay3_build.log)"
+            echo "  Installing the stock SoapySDRPlay3 plugin from AUR instead (with CMake 4.x compat patch)..."
             _SOAPY_PKG=$(mktemp -d)
             sudo chown "$AUR_USER:$AUR_USER" "$_SOAPY_PKG"
             if sudo -u "$AUR_USER" bash -c "cd '$_SOAPY_PKG' && $AUR_HELPER -G soapysdrplay3-git" 2>/dev/null \
