@@ -100,8 +100,7 @@ def _condition_matches(value: float, cond: str) -> bool:
 
 def _query_prometheus(prom_url: str, query: str, timeout: float = 5.0):
     """Return the raw result list from a Prometheus instant query, or []."""
-    body = json.dumps({'query': query}).encode()
-    # Prom expects form-encoded, not JSON; build a GET with urlencoded.
+    # Prometheus takes the query urlencoded on a GET.
     import urllib.parse
     url = f"{prom_url.rstrip('/')}/api/v1/query?{urllib.parse.urlencode({'query': query})}"
     try:

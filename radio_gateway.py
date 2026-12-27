@@ -139,8 +139,6 @@ def _pre_flight(config):
     """
     import glob
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-
     def _run(cmd, **kw):
         return subprocess.run(cmd, capture_output=True, text=True, timeout=10, **kw)
 

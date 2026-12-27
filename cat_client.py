@@ -932,12 +932,12 @@ class RadioCATClient:
         # Nudge: set volume slightly off-target to force the radio to
         # actually process a volume change (avoids stale/assumed values)
         nudge = target_level + 1 if target_level < 100 else target_level - 1
-        resp = self._send_cmd(f"!vol {vfo_letter} {nudge}")
+        self._send_cmd(f"!vol {vfo_letter} {nudge}")
         self._logmsg(f"    Volume nudge: {nudge}", console=False)
         time.sleep(0.1)
 
         # Now set the real target
-        resp = self._send_cmd(f"!vol {vfo_letter} {target_level}")
+        self._send_cmd(f"!vol {vfo_letter} {target_level}")
         self._logmsg(f"    Volume set to {target_level}%")
         time.sleep(0.05)
 

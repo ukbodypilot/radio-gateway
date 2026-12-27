@@ -148,7 +148,7 @@ class _MonitorMixin:
                     # Initial connection failed at startup (e.g. DNS was down) — keep retrying
                     print("  [Broadcastify] Retrying initial connection...")
                     so._reconnecting = True
-                    def _retry_initial():
+                    def _retry_initial(so=so):
                         try:
                             so._connect()
                             if so.connected:

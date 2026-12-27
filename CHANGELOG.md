@@ -4,6 +4,14 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Endpoint heartbeat after a reconnect**: the heartbeat thread now holds its own connection's stop flag. It looked the
+  flag up by name, so one still busy in a slow send when the link reconnected picked up the new connection's flag and
+  kept running beside the new heartbeat.
+- **Tests**: a boot smoke test starts the whole gateway with every radio off and checks that it serves its pages and
+  stops; every plugin, in the gateway and on the endpoints, is loaded and its `setup()` run, also beside an older
+  `gateway_link.py`. The two start-up faults of 2026-12-27 fail it.
+- **Lint**: Python 3.11 syntax for the whole repo (the endpoints are on Debian 12), unused variables and the bugbear
+  checks are errors; except/pass and very long functions are held at today's count by `tests/test_lint_ratchet.py`.
 - **Endpoints page: one card per device**, with a raised title bar and a gap between cards; an offline endpoint's card
   has a red edge. Displays and workers look the same.
 - **KV4P tones are sent when you pick them**, like power and bandwidth. They needed a separate "Set CTCSS pair" press,

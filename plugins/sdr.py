@@ -897,7 +897,6 @@ class SDRPlugin:
             if stripped.startswith('|<-') and _current_sink in _sdr_sinks:
                 source_ref = stripped[4:].strip()  # "source_name:output_port"
                 source_name = source_ref.split(':')[0]
-                source_port = source_ref.split(':')[1] if ':' in source_ref else ''
                 if source_name not in _allowed_sources:
                     _bad_links.append((source_ref, f"{_current_sink}:{_current_port}"))
 
@@ -2007,7 +2006,7 @@ class SDRPlugin:
 
         if new_mode == 'single':
             self._tuner1 = _TunerCapture('SDR-Ch1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
-            capture_ok = self._tuner1.setup()
+            self._tuner1.setup()
             if len(self._single_channels) >= 2:
                 sdr2_device = config.SDR2_DEVICE_NAME
                 sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
@@ -2019,7 +2018,7 @@ class SDRPlugin:
             sdr2_device = config.SDR2_DEVICE_NAME
             sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
             self._tuner1 = _TunerCapture('SDR1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
-            capture_ok = self._tuner1.setup()
+            self._tuner1.setup()
             if config.ENABLE_SDR2:
                 self._tuner2 = _TunerCapture('SDR2', config, sink2, self._processor2, filter_spec=lambda: self._voice_filter_spec(2))
                 self._tuner2.setup()

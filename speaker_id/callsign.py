@@ -161,7 +161,7 @@ def extract(text, valid):
         at_end = i1 >= len(toks) - 3
         at_start = i0 <= 1
 
-        def nearest(words, span):
+        def nearest(words, span, i0=i0):
             for d in range(1, span + 1):
                 if i0 - d >= 0 and low[i0 - d] in words:
                     return d

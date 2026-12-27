@@ -1018,11 +1018,7 @@ class CIVController:
     def _ch_to_bcd(ch: int) -> bytes:
         """Encode memory channel 1..99 (or larger banks) as 2-byte BCD."""
         ch = max(0, min(999, int(ch)))
-        hi = ch // 100
-        rest = ch % 100
-        b1 = ((hi & 0x0F) << 4) | ((rest // 10) & 0x0F)
-        b2 = ((rest % 10) & 0x0F)
-        # Actually IC-7100 uses straight 2-byte BCD: high nybbles + low.
+        # IC-7100 uses straight 2-byte BCD: high nybbles + low.
         # ch 23  -> 0x00 0x23 ; ch 99 -> 0x00 0x99 ; ch 100 -> 0x01 0x00.
         hi_b = (ch // 100) & 0xFF
         lo = ch % 100

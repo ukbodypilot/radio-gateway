@@ -108,7 +108,6 @@ def legacy_trigger(self):
             return
         self._reconnecting = True
         self._reconnect_count += 1
-        count = self._reconnect_count
 
     def _auto():
         try:

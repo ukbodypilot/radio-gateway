@@ -86,7 +86,6 @@ def handle_reboothost(handler, parent):
 def handle_restartgateway(handler, parent):
     """POST /restartgateway — restart the radio-gateway systemd service."""
     import subprocess as _sp
-    result = {'ok': False}
     try:
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
@@ -141,7 +140,6 @@ def handle_config_form(handler, parent):
     # Flatten: parse_qs returns lists; for checkboxes with hidden fallback,
     # take the LAST value (checkbox 'true' comes after hidden 'false')
     values = {k: v[-1] for k, v in form.items() if k != '_action'}
-    action = form.get('_action', ['save'])[0]
 
     # Checkboxes: the hidden fallback field ensures unchecked boxes
     # submit 'false'. If a boolean key is completely absent from the

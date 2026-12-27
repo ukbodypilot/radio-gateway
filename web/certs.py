@@ -60,7 +60,6 @@ class _CertsMixin:
         """Run certbot standalone to obtain/renew a certificate."""
         email = str(self.config.DDNS_USERNAME or '').strip()
         email_args = ['--email', email, '--no-eff-email'] if email and '@' in email else ['--register-unsafely-without-email']
-        port = int(self.config.WEB_CONFIG_PORT)
         cmd = [
             'certbot', 'certonly', '--standalone',
             '--preferred-challenges', 'http',

@@ -216,7 +216,6 @@ class ExampleRadioPlugin:
         If your hardware uses a different sample rate, resample here.
         If your hardware uses a different format, convert here.
         """
-        CHUNK_BYTES = 4800  # 50ms at 48kHz 16-bit mono
 
         while self._running:
             # ── Replace this with your hardware read ──

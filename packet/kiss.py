@@ -554,8 +554,6 @@ class _KISSMixin:
                             if len(buf) < 36 + data_len:
                                 break
                             kind = chr(buf[4])
-                            cf = buf[8:18].decode('ascii', errors='replace').strip('\x00')
-                            ct = buf[18:28].decode('ascii', errors='replace').strip('\x00')
                             payload = buf[36:36+data_len]
                             buf = buf[36+data_len:]
                             text = payload.decode('ascii', errors='replace')

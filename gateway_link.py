@@ -1851,7 +1851,11 @@ class GatewayLinkClient:
             # Heartbeat thread + LAN upgrade check
             hb_stop = threading.Event()
             _upgrade_check_interval = 30  # seconds between LAN checks when on WS
-            def _client_heartbeat():
+            # Bind this connection's event and transport now: the loop rebinds
+            # the names on reconnect, and a heartbeat thread still busy in a
+            # slow send would otherwise pick up the NEW event and never stop.
+            def _client_heartbeat(hb_stop=hb_stop, connected_via=connected_via,
+                                  _upgrade_check_interval=_upgrade_check_interval):
                 _hb_count = 0
                 while not hb_stop.is_set():
                     hb_stop.wait(5.0)

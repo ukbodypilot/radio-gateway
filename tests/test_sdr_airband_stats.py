@@ -63,7 +63,7 @@ conf = cap.get(SDRPlugin.CONFIG_PATH_SINGLE, '')
 check('single config sets stats_filepath', f'stats_filepath = "{SDRPlugin.AIRBAND_STATS_PATH}";' in conf)
 check('single config sets stats_update_interval', 'stats_update_interval = 2.0;' in conf)
 check('every pulse output gets buffer_ms + rate_match', conf.count('buffer_ms = ') == conf.count('rate_match = true;') == conf.count('type = "pulse"') == 2,
-      f"{conf.count('buffer_ms = ')} vs {conf.count('type = \"pulse\"')}")
+      f"{conf.count('buffer_ms = ')} vs {conf.count('type = ' + chr(34) + 'pulse' + chr(34))}")
 check('globals come before devices:', conf.index('stats_filepath') < conf.index('devices:'))
 check('stats paths match the collector glob',
       all(os.path.basename(x).startswith('rtl_airband_stats') and x.endswith('.txt')

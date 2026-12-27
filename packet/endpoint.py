@@ -89,7 +89,7 @@ class _EndpointMixin:
         self._cached_endpoint = None
         if self._config is not None:
             try:
-                setattr(self._config, 'PACKET_RADIO_ENDPOINT', self._endpoint_pref)
+                self._config.PACKET_RADIO_ENDPOINT = self._endpoint_pref
             except Exception:
                 log_exc()
         return self._find_endpoint(force=True)

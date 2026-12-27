@@ -1494,7 +1494,8 @@ def handle_gdrive_files(handler, parent):
         return
     try:
         files = gdrive.list_files()
-    except Exception as e:
+    except Exception:
+        log_exc()
         files = []
     body = json_mod.dumps({'files': files}).encode()
     handler.send_response(200)
