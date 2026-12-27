@@ -384,7 +384,7 @@ def handle_mixer(handler, parent):
                 # Try generic link endpoint by sanitised name
                 _ep_src = None
                 _ep_name = None
-                for _n, _s in gw.link_endpoints.items():
+                for _n, _s in list(gw.link_endpoints.items()):
                     if getattr(_s, 'source_id', None) == source:
                         _ep_src = _s
                         _ep_name = _n
@@ -409,7 +409,7 @@ def handle_mixer(handler, parent):
             val = data.get('chunks')
             _src = gw.link_endpoints.get(ep)
             if _src is None:
-                for _n, _s in gw.link_endpoints.items():
+                for _n, _s in list(gw.link_endpoints.items()):
                     if getattr(_s, 'source_id', None) == ep:
                         _src, ep = _s, _n
                         break

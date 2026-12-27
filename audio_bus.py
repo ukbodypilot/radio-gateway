@@ -549,24 +549,12 @@ class AudioBus:
         elif hasattr(radio, 'write_tx_audio'):
             radio.write_tx_audio(pcm)
 
-    def get_source(self, name):
-        """Get a source by name (backward compat with AudioMixer)."""
-        for slot in self.source_slots:
-            if slot.source.name == name:
-                return slot.source
-        return None
-
     def get_source_slot(self, name):
         """Get a SourceSlot by source name."""
         for slot in self.source_slots:
             if slot.source.name == name:
                 return slot
         return None
-
-    @property
-    def sources(self):
-        """List of source objects (backward compat with AudioMixer)."""
-        return [slot.source for slot in self.source_slots]
 
     def tick(self, chunk_size):
         """Process one audio cycle. Override in subclasses."""
@@ -607,14 +595,8 @@ class ListenBus(AudioBus):
         self.duck_cooldown_time = config.SDR_DUCK_COOLDOWN
         self.verbose = config.VERBOSE_LOGGING
 
-        # Backward compat
         self.call_count = 0
-        self.mixing_mode = 'simultaneous'
         self._last_trace_state = {}
-
-    def get_status(self):
-        """Get status of all sources (backward compat with AudioMixer)."""
-        return [slot.source.get_status() for slot in self.source_slots]
 
     # -- Signal detection with hysteresis --
 

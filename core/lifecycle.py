@@ -265,7 +265,6 @@ class _LifecycleMixin:
             from bus_manager import BusManager
             self.bus_manager = BusManager(self)
             self.bus_manager.start()
-            self.mixer = self.bus_manager.listen_bus  # Backward compat for trace access
             # Cache bus metadata for web UI (refreshed after routing saves)
             self._bus_sinks = self.bus_manager.get_bus_sinks()
             self._listen_bus_id = self.bus_manager.get_listen_bus_id()

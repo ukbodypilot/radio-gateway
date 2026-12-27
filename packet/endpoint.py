@@ -73,7 +73,7 @@ class _EndpointMixin:
         if not self._gateway:
             return []
         names = []
-        for name, src in self._gateway.link_endpoints.items():
+        for name, src in list(self._gateway.link_endpoints.items()):
             caps = getattr(src, '_endpoint_caps', {}) or {}
             if caps.get('packet') or getattr(src, 'plugin_type', None) == 'aioc':
                 names.append(name)

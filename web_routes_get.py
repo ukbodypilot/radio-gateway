@@ -462,7 +462,7 @@ def handle_d75status(handler, parent):
         _link = getattr(gw, 'link_server', None)
         _d75_ep = None
         if _link:
-            for ep_name, ep_src in gw.link_endpoints.items():
+            for ep_name, ep_src in list(gw.link_endpoints.items()):
                 if getattr(ep_src, 'plugin_type', None) == 'd75':
                     _d75_ep = ep_name
                     break
@@ -633,7 +633,7 @@ def handle_d75memlist(handler, parent):
     _link = getattr(gw, 'link_server', None) if gw else None
     _d75_ep = None
     if _link:
-        for ep_name, ep_src in gw.link_endpoints.items():
+        for ep_name, ep_src in list(gw.link_endpoints.items()):
             if getattr(ep_src, 'plugin_type', None) == 'd75':
                 _d75_ep = ep_name
                 break
@@ -1227,7 +1227,7 @@ def handle_routing_levels(handler, parent):
         if getattr(gw, 'remote_audio_source', None):
             data['remote_audio'] = gw.remote_audio_source.audio_level
         # Link endpoint RX + TX levels — all dynamic via source_id/sink_id
-        for _ln, _ls in gw.link_endpoints.items():
+        for _ln, _ls in list(gw.link_endpoints.items()):
             _ep_id = getattr(_ls, 'source_id', None)
             _sink_id = getattr(_ls, 'sink_id', None)
             if _ep_id:
@@ -1263,7 +1263,7 @@ def handle_routing_levels(handler, parent):
         if gw.kv4p_plugin:
             gw.kv4p_plugin.tx_audio_level = max(0, int(getattr(gw.kv4p_plugin, 'tx_audio_level', 0) * 0.8))
         # Decay link endpoint TX levels
-        for _ln, _ls in gw.link_endpoints.items():
+        for _ln, _ls in list(gw.link_endpoints.items()):
             _ls.tx_audio_level = max(0, int(getattr(_ls, 'tx_audio_level', 0) * 0.8))
             if _ln in gw._link_tx_levels:
                 gw._link_tx_levels[_ln] = max(0, int(gw._link_tx_levels[_ln] * 0.8))

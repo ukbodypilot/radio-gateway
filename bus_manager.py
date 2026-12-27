@@ -46,19 +46,12 @@ class TickContext:
     automation_engine: object
     echolink_source: object
     link_server: object
-    web_config_server: object
-    th9800_plugin: object
-    # kv4p_plugin retained as a proxy field for any in-tick code still
-    # calling .audio_level / .execute(). Real per-endpoint TX/RX access
-    # goes through link_endpoints below.
-    kv4p_plugin: object
     # Routing snapshot (frozenset / dict copy — caller mustn't mutate)
     muted_sinks: frozenset
     sink_gains: dict
     link_endpoints: dict
     link_endpoint_settings: dict
     # Config snapshot (only the fields actually read per tick)
-    audio_rate: int
     enable_vad: bool
     radio_to_echolink: bool
     # Diagnostics
@@ -75,6 +68,16 @@ class BusManager:
         self._bus_processors = {}  # id → AudioProcessor instance
         self._bus_sigs = {}        # id → _bus_signature() it was built from
         self._bus_config = {}      # id → bus config dict (processing, pcm, mp3, loop)
+        # Link auto-PTT bookkeeping (endpoint name -> ...). Created here rather
+        # than on first use in the tick, so nothing needs a hasattr guard.
+        self._sink_ptt_hold = {}       # release time (monotonic), 0 = idle
+        self._sink_ptt_start = {}      # key-up time, for the time-out
+        self._sink_ptt_pending = {}    # key-up wanted, sent from the tick loop
+        self._tick_err_state = {}
+        self._pcm_drain_count = 0
+        self._pcm_drain_multi = 0
+        self._pcm_drain_zero = 0
+        self._pcm_drain_diag = time.time()
         self._running = False
         self._thread = None
         # Serialises reload(). Link endpoints register on their own threads
@@ -215,11 +218,6 @@ class BusManager:
         if not chunks:
             return None
         # DIAG: log when we drain multiple chunks (indicates clock drift)
-        if not hasattr(self, '_pcm_drain_count'):
-            self._pcm_drain_count = 0
-            self._pcm_drain_multi = 0
-            self._pcm_drain_zero = 0
-            self._pcm_drain_diag = time.time()
         self._pcm_drain_count += 1
         if len(chunks) > 1:
             self._pcm_drain_multi += 1
@@ -478,14 +476,10 @@ class BusManager:
             automation_engine=getattr(gw, 'automation_engine', None),
             echolink_source=getattr(gw, 'echolink_source', None),
             link_server=getattr(gw, 'link_server', None),
-            web_config_server=getattr(gw, 'web_config_server', None),
-            th9800_plugin=getattr(gw, 'th9800_plugin', None),
-            kv4p_plugin=getattr(gw, 'kv4p_plugin', None),
             muted_sinks=frozenset(getattr(gw, '_muted_sinks', ()) or ()),
             sink_gains=dict(getattr(gw, '_sink_gains', {}) or {}),
             link_endpoints=dict(getattr(gw, 'link_endpoints', {}) or {}),
             link_endpoint_settings=dict(getattr(gw, 'link_endpoint_settings', {}) or {}),
-            audio_rate=int(cfg.AUDIO_RATE),
             enable_vad=bool(cfg.ENABLE_VAD),
             radio_to_echolink=bool(cfg.RADIO_TO_ECHOLINK),
             stream_trace=getattr(gw, '_stream_trace', None),
@@ -620,7 +614,7 @@ class BusManager:
         if getattr(gw, 'echolink_source', None):
             source_map['echolink'] = (gw.echolink_source, 2, False)
         # Link endpoints — use pre-computed source_id from registration
-        for name, src in gw.link_endpoints.items():
+        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
             _sid = getattr(src, 'source_id', None) or _re.sub(r'[^a-z0-9_]', '_', name.lower())
             source_map[_sid] = (src,
                                 int(gw.config.LINK_AUDIO_PRIORITY) + 10,
@@ -848,8 +842,6 @@ class BusManager:
     def _release_all_ptt(self):
         """Send PTT-off to all endpoints with active auto-PTT."""
         gw = self.gateway
-        if not hasattr(self, '_sink_ptt_hold'):
-            return
         for _ep, _until in list(self._sink_ptt_hold.items()):
             if gw._link_ptt_active.get(_ep, False):
                 try:
@@ -884,7 +876,7 @@ class BusManager:
         gw = self.gateway
         new_radio = None
         ep_name = None
-        for name, src in gw.link_endpoints.items():
+        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
             if getattr(src, 'source_id', None) == source_id:
                 new_radio = src
                 ep_name = name
@@ -1163,7 +1155,7 @@ class BusManager:
             return _ext[sink_id]
         # Link endpoint lookup by source_id or sink_id (covers all kv4p
         # endpoints as kv4p_vhf / kv4p_vhf_tx / kv4p_uhf / kv4p_uhf_tx)
-        for name, src in gw.link_endpoints.items():
+        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
             if getattr(src, 'sink_id', None) == sink_id:
                 return src
             if getattr(src, 'source_id', None) == sink_id:
@@ -1212,7 +1204,7 @@ class BusManager:
         if source_id in _ext:
             return _ext[source_id]
         # Link endpoint lookup by source_id
-        for name, src in gw.link_endpoints.items():
+        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
             if getattr(src, 'source_id', None) == source_id:
                 return src
         return None
@@ -1360,11 +1352,10 @@ class BusManager:
                     ctx.transcriber.feed(audio, source_id=bus_id, upstream_source=_upstream)
                     _prev = self._meters['transcription']
                     self._meters['transcription'] = update_level(_prev, _audio_level)
-                except Exception as _te:
-                    # Log once so future regressions are visible instead of silent.
-                    if not hasattr(self, '_trans_err_logged'):
-                        self._trans_err_logged = True
-                        print(f"  [Transcribe] feed error: {_te}")
+                except Exception:
+                    # Once per 5 minutes: it used to print once and then hide
+                    # the error for the rest of the run.
+                    log_exc()
             elif sink_id == 'remote_audio_tx' and ctx.remote_audio_server is not None:
                 if ctx.remote_audio_server.connected:
                     try:
@@ -1400,8 +1391,6 @@ class BusManager:
                                 except Exception:
                                     log_exc()
                                 # Auto-PTT: track hold timer (actual send deferred to tick loop)
-                                if not hasattr(self, '_sink_ptt_hold'):
-                                    self._sink_ptt_hold = {}
                                 # Level (0-100) the bus output must reach to key
                                 # a link endpoint, and how long the key is held
                                 # after the last qualifying chunk. Both were
@@ -1411,10 +1400,6 @@ class BusManager:
                                 _ptt_threshold = float(self.config.LINK_AUTO_PTT_THRESHOLD)
                                 _ptt_hold_s = float(self.config.LINK_AUTO_PTT_HOLD)
                                 if _audio_level is not None and _audio_level >= _ptt_threshold:
-                                    if not hasattr(self, '_sink_ptt_start'):
-                                        self._sink_ptt_start = {}
-                                    if not hasattr(self, '_sink_ptt_pending'):
-                                        self._sink_ptt_pending = {}
                                     self._sink_ptt_hold[_eln] = time.monotonic() + _ptt_hold_s
                                     if not gw._link_ptt_active.get(_eln, False):
                                         self._sink_ptt_pending[_eln] = True
@@ -1564,8 +1549,6 @@ class BusManager:
         file). Now: a traceback the first time an error message is seen for
         a bus, then one summary line a minute while it keeps happening.
         """
-        if not hasattr(self, '_tick_err_state'):
-            self._tick_err_state = {}
         if len(self._tick_err_state) > 200:
             self._tick_err_state.clear()  # messages that embed changing values
         key = (bus_id, f'{type(exc).__name__}: {exc}')
@@ -1744,10 +1727,8 @@ class BusManager:
             # attributed to whichever bus happened to be last.
             try:
                 self._flush_broadcastify_stereo(chunk_size)
-            except Exception as e:
-                if not hasattr(self, '_bcfy_err_logged'):
-                    self._bcfy_err_logged = True
-                    print(f"  [BusManager] broadcastify stereo combine error: {e}")
+            except Exception:
+                log_exc()      # once per 5 minutes, not once per run
 
             # ── v3.5-D: publish tick-owned meters to gateway ───────────────
             # BusManager owns the canonical level values; one-shot mirror
@@ -1817,10 +1798,6 @@ class BusManager:
 
             # ── Auto-PTT key/release for link endpoint TX sinks ─────────
             # PTT commands sent here (outside deliver) to avoid blocking tick
-            if not hasattr(self, '_sink_ptt_start'):
-                self._sink_ptt_start = {}
-            if not hasattr(self, '_sink_ptt_pending'):
-                self._sink_ptt_pending = {}
             # Send pending PTT-on commands
             for _ptt_ep in list(self._sink_ptt_pending):
                 if self._sink_ptt_pending.pop(_ptt_ep, False):
@@ -1833,7 +1810,7 @@ class BusManager:
             # 0 (off) this bus backstop stays at 180 s, as before: auto-PTT
             # follows audio, and stuck audio must not hold a radio forever.
             _PTT_SAFETY_TIMEOUT = float(self.config.PTT_TIMEOUT_SECONDS or 0) or 180.0
-            if hasattr(self, '_sink_ptt_hold'):
+            if self._sink_ptt_hold:
                 _now_ptt = time.monotonic()
                 for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
                     # Safety timeout: force unkey after _PTT_SAFETY_TIMEOUT

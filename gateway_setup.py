@@ -727,7 +727,7 @@ def setup_gateway_link(gw):
 # ── Phase 11: Mumble local servers ─────────────────────────────────────────
 
 def setup_mumble_servers(gw):
-    from gateway_utils import MumbleServerManager
+    from mumble_server import MumbleServerManager
     for i in (1, 2):
         cfg_key = f'ENABLE_MUMBLE_SERVER_{i}'
         attr_key = f'mumble_server_{i}'
@@ -812,7 +812,7 @@ def setup_ddns(gw):
     if not gw.config.ENABLE_DDNS:
         return
     try:
-        from gateway_utils import DDNSUpdater
+        from ddns_updater import DDNSUpdater
         gw.ddns_updater = DDNSUpdater(gw.config, gw)
         gw.ddns_updater.start()
     except Exception as e:
@@ -890,7 +890,7 @@ def setup_cloudflare_tunnel(gw):
                   "link endpoints and updates; the web UI answers 403 there "
                   "until a password is set")
     try:
-        from gateway_utils import CloudflareTunnel
+        from cloudflare_tunnel import CloudflareTunnel
         gw.cloudflare_tunnel = CloudflareTunnel(
             gw.config,
             on_url_changed=gw._on_tunnel_url_changed,
@@ -904,7 +904,7 @@ def setup_email(gw):
     if not gw.config.ENABLE_EMAIL:
         return
     try:
-        from gateway_utils import EmailNotifier
+        from email_notifier import EmailNotifier
         gw.email_notifier = EmailNotifier(gw.config, gw)
         if gw.email_notifier.is_configured():
             print(f"  [Email] Notifier ready ({gw.email_notifier._recipient})")
@@ -944,7 +944,7 @@ def setup_gps(gw):
     if not gw.config.ENABLE_GPS:
         return
     try:
-        from gateway_utils import GPSManager
+        from gps_manager import GPSManager
         gw.gps_manager = GPSManager(gw.config)
         gw.gps_manager.start()
     except Exception as e:

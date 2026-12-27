@@ -35,7 +35,7 @@ def handle_d75cmd(handler, parent):
         _link = getattr(gw, 'link_server', None) if gw else None
         _d75_ep = None
         if _link:
-            for ep_name, ep_src in gw.link_endpoints.items():
+            for ep_name, ep_src in list(gw.link_endpoints.items()):
                 if getattr(ep_src, 'plugin_type', None) == 'd75':
                     _d75_ep = ep_name
                     break
@@ -240,7 +240,7 @@ def handle_ic7100cmd(handler, parent):
         # Locate the IC-7100 endpoint
         _ep = None
         if _link:
-            for ep_name, ep_src in gw.link_endpoints.items():
+            for ep_name, ep_src in list(gw.link_endpoints.items()):
                 if getattr(ep_src, 'plugin_type', None) == 'ic7100':
                     _ep = ep_name
                     break
@@ -457,7 +457,7 @@ def handle_kv4pcmd(handler, parent):
                                 'high': str(args).lower() in ('1', 'high', 'true', 'h')})
             elif cmd == 'ptt_hold' and getattr(gw, 'link_server', None):
                 # The registered name (endpoints may strip 'hf': 'kv4p-v').
-                _name = next((n for n, s in gw.link_endpoints.items() if s is _ep_src), ep_name)
+                _name = next((n for n, s in list(gw.link_endpoints.items()) if s is _ep_src), ep_name)
                 result = _link_ptt_hold(gw, gw.link_server, _name, data)
             elif cmd == 'ptt':
                 current_tx = bool(cached_status.get('transmitting', False))

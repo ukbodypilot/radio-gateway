@@ -69,10 +69,45 @@ def _upsample_np(data_8k, prev_last=0.0):
 
 
 def _downsample(data_48k):
-    """Downsample 48kHz 16-bit PCM to 8kHz by decimation."""
+    """Downsample 48kHz 16-bit PCM to 8kHz by plain decimation (no filter).
+    Only the fallback when numpy is missing; _Decimator filters first."""
     samples = struct.unpack(f'<{len(data_48k) // 2}h', data_48k)
     out = [samples[i] for i in range(0, len(samples), RESAMPLE_RATIO)]
     return struct.pack(f'<{len(out)}h', *out)
+
+
+class _Decimator:
+    """48 kHz -> 8 kHz with a low-pass first, carrying filter state across
+    chunks. Plain decimation folded everything above 4 kHz (TTS sibilants,
+    soundboard, music) back into the SCO band as aliasing. numpy only, since
+    scipy may not be on the endpoint: a 127-tap Blackman-windowed sinc at
+    3.6 kHz (-0.4 dB at 3 kHz, -53 dB at 4.5 kHz), about 1.3 ms of delay."""
+
+    TAPS = 127
+    CUTOFF_HZ = 3600.0
+
+    def __init__(self, ratio=RESAMPLE_RATIO, rate=LINK_RATE):
+        import numpy as np
+        self._np = np
+        self.ratio = ratio
+        n = np.arange(self.TAPS) - (self.TAPS - 1) / 2.0
+        fc = self.CUTOFF_HZ / rate
+        h = 2 * fc * np.sinc(2 * fc * n) * np.blackman(self.TAPS)
+        self._h = (h / h.sum()).astype(np.float32)
+        self._hist = np.zeros(self.TAPS - 1, dtype=np.float32)
+        self._phase = 0               # samples to skip before the next output
+
+    def process(self, data_48k):
+        np = self._np
+        x = np.frombuffer(data_48k, dtype='<i2').astype(np.float32)
+        if x.size == 0:
+            return b''
+        buf = np.concatenate((self._hist, x))
+        y = np.convolve(buf, self._h, mode='valid')   # one output per input sample
+        self._hist = buf[-(self.TAPS - 1):]
+        out = y[self._phase::self.ratio]
+        self._phase = (self._phase - x.size) % self.ratio
+        return np.clip(np.round(out), -32768, 32767).astype('<i2').tobytes()
 
 
 class D75Plugin(RadioPlugin):
@@ -112,6 +147,10 @@ class D75Plugin(RadioPlugin):
         self.status_interval = 2.0  # D75 has live telemetry (S-meter, freq push)
         self._rx_gain_db = 0.0
         self._tx_gain_db = 0.0
+        try:
+            self._tx_decim = _Decimator()
+        except ImportError:            # no numpy on this endpoint
+            self._tx_decim = None
         self._settings_file = os.path.expanduser('~/.config/link-endpoint/d75-settings.json')
 
     def setup(self, config):
@@ -345,7 +384,8 @@ class D75Plugin(RadioPlugin):
                         return  # drop — buffer full
             if self._tx_gain_db != 0.0:
                 pcm = self._apply_volume(pcm, self._db_to_linear(self._tx_gain_db))
-            data_8k = _downsample(pcm)
+            data_8k = (self._tx_decim.process(pcm) if self._tx_decim is not None
+                       else _downsample(pcm))
             self._audio.write_sco(data_8k)
         except Exception as e:
             print(f"[D75] TX error: {e}")
@@ -493,8 +533,14 @@ class D75Plugin(RadioPlugin):
             d = os.path.dirname(self._settings_file)
             if d:
                 os.makedirs(d, exist_ok=True)
-            with open(self._settings_file, 'w') as f:
+            # Write then rename (atomic_json isn't in the endpoint bundle): a
+            # power cut mid-write used to leave an empty settings file.
+            _tmp = self._settings_file + '.tmp'
+            with open(_tmp, 'w') as f:
                 json.dump({"rx_gain_db": self._rx_gain_db, "tx_gain_db": self._tx_gain_db}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(_tmp, self._settings_file)
         except Exception as e:
             print(f"[D75] Failed to save settings: {e}")
 

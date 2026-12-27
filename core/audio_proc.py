@@ -79,13 +79,14 @@ class _AudioProcMixin:
 
     def _save_source_gains(self):
         """Persist source/sink gain overrides to JSON."""
-        import json as _json
+        # Atomic: a crash mid-write used to truncate the file and every gain
+        # went back to 100% on the next boot.
+        from atomic_json import save_json
         try:
             os.makedirs(os.path.dirname(self._source_gains_path), exist_ok=True)
             data = {'sources': self._source_gains,
                     'sinks': {k: int(v * 100) for k, v in self._sink_gains.items()}}
-            with open(self._source_gains_path, 'w') as f:
-                _json.dump(data, f, indent=2)
+            save_json(self._source_gains_path, data)
         except Exception as e:
             print(f"  [Gains] Failed to save: {e}")
 

@@ -3084,13 +3084,19 @@ class IC7100Plugin(RadioPlugin):
             d = os.path.dirname(self._settings_file)
             if d:
                 os.makedirs(d, exist_ok=True)
-            with open(self._settings_file, 'w') as f:
+            # Write then rename: a power cut mid-write used to leave an empty
+            # file, and the TX interlocks with it.
+            _tmp = self._settings_file + '.tmp'
+            with open(_tmp, 'w') as f:
                 json.dump({
                     "rx_gain_db":   self._rx_gain_db,
                     "tx_gain_db":   self._tx_gain_db,
                     "tx_allow_hf":  self._tx_allow.get('hf', False),
                     "tx_allow_vu":  self._tx_allow.get('vu', False),
                 }, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(_tmp, self._settings_file)
         except Exception as e:
             print(f"[IC7100] Failed to save settings: {e}", flush=True)
 
@@ -3104,20 +3110,25 @@ class IC7100Plugin(RadioPlugin):
 
 
 # ---------------------------------------------------------------------------
-# Shared audio utilities (mirrors d75_link_plugin equivalents)
+# Shared audio utilities
 # ---------------------------------------------------------------------------
 
+try:
+    from gateway_link import pcm_apply_gain as _pcm_apply_gain
+except ImportError:          # an endpoint whose gateway_link predates it
+    _pcm_apply_gain = None
+
+
 def _apply_volume(pcm: bytes, gain: float) -> bytes:
-    """Scale S16_LE mono PCM by *gain*, clipping to 16 bits."""
+    """Scale S16_LE mono PCM by *gain*: gateway_link.pcm_apply_gain, the
+    same as D75 and the AIOC/audio endpoints. Above unity it soft-clips
+    (tanh); this used to be a per-sample Python loop that hard-clipped,
+    which flat-topped HF transmit audio when TX gain was above 0 dB."""
+    if _pcm_apply_gain is not None:
+        return _pcm_apply_gain(pcm, gain)
     n = len(pcm) // 2
     samples = struct.unpack(f'<{n}h', pcm)
-    out = []
-    for s in samples:
-        v = int(s * gain)
-        if v > 32767:  v = 32767
-        elif v < -32768: v = -32768
-        out.append(v)
-    return struct.pack(f'<{n}h', *out)
+    return struct.pack(f'<{n}h', *(max(-32768, min(32767, int(v * gain))) for v in samples))
 
 
 def _db_to_linear(db: float) -> float:

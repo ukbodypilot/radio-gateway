@@ -279,7 +279,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self._sync_radio_processor()
         
         # Initialize audio bus (v2.0 mixer replacement) and sources
-        self.mixer = None  # Managed by BusManager
         self.radio_source = None  # Will be initialized after AIOC setup
         # sdr_source removed — use sdr_plugin  # SDR1 receiver audio source
         self.sdr_muted = False  # SDR1-specific mute
@@ -577,7 +576,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
                 }
 
         # Pre-scan for D75 link endpoint (avoid repeated scans in dict below)
-        _d75_name = next((n for n, src in self.link_endpoints.items() if getattr(src, 'plugin_type', None) == 'd75'), None)
+        _d75_name = next((n for n, src in list(self.link_endpoints.items()) if getattr(src, 'plugin_type', None) == 'd75'), None)
         _d75_link = self.link_endpoints.get(_d75_name) if _d75_name else None
         # d75_connected = the endpoint link is up; d75_radio_connected = that
         # endpoint also has a serial session with the radio (False when the

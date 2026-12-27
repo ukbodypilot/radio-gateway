@@ -502,7 +502,7 @@ class _RoutingCmdsMixin:
                 result = _ext.get(id[:-3])
         # Link endpoint lookup by source_id or sink_id
         if result is None:
-            for name, src in gw.link_endpoints.items():
+            for name, src in list(gw.link_endpoints.items()):
                 if getattr(src, 'source_id', None) == id or getattr(src, 'sink_id', None) == id:
                     return src
         return result

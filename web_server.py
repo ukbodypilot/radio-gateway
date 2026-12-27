@@ -901,7 +901,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
                                 'port': getattr(gw.remote_audio_source, 'port', None) or int(gw.config.REMOTE_AUDIO_PORT)},
                                 **_src_info(gw.remote_audio_source)})
             # Link endpoints — all dynamic, using pre-computed source_id
-            for _ep_name, _ep_src in gw.link_endpoints.items():
+            for _ep_name, _ep_src in list(gw.link_endpoints.items()):
                 _ep_id = getattr(_ep_src, 'source_id', None)
                 if not _ep_id:
                     continue
@@ -958,7 +958,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
             if getattr(gw, 'th9800_plugin', None):
                 sinks.append({**{'id': 'aioc_tx', 'name': 'TH-9800 [TX]', 'type': 'Radio TX', 'enabled': True}, **_tx_sink_info(gw.th9800_plugin)})
             # Link endpoint TX sinks — all dynamic, using pre-computed sink_id
-            for _ep_name, _ep_src in gw.link_endpoints.items():
+            for _ep_name, _ep_src in list(gw.link_endpoints.items()):
                 _sink_id = getattr(_ep_src, 'sink_id', None)
                 if not _sink_id:
                     continue
