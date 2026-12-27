@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Endpoints page: one card per device**, with a raised title bar and a gap between cards; an offline endpoint's card
+  has a red edge. Displays and workers look the same.
 - **KV4P tones are sent when you pick them**, like power and bandwidth. They needed a separate "Set CTCSS pair" press,
   and the menu went back to None if that came more than 5 seconds later.
 - **Security: APRS, Winlink and endpoint names are escaped on the web pages.** The packet page put APRS calls,

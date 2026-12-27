@@ -103,8 +103,18 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 /* ── Endpoint / worker cards ── */
 .ep-head { display:flex; justify-content:space-between; align-items:center; gap:var(--s-2); margin-bottom:var(--s-1); }
 .ep-tool { display:flex; align-items:center; gap:var(--s-2); }
-.ep-sep  { border-top:1px solid var(--t-border); margin-top:var(--s-2); padding-top:var(--s-2); }
 .ep-name { font-weight:600; }
+/* Endpoints page: one card per device. The group around them is only a heading,
+   so the gap between cards shows the chassis and each card's start and end. */
+.ep-group { margin-top:var(--s-5); }
+.ep-group > .panel-head { padding-inline:2px; }
+.ep-card  { background:var(--t-panel); border:1px solid var(--t-border-hi); border-radius:var(--r-md);
+            padding:0 var(--s-3) var(--s-3); overflow:hidden; }
+.ep-card + .ep-card { margin-top:var(--s-4); }
+.ep-card > .ep-head { margin:0 calc(-1 * var(--s-3)) var(--s-3); padding:var(--s-2) var(--s-3);
+            background:var(--t-panel-hi); border-bottom:1px solid var(--t-border-hi); }
+.ep-card .ep-name { font-size:var(--f-md); }
+.ep-card.offline { border-color:color-mix(in srgb, var(--t-err) 55%, var(--t-border-hi)); }
 .ep-tags { display:flex; gap:var(--s-1); align-items:center; }
 
 /* ── Loop recorder rows ── */

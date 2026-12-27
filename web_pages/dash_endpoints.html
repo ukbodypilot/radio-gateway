@@ -13,7 +13,7 @@
 <div id="toast-container" class="toast-stack"></div>
 
 <!-- ═══ Gateway Link endpoints ═══ -->
-<div id="link-panel" class="panel" style="display:none;">
+<div id="link-panel" class="ep-group" style="display:none;">
   <div class="panel-head">
     <h2 class="panel-title">Gateway Link</h2>
     <span id="link-status-badge" class="panel-meta"></span>
@@ -22,7 +22,7 @@
 </div>
 
 <!-- ═══ Display endpoints ═══ -->
-<div id="display-panel" class="panel" style="display:none;">
+<div id="display-panel" class="ep-group" style="display:none;">
   <div class="panel-head">
     <h2 class="panel-title">Displays</h2>
     <span id="display-badge" class="panel-meta"></span>
@@ -31,7 +31,7 @@
 </div>
 
 <!-- ═══ Transcribe workers ═══ -->
-<div id="workers-panel" class="panel" style="display:none;">
+<div id="workers-panel" class="ep-group" style="display:none;">
   <div class="panel-head">
     <h2 class="panel-title">Transcribe Workers</h2>
     <span id="wk-badge" class="panel-meta"></span>
@@ -40,7 +40,7 @@
   <div id="wk-foot" class="panel-foot" style="display:none"></div>
 </div>
 
-<div id="offload-panel" class="panel" style="display:none;">
+<div id="offload-panel" class="ep-group" style="display:none;">
   <div class="panel-head">
     <h2 class="panel-title">Offload Workers</h2>
     <span id="of-badge" class="panel-meta"></span>
@@ -224,7 +224,7 @@ createStatusPoller(function(s) {
     _lastLciKey = lciKey; _lastEpStatusHTML = {};
     var h = '';
     for (var i = 0; i < eps.length; i++) {
-      h += '<div class="'+(i>0?'ep-sep':'')+'">'+_epCardSkeleton(eps[i])+'</div>';
+      h += '<div class="ep-card'+(eps[i].connected?'':' offline')+'">'+_epCardSkeleton(eps[i])+'</div>';
     }
     list.innerHTML = h;
     _bindLinkPtt(list);
@@ -277,7 +277,7 @@ function renderDisplays(s) {
     if (st.ram_pct !== undefined) items += row('RAM', st.ram_pct + '%');
     if (st.disk_pct !== undefined) items += row('Disk', st.disk_pct + '%');
     items += row('Address', st.net_ip || (d.addr || '').split(':')[0]);
-    return '<div class="'+(i>0?'ep-sep':'')+'"><div class="ep-head">'
+    return '<div class="ep-card"><div class="ep-head">'
       + '<span class="ep-tags"><span class="st-val white ep-name">'+n+'</span></span>'
       + '<span class="ep-tool">'
       + '<button class="rb rb-sm" title="Restart endpoint script" aria-label="Restart '+n+' endpoint script" data-ep="'+n+'" onclick="restartEndpoint(this.dataset.ep)"><span class="icon icon-refresh"></span></button> '
@@ -374,7 +374,7 @@ createPoller('/transcriptions?since=4102444800', 5000, function(d) {
       var who = w.type === 'local' ? 'local' : (w.name && w.name !== w.url) ? w.name : urlLabel;
       var regInfo = w.url ? regByUrl[w.url] : null;
 
-      h += '<div class="'+(i>0?'ep-sep':'')+'">';
+      h += '<div class="ep-card">';
       h += '<div class="ep-head"><span class="ep-tags">'
         + '<span class="st-val white ep-name">'+esc(who)+'</span>'
         + '<span class="tag">'+esc((w.engine||'').toUpperCase())+'</span>'
@@ -435,7 +435,7 @@ createPoller('/workers', 5000, function(d) {
   all.forEach(function(kw, i) {
     var kind = kw[0], w = kw[1], m = w.meta || {};
     var fresh = w.age_s < 60;
-    h += '<div class="' + (i > 0 ? 'ep-sep' : '') + '">';
+    h += '<div class="ep-card">';
     h += '<div class="ep-head"><span class="ep-tags">'
       + '<span class="st-val white ep-name">' + esc(w.name) + '</span>'
       + '<span class="tag">' + (kind === 'denoise' ? 'DENOISE' : 'TTS') + '</span>'
