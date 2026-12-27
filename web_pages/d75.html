@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dell - Radio Gateway - D75 Control</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   /* D75 layout — shares the phosphor vocabulary from radio.html / kv4p.html. */
@@ -800,7 +801,7 @@ function _d75RenderMemList() {
   var dual = parseInt(document.getElementById('d75-dual').value) || 0;
   var aOk = (dual === 0 || ab === 0);
   var bOk = (dual === 0 || ab === 1);
-  var h = '<table class="mem-tbl">';
+  var h = '<div class="table-scroll"><table class="mem-tbl">';
   h += '<tr><th>CH</th><th>Freq</th><th>Name</th><th>Mode</th><th>Tone</th><th>Shift</th><th>Offset</th><th>Pwr</th><th class="d75-cell-center">Load</th></tr>';
   var _pn = {0:'H',1:'L',2:'EL',3:'EL2'};
   _d75Channels.forEach(function(c) {
@@ -823,7 +824,7 @@ function _d75RenderMemList() {
     h += '<button class="rb rb-sm' + (bOk?'':' dim') + '"' + (bOk?'':' disabled') + ' onclick="' + (bOk?"d75GoChannel(1,'"+chSafe+"')":'') + '">B</button>';
     h += '</td></tr>';
   });
-  h += '</table>';
+  h += '</table></div>';
   list.innerHTML = h;
 }
 

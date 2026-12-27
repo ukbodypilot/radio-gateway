@@ -3,9 +3,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Repeaters</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="/pages/common.js"></script>
 <style>
   .rpt-controls { display:flex; gap:var(--s-2); align-items:center; flex-wrap:wrap; margin-bottom:var(--s-2); }
@@ -69,13 +70,13 @@
       <span class="sdr-label master">SDR1 (Master):</span>
       <span class="sdr-freq" id="sdr1-freq">--</span>
       <span class="sdr-call" id="sdr1-call"></span>
-      <span class="sdr-clear" id="sdr1-clear" onclick="clearSdr(1)" style="display:none;">&times;</span>
+      <span class="sdr-clear" id="sdr1-clear" role="button" tabindex="0" aria-label="Clear SDR1" onclick="clearSdr(1)" style="display:none;">&times;</span>
     </div>
     <div class="sdr-slot">
       <span class="sdr-label slave">SDR2 (Slave):</span>
       <span class="sdr-freq" id="sdr2-freq">--</span>
       <span class="sdr-call" id="sdr2-call"></span>
-      <span class="sdr-clear" id="sdr2-clear" onclick="clearSdr(2)" style="display:none;">&times;</span>
+      <span class="sdr-clear" id="sdr2-clear" role="button" tabindex="0" aria-label="Clear SDR2" onclick="clearSdr(2)" style="display:none;">&times;</span>
     </div>
     <button class="rb rb-primary set-btn" id="sdr-set-btn" onclick="sdrSet()" disabled>SET</button>
     <span class="rpt-status" id="sdr-status"></span>

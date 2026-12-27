@@ -113,7 +113,7 @@ def handle_pages(handler, parent):
     """GET /pages/*"""
     # Serve static HTML files from web_pages/ directory (and subdirs like fonts/)
     import os as _os
-    _page_name = handler.path[7:]  # strip '/pages/'
+    _page_name = handler.path[7:].split('?', 1)[0]  # strip '/pages/' and any ?v=
     if '..' in _page_name:
         handler.send_response(403)
         handler.end_headers()
@@ -136,14 +136,9 @@ def handle_pages(handler, parent):
             _ct = 'image/png'
         elif _page_name.endswith('.webmanifest'):
             _ct = 'application/manifest+json'
+        from web.static import send_file
         try:
-            with open(_page_path, 'rb') as _f:
-                _body = _f.read()
-            handler.send_response(200)
-            handler.send_header('Content-Type', _ct)
-            handler.send_header('Content-Length', str(len(_body)))
-            handler.end_headers()
-            handler.wfile.write(_body)
+            send_file(handler, _page_path, _ct)
         except BrokenPipeError:
             pass
     else:
@@ -1638,6 +1633,7 @@ def handle_manager_view(handler, parent):
 <head>
 <meta charset="utf-8">
 <title>{title}</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   body {{ padding: var(--s-4); max-width: 860px; margin: 0 auto; line-height: 1.6; }}
@@ -1685,6 +1681,7 @@ def handle_manager_edit(handler, parent):
 <head>
 <meta charset="utf-8">
 <title>Manager — {title}</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   body {{ padding: var(--s-4); max-width: 900px; margin: 0 auto; }}

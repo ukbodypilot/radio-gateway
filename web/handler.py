@@ -312,7 +312,6 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/dashboard/endpoints': 'dash_endpoints.html',
         '/dashboard/services': 'dash_services.html',
         '/dashboard/operate': 'dash_operate.html',
-        '/controls': 'controls.html',
         '/sdr': 'sdr.html',
         '/d75': 'd75.html',
         '/ic7100': 'ic7100.html',
@@ -473,18 +472,24 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         import os
 
+        # /controls was a second copy of the Operate and Endpoints pages that
+        # nothing linked to; old bookmarks land on the dashboard's Operate.
+        if self.path.split('?', 1)[0] == '/controls':
+            self.send_response(302)
+            self.send_header('Location', '/dashboard/operate')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+
         # Serve static HTML pages
         if self.path in self._STATIC_PAGES:
             _fname = self._STATIC_PAGES[self.path]
             _p = os.path.join(_REPO_DIR, 'web_pages', _fname)
+            from web.static import send_file
             try:
-                with open(_p, 'rb') as _f:
-                    _body = _f.read()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Cache-Control', 'no-cache')
-                self.end_headers()
-                self.wfile.write(_body)
+                send_file(self, _p, 'text/html; charset=utf-8')
+            except BrokenPipeError:
+                pass
             except Exception:
                 self.send_response(500)
                 self.end_headers()

@@ -11,7 +11,7 @@ Three engines are available, selected via `TTS_ENGINE` in `gateway_config.txt`:
 | `gtts` | Moderate — Google Translate (online) | Internet + `gtts` pip package | 9 English accents |
 
 **Switching engines is live.** The engine dropdown sits next to the voice
-dropdown on `/controls` and `/dashboard/operate`; picking one rebuilds the
+dropdown on `/dashboard/operate`; picking one rebuilds the
 backend in place and persists the choice — no gateway restart. Engines whose
 pip package is missing appear greyed out rather than hidden. A switch that
 fails leaves the previous working engine running, and only writes config on
@@ -64,7 +64,7 @@ TTS_SPEED  = 1.0                # Speed multiplier (1.0 = normal; >1.0 faster; r
 
 ## Kokoro Voice List
 
-The voice dropdown in `/controls` and the dashboard's Operate page (`/dashboard/operate`) is populated automatically from the active engine. For reference, the 28 Kokoro voices (English only):
+The voice dropdown on the dashboard's Operate page (`/dashboard/operate`) is populated automatically from the active engine. For reference, the 28 Kokoro voices (English only):
 
 ### American English (prefix `a`)
 | Voice ID | Description |

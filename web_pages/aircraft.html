@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aircraft</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   html, body { height:100%; overflow:hidden; margin:0; padding:0; background:var(--t-bg); }
@@ -20,11 +23,21 @@
   <p class="hint">Start it with:</p>
   <code>sudo systemctl start dump1090-fa</code>
 </div>
-<iframe id="adsb-frame" src="/adsb/"
-  onload="adsbOnLoad(this)"
-  onerror="document.getElementById('adsb-error').style.display='flex';this.style.display='none';">
-</iframe>
+<iframe id="adsb-frame" title="ADS-B map" onload="adsbOnLoad(this)"></iframe>
 <script>
+// An iframe has no error event for an HTTP error, so the panel above never
+// showed: with dump1090 down you got the proxy's error page. Ask first.
+(function() {
+  var frm = document.getElementById('adsb-frame');
+  function down() {
+    document.getElementById('adsb-error').style.display = 'flex';
+    frm.style.display = 'none';
+  }
+  fetch('/adsb/', {method: 'GET', cache: 'no-store'})
+    .then(function(r) { if (r.ok) frm.src = '/adsb/'; else down(); })
+    .catch(down);
+})();
+
 // Inject theme CSS into the same-origin SkyAware iframe to match the
 // gateway's grey/phosphor palette. Re-injects on every iframe load
 // (SkyAware does internal page swaps that re-run body scripts).

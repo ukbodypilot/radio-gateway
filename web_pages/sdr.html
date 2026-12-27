@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SDR Control</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   /* Mode selector */
@@ -966,7 +967,14 @@ function addChannel() {
 }
 
 function removeChannel(idx) {
-  postJson('/sdrcmd', {cmd: 'single_remove_channel', index: idx})
+  // Confirm by what the channel is, and send its frequency so the gateway
+  // refuses if its list no longer matches this page (removal is by index).
+  var cur = gatherChannelsFromUI()[idx] || {};
+  var what = 'channel ' + (idx + 1) + ' (' + (cur.freq || '?') + ' MHz' + (cur.label ? ', ' + cur.label : '') + ')';
+  if (!confirm('Remove ' + what + '? The tuners restart.')) return;
+  var shown = singleChannels[idx] || {};       // as rendered, before any unsaved edit
+  var shownFreq = shown.frequency || shown.freq;
+  postJson('/sdrcmd', {cmd: 'single_remove_channel', index: idx, freq: shownFreq})
     .then(function(d) {
       if (d.ok) {
         singleChannels = gatherChannelsFromUI();
@@ -1225,6 +1233,7 @@ function loadSettingsToUI(d) {
 }
 
 function applySettings() {
+  if (!confirm('Apply and restart both tuners? Audio stops for about 12 seconds.')) return;
   var btn = document.getElementById('sdr-apply-btn');
   btn.disabled = true;
   btn.textContent = 'Restarting...';
@@ -1255,6 +1264,9 @@ function sdrCmd(cmd) {
     .then(function(d) {
       setStatus('sdr-apply-status', d.ok ? cmd + ' OK' : 'Error: ' + (d.error || ''), d.ok ? 'ok' : 'err');
       setTimeout(function() { setStatus('sdr-apply-status', ''); }, 3000);
+    })
+    .catch(function(e) {
+      setStatus('sdr-apply-status', cmd + ' failed: ' + (e && e.message ? e.message : 'no answer'), 'err');
     });
 }
 

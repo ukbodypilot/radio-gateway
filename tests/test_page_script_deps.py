@@ -22,7 +22,7 @@ def defined_in(js):
 
 
 PROVIDERS = {}
-for lib in ('common.js', 'dash.js'):
+for lib in ('common.js', 'dash.js', 'operate.js'):
     with open(os.path.join(PAGES, lib)) as f:
         PROVIDERS[lib] = defined_in(f.read())
 

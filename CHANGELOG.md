@@ -4,6 +4,28 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Security: APRS, Winlink and endpoint names are escaped on the web pages.** The packet page put APRS calls,
+  paths and comments, Winlink subjects and gateway directory fields into the page raw, so a beacon with HTML in its
+  comment ran script in the logged-in dashboard. Endpoint names were raw in the shell's meter strip and inside the
+  endpoint cards' button handlers. One `esc()` in `common.js` replaces the page copies.
+- **Failures show up**: `postJson`/`getJson` turn a non-JSON reply (a login page, a proxy error) into a readable error,
+  a JSON error reply keeps its message, and a failed request nobody handled shows a toast. One `toast()` for every
+  page.
+- **Polling pauses while the tab is hidden** (the shell polled about 6 times a second from a phone in a pocket) and
+  catches up when it is shown again.
+- **Phone layout**: the shell is one screen tall with only the page scrolling (it had two nested scroll areas and the
+  iOS 100vh gap); wide tables scroll sideways inside their card.
+- **SDR channel Remove, SDR Apply and Transcriber Restart ask first.** Remove names the channel and is refused if the
+  gateway's list no longer matches the page.
+- **Pages load faster**: ETag revalidation and gzip for `/pages/*` and the page routes; `rig.css` is linked directly
+  instead of through an `@import`; the routing page no longer loads 284 KB of dagre it never used; Leaflet loads with
+  an integrity check; the Operate page's helpers moved from `common.js` to `operate.js`.
+- **`/controls` redirects to the dashboard's Operate page** (it was an unlinked second copy of Operate and Endpoints).
+  Processes is in the System menu.
+- **Accessibility**: muted text is AA contrast (`--t-text-mute` 5.0:1); packet tabs, Winlink rows, report headers and
+  clear buttons work from the keyboard; inputs without a label get their placeholder as an accessible name.
+- The aircraft page shows its "ADS-B unavailable" panel when dump1090 is down (an iframe never reported the error).
+
 - **Fixed a rare tick error** when a link endpoint connected or dropped mid-tick ("dictionary changed size during
   iteration"); every loop over the endpoints now walks a copy.
 - **Gains and endpoint settings survive a crash mid-save**: `source_gains.json` and the D75 and IC-7100 endpoint

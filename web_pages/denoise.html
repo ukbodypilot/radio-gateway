@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Denoise</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   /* Denoise page: every bus's DP8 settings in one place, plus where it
@@ -230,12 +231,12 @@ function render(d){
     if (det.totals) g += kv('Chunks served', det.totals.chunks + (det.totals.refused ? ' · <span class="yellow">' + det.totals.refused + ' refused</span>' : ''));
     if (det.uptime_s != null) g += kv('Up', fmtSecs(det.uptime_s));
     if (det.streams && det.streams.length) {
-      g += '<table class="streams"><tr class="dim"><td>bus</td><td>ms avg</td><td>ms max</td><td>chunks</td></tr>';
+      g += '<div class="table-scroll"><table class="streams"><tr class="dim"><td>bus</td><td>ms avg</td><td>ms max</td><td>chunks</td></tr>';
       det.streams.forEach(function(s){
         g += '<tr><td class="white">' + esc(String(s.bus).replace(/^bus_/, '')) + '</td><td>' + (s.proc_ms_avg == null ? '—' : s.proc_ms_avg)
           + '</td><td>' + s.proc_ms_max + '</td><td>' + s.chunks + '</td></tr>';
       });
-      g += '</table>';
+      g += '</table></div>';
     }
     if (det.error) g += '<div class="err-line">Status endpoint: ' + esc(det.error) + '</div>';
     g += '</div>';

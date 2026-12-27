@@ -3,9 +3,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Packet Radio</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
   .pkt-tabs { display: flex; gap: 0; border-bottom: 2px solid var(--t-border); margin-bottom: var(--s-3); }
   .pkt-tab {
@@ -211,11 +212,11 @@
 </head><body>
 
 <!-- Tabs -->
-<div class="pkt-tabs">
-  <div class="pkt-tab active" onclick="switchTab('status')">Status</div>
-  <div class="pkt-tab" onclick="switchTab('aprs')">APRS</div>
-  <div class="pkt-tab" onclick="switchTab('winlink')">Winlink</div>
-  <div class="pkt-tab" onclick="switchTab('bbs')">BBS</div>
+<div class="pkt-tabs" role="tablist">
+  <div class="pkt-tab active" role="tab" tabindex="0" onclick="switchTab('status')">Status</div>
+  <div class="pkt-tab" role="tab" tabindex="0" onclick="switchTab('aprs')">APRS</div>
+  <div class="pkt-tab" role="tab" tabindex="0" onclick="switchTab('winlink')">Winlink</div>
+  <div class="pkt-tab" role="tab" tabindex="0" onclick="switchTab('bbs')">BBS</div>
 </div>
 
 <!-- Status Tab -->
@@ -284,7 +285,7 @@
   <div class="pkt-card" id="dw-log-card">
     <div class="dw-log-head">
       <span>Direwolf Log</span>
-      <span class="dw-log-toggle" onclick="toggleDwLog()">hide</span>
+      <span class="dw-log-toggle" role="button" tabindex="0" onclick="toggleDwLog()">hide</span>
     </div>
     <div id="dw-log"></div>
   </div>
@@ -653,7 +654,7 @@ function pollPackets() {
       var p = packets[i];
       var t = new Date(p.time * 1000);
       var ts = t.toLocaleTimeString();
-      html += '<div><span class="pkt-log-time">' + ts + '</span> <span class="pkt-log-src">' + p.src + '</span>&gt;' + p.dst + ': ' + p.info + '</div>';
+      html += '<div><span class="pkt-log-time">' + ts + '</span> <span class="pkt-log-src">' + esc(p.src) + '</span>&gt;' + esc(p.dst) + ': ' + esc(p.info) + '</div>';
     }
     log.innerHTML = html;
   });
@@ -819,17 +820,17 @@ function loadWinlinkGateways() {
     d.gateways.forEach(function(gw) {
       var icon = L.divIcon({
         className: '',
-        html: '<div class="aprs-gw-label">' + gw.callsign + '</div>',
+        html: '<div class="aprs-gw-label">' + esc(gw.callsign) + '</div>',
         iconAnchor: [12, 12]
       });
-      var active = gw.hours_since >= 0 ? (gw.hours_since < 1 ? '<span class="pop-live">Active now</span>' : gw.hours_since + 'h ago') : '?';
+      var active = gw.hours_since >= 0 ? (gw.hours_since < 1 ? '<span class="pop-live">Active now</span>' : esc(gw.hours_since) + 'h ago') : '?';
       var popup = '<div class="aprs-popup">'
-        + '<b class="pop-call">' + gw.callsign + '</b><br>'
-        + '<b>Freq:</b> ' + gw.freq + ' MHz &nbsp; <b>Baud:</b> ' + gw.modem + '<br>'
-        + '<b>Distance:</b> ' + gw.dist_km + ' km &nbsp; <b>Range:</b> ' + (gw.range_mi || '?') + ' mi<br>'
-        + '<b>Grid:</b> ' + gw.grid + ' &nbsp; <b>Antenna:</b> ' + (gw.antenna || '?') + '<br>'
+        + '<b class="pop-call">' + esc(gw.callsign) + '</b><br>'
+        + '<b>Freq:</b> ' + esc(gw.freq) + ' MHz &nbsp; <b>Baud:</b> ' + esc(gw.modem) + '<br>'
+        + '<b>Distance:</b> ' + esc(gw.dist_km) + ' km &nbsp; <b>Range:</b> ' + esc(gw.range_mi || '?') + ' mi<br>'
+        + '<b>Grid:</b> ' + esc(gw.grid) + ' &nbsp; <b>Antenna:</b> ' + esc(gw.antenna || '?') + '<br>'
         + '<b>Last active:</b> ' + active + '<br>'
-        + '<b>Hours:</b> ' + (gw.hours || '24/7')
+        + '<b>Hours:</b> ' + esc(gw.hours || '24/7')
         + '</div>';
       var m = L.marker([gw.lat, gw.lon], {icon: icon})
         .bindPopup(popup)
@@ -890,23 +891,26 @@ function pollAprsStations() {
       var age = Math.round(now - st.last_heard);
       var ageStr = age < 60 ? age + 's' : (age < 3600 ? Math.round(age / 60) + 'm' : Math.round(age / 3600) + 'h');
       var si = aprsIcon(st.symbol);
-      var typeLabel = st.type || '';
-      var pathStr = (st.path && st.path.length) ? ' via ' + st.path.join(',') : '';
+      // Everything below is what a station sent over the air: escape it.
+      var callH = esc(call);
+      var typeLabel = esc(st.type || '');
+      var pathStr = (st.path && st.path.length) ? ' via ' + esc(st.path.join(',')) : '';
+      var commentH = esc(st.comment || '');
 
       if (st.lat !== null && st.lat !== undefined) {
         // Positioned station
-        posHtml += '<tr><td class="aprs-row-call">' + si.emoji + ' ' + call + '</td>'
+        posHtml += '<tr><td class="aprs-row-call">' + esc(si.emoji) + ' ' + callH + '</td>'
           + '<td>' + st.lat.toFixed(4) + '</td>'
           + '<td>' + (st.lon !== null ? st.lon.toFixed(4) : '—') + '</td>'
           + '<td class="aprs-row-dim">' + typeLabel + '</td>'
-          + '<td class="aprs-row-note">' + (st.comment || '') + '<span class="relay-path">' + pathStr + '</span></td>'
+          + '<td class="aprs-row-note">' + commentH + '<span class="relay-path">' + pathStr + '</span></td>'
           + '<td>' + ageStr + '</td></tr>';
 
         // Map markers with APRS symbol icons
         if (_aprsMap && st.lon !== null) {
-          var popupHtml = '<div class="aprs-popup"><b>' + si.emoji + ' ' + call + '</b><br><em>' + si.label + '</em>'
+          var popupHtml = '<div class="aprs-popup"><b>' + esc(si.emoji) + ' ' + callH + '</b><br><em>' + esc(si.label) + '</em>'
             + (pathStr ? '<br><span class="pop-path">Path:' + pathStr + '</span>' : '')
-            + '<br>' + (st.comment || '') + '</div>';
+            + '<br>' + commentH + '</div>';
           if (_aprsMarkers[call]) {
             _aprsMarkers[call].setLatLng([st.lat, st.lon]);
             _aprsMarkers[call].setIcon(aprsMarkerIcon(st.symbol));
@@ -923,9 +927,9 @@ function pollAprsStations() {
         }
       } else {
         // Heard-only station (no position data)
-        heardHtml += '<tr><td class="aprs-heard-call">' + call + '</td>'
+        heardHtml += '<tr><td class="aprs-heard-call">' + callH + '</td>'
           + '<td class="aprs-row-dim">' + typeLabel + '</td>'
-          + '<td class="aprs-heard-info">' + (st.comment || st.raw || '') + '</td>'
+          + '<td class="aprs-heard-info">' + esc(st.comment || st.raw || '') + '</td>'
           + '<td>' + ageStr + '</td></tr>';
         heardCount++;
       }
@@ -1065,16 +1069,23 @@ function wlFolder(name) {
       el.innerHTML = '<div class="pkt-muted">No messages.</div>';
       return;
     }
+    // Subject, sender and id come from the message: escape them, and pass
+    // the id through data-* rather than inside an onclick string.
     el.innerHTML = r.messages.map(function(m) {
-      return '<div class="wl-msg-row" onclick="wlRead(\'' + m.mid + '\',\'' + _wlFolder + '\')">' +
-        '<span class="wl-msg-subject">' + (m.subject || '(no subject)') + '</span>' +
-        '<span class="wl-msg-date">' + (m.date || '') + '</span>' +
-        '<div class="wl-msg-from">' + (m.from || '') + ' → ' + (m.to || '') + '</div></div>';
+      return '<div class="wl-msg-row" role="button" tabindex="0" data-mid="' + esc(m.mid) + '" data-folder="' + esc(_wlFolder) + '">' +
+        '<span class="wl-msg-subject">' + esc(m.subject || '(no subject)') + '</span>' +
+        '<span class="wl-msg-date">' + esc(m.date || '') + '</span>' +
+        '<div class="wl-msg-from">' + esc(m.from || '') + ' → ' + esc(m.to || '') + '</div></div>';
     }).join('');
+    el.querySelectorAll('.wl-msg-row').forEach(function(row) {
+      var open = function() { wlRead(row.dataset.mid, row.dataset.folder); };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', function(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
   });
 }
 function wlRead(mid, folder) {
-  pktGet('winlink/read?mid=' + mid + '&folder=' + folder).then(function(r) {
+  pktGet('winlink/read?mid=' + encodeURIComponent(mid) + '&folder=' + encodeURIComponent(folder)).then(function(r) {
     if (!r.ok) return;
     document.getElementById('wl-view-subject').textContent = r.subject || '';
     document.getElementById('wl-view-meta').textContent = (r.from || '') + ' → ' + (r.to || '') + '  ' + (r.date || '');
@@ -1084,10 +1095,12 @@ function wlRead(mid, folder) {
 }
 
 // ── Polling loop ──
-setInterval(pollStatus, 2000);
-setInterval(pollPackets, 2000);
-setInterval(pollAprsStations, 5000);
-setInterval(pollBbs, 1000);
+// Skip while the tab is hidden (these ran on a phone in a pocket too).
+function _whenShown(fn) { return function() { if (!document.hidden) fn(); }; }
+setInterval(_whenShown(pollStatus), 2000);
+setInterval(_whenShown(pollPackets), 2000);
+setInterval(_whenShown(pollAprsStations), 5000);
+setInterval(_whenShown(pollBbs), 1000);
 pollStatus();
 pollPackets();
 </script>

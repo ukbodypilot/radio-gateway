@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard — Endpoints</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <link rel="stylesheet" href="/pages/dash.css">
 </head>
@@ -113,8 +114,8 @@ function _epCardSkeleton(le) {
     + '<span class="tag '+(le.via_tunnel?'warn':'ok')+'">'+(le.via_tunnel?'CF':'LAN')+'</span>'
     + '<span class="'+connCls+'">'+(le.connected?'connected':'offline')+'</span></span>'
     + '<span class="ep-tool">'
-    + '<button class="rb rb-sm" title="Restart endpoint script" aria-label="Restart '+esc(ename)+' endpoint script" onclick="restartEndpoint(\''+esc(ename)+'\')"><span class="icon icon-refresh"></span></button>'
-    + '<button class="rb rb-sm" title="Reboot host" aria-label="Reboot '+esc(ename)+' host" onclick="rebootEndpointHost(\''+esc(ename)+'\')" style="margin-left:2px">&#x23FB;</button>'
+    + '<button class="rb rb-sm" title="Restart endpoint script" aria-label="Restart '+esc(ename)+' endpoint script" data-ep="'+esc(ename)+'" onclick="restartEndpoint(this.dataset.ep)"><span class="icon icon-refresh"></span></button>'
+    + '<button class="rb rb-sm" title="Reboot host" aria-label="Reboot '+esc(ename)+' host" data-ep="'+esc(ename)+'" onclick="rebootEndpointHost(this.dataset.ep)" style="margin-left:2px">&#x23FB;</button>'
     + '</span></div>'
     + '<div class="st-row" id="ep-status-'+sid+'"></div>'
     + '<div class="ep-hist" id="ep-hist-'+sid+'">'
@@ -128,15 +129,15 @@ function _epCardSkeleton(le) {
     + '<div class="link-row link-dir"><span class="link-label">RX</span>'
     +   '<div class="link-bar vu vu-tone-mono" data-vu-rx="'+esc(ename)+'"><div class="link-fill rx"></div></div>'
     +   '<span class="link-ctl">'
-    +     '<button onclick="linkMuteToggle(&quot;'+esc(ename)+'&quot;,&quot;rx&quot;)" class="'+(le.rx_muted?'link-mute on':'link-mute')+'" aria-pressed="'+(le.rx_muted?'true':'false')+'" aria-label="Mute '+esc(ename)+' RX" title="Mute RX">'+(le.rx_muted?'Muted':'Mute')+'</button>'
-    +     '<input type="range" min="-20" max="20" step="1" value="'+rxGain+'" class="link-slider" aria-label="'+esc(ename)+' RX gain" title="RX gain" oninput="linkGain(&quot;'+esc(ename)+'&quot;,&quot;rx_gain&quot;,this.value,this)">'
+    +     '<button data-ep="'+esc(ename)+'" onclick="linkMuteToggle(this.dataset.ep,&quot;rx&quot;)" class="'+(le.rx_muted?'link-mute on':'link-mute')+'" aria-pressed="'+(le.rx_muted?'true':'false')+'" aria-label="Mute '+esc(ename)+' RX" title="Mute RX">'+(le.rx_muted?'Muted':'Mute')+'</button>'
+    +     '<input type="range" min="-20" max="20" step="1" value="'+rxGain+'" class="link-slider" aria-label="'+esc(ename)+' RX gain" title="RX gain" data-ep="'+esc(ename)+'" oninput="linkGain(this.dataset.ep,&quot;rx_gain&quot;,this.value,this)">'
     +     '<span class="link-gain-val">'+fmtDb(rxGain)+'</span>'
     +   '</span></div>'
     + '<div class="link-row link-dir"><span class="link-label">TX</span>'
     +   '<div class="link-bar vu vu-tone-mono" data-vu-tx="'+esc(ename)+'"><div class="link-fill tx"></div></div>'
     +   '<span class="link-ctl">'
-    +     '<button onclick="linkMuteToggle(&quot;'+esc(ename)+'&quot;,&quot;tx&quot;)" class="'+(le.tx_muted?'link-mute on':'link-mute')+'" aria-pressed="'+(le.tx_muted?'true':'false')+'" aria-label="Mute '+esc(ename)+' TX" title="Mute TX">'+(le.tx_muted?'Muted':'Mute')+'</button>'
-    +     '<input type="range" min="-20" max="20" step="1" value="'+txGain+'" class="link-slider" aria-label="'+esc(ename)+' TX gain" title="TX gain" oninput="linkGain(&quot;'+esc(ename)+'&quot;,&quot;tx_gain&quot;,this.value,this)">'
+    +     '<button data-ep="'+esc(ename)+'" onclick="linkMuteToggle(this.dataset.ep,&quot;tx&quot;)" class="'+(le.tx_muted?'link-mute on':'link-mute')+'" aria-pressed="'+(le.tx_muted?'true':'false')+'" aria-label="Mute '+esc(ename)+' TX" title="Mute TX">'+(le.tx_muted?'Muted':'Mute')+'</button>'
+    +     '<input type="range" min="-20" max="20" step="1" value="'+txGain+'" class="link-slider" aria-label="'+esc(ename)+' TX gain" title="TX gain" data-ep="'+esc(ename)+'" oninput="linkGain(this.dataset.ep,&quot;tx_gain&quot;,this.value,this)">'
     +     '<span class="link-gain-val">'+fmtDb(txGain)+'</span>'
     +   '</span></div>'
     + '</div></div>';

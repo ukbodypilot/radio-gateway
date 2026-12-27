@@ -1034,7 +1034,7 @@ class SDRPlugin:
         elif action == 'single_add_channel':
             return self._add_single_channel(cmd)
         elif action == 'single_remove_channel':
-            return self._remove_single_channel(cmd.get('index', -1))
+            return self._remove_single_channel(cmd.get('index', -1), cmd.get('freq'))
         elif action == 'single_update_channel':
             return self._update_single_channel(cmd.get('index', -1), cmd)
         elif action == 'set_voice_filter':
@@ -2100,8 +2100,10 @@ class SDRPlugin:
         self._single_channels.append(ch)
         return self._restart_rtl_airband_single()
 
-    def _remove_single_channel(self, index):
-        """Remove a channel by index."""
+    def _remove_single_channel(self, index, freq=None):
+        """Remove a channel by index. With `freq` (MHz, as the page saw it) the
+        channel at that index must still be on it: a page whose list was out
+        of date could otherwise remove a different channel."""
         try:
             index = int(index)
         except (ValueError, TypeError):
@@ -2110,6 +2112,15 @@ class SDRPlugin:
             return {'ok': False, 'error': f'Invalid channel index: {index}'}
         if len(self._single_channels) <= 1:
             return {'ok': False, 'error': 'Cannot remove last channel'}
+        if freq is not None:
+            ch = self._single_channels[index]
+            have = ch.get('frequency', ch.get('freq'))
+            try:
+                if have is None or abs(float(have) - float(freq)) > 0.0005:
+                    return {'ok': False, 'error': f'Channel {index + 1} is now {have} MHz, not {freq}: '
+                                                  'reload the page and try again'}
+            except (TypeError, ValueError):
+                return {'ok': False, 'error': f'Invalid frequency: {freq}'}
         self._single_channels.pop(index)
         return self._restart_rtl_airband_single()
 

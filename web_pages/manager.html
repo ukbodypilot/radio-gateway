@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fleet Manager</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   html, body { height: 100%; }
@@ -181,7 +182,7 @@ function applyStatus(d) {
   if (d.last_run_ts) last.textContent = (d.last_run_type || '') + ' · ' + d.last_run_ts;
 }
 
-function _esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function _esc(s) { return esc(s); }   // common.js; this one missed quotes, and is used in title=""
 
 function _renderFindings(f) {
   // Older reports use a flat list of strings; newer ones nest a dict.
@@ -214,7 +215,7 @@ function loadReports() {
       try { findingsHtml = _renderFindings(r.findings); }
       catch (e) { findingsHtml = '<div class="err">Render error: ' + _esc(e.message) + '</div>'; }
       html += '<div class="rpt-entry" id="rpt-' + i + '">'
-            + '<div class="rpt-header" onclick="toggleRpt(this)">'
+            + '<div class="rpt-header" role="button" tabindex="0" onclick="toggleRpt(this)">'
             + '<span class="dot ' + cls + '">&#x25cf;</span>'
             + '<span class="rpt-task">' + _esc(r.task || '') + '</span>'
             + '<span class="rpt-ts" title="' + _esc(r.ts || '') + '">' + _esc(_fmtTs(r.ts)) + '</span>'

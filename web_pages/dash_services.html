@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard — Services</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <link rel="stylesheet" href="/pages/dash.css">
 </head>
@@ -280,7 +281,7 @@ function _aslStartPoller(inst) {
       // The link cache is from before it went down: don't show it as current.
       var s = d.ami_down_sec, dur = s == null ? '' : ' for '+(s < 120 ? s+' s' : s < 7200 ? Math.round(s/60)+' min' : s < 172800 ? Math.round(s/3600)+' h' : Math.round(s/86400)+' days');
       list.innerHTML = '<span class="dot err">&#x25cf;</span> <b style="color:var(--t-err)">Node DOWN</b>: Asterisk not answering'+dur;
-    } else if (list) { var ns=d.links||[]; list.innerHTML=ns.length?('<span class="dot ok">&#x25cf;</span> Connected: <b>'+ns.join('</b>, <b>')+'</b>'):'<div class="empty"><span class="empty-glyph">&#9675;</span>No nodes connected</div>'; }
+    } else if (list) { var ns=d.links||[]; list.innerHTML=ns.length?('<span class="dot ok">&#x25cf;</span> Connected: <b>'+ns.map(esc).join('</b>, <b>')+'</b>'):'<div class="empty"><span class="empty-glyph">&#9675;</span>No nodes connected</div>'; }
   });
 }
 function _aslRefresh() {
@@ -371,7 +372,7 @@ createPoller('/usbipstatus',10000,function(d){
   dot.title=d.server_reachable?'reachable':(d.last_error||'unreachable');
   var list=document.getElementById('usbip-devices-list');
   if(!d.devices||d.devices.length===0){list.innerHTML=d.server_reachable?'<div class="empty"><span class="empty-glyph">&#9675;</span>No exported devices</div>':'<div class="empty err"><span class="empty-glyph">&#9888;</span>Server unreachable</div>';}
-  else{list.innerHTML=d.devices.map(function(dev){return'<span class="dot '+(dev.attached?'ok':'err')+'">&#x25cf;</span> <b>'+dev.bus_id+'</b> &nbsp;'+dev.description+' <span class="usbip-dev-status">'+(dev.attached?'attached':'not attached')+'</span>';}).join('<br>');}
+  else{list.innerHTML=d.devices.map(function(dev){return'<span class="dot '+(dev.attached?'ok':'err')+'">&#x25cf;</span> <b>'+esc(dev.bus_id)+'</b> &nbsp;'+esc(dev.description)+' <span class="usbip-dev-status">'+(dev.attached?'attached':'not attached')+'</span>';}).join('<br>');}
 });
 </script>
 

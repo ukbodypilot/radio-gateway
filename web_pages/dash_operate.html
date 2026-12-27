@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard — Operate</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <link rel="stylesheet" href="/pages/dash.css">
 </head>
@@ -120,6 +121,7 @@
 </div>
 
 <script src="/pages/common.js"></script>
+<script src="/pages/operate.js"></script>
 <script src="/pages/dash.js"></script>
 <script>
 // ── Sample Player (real recorded samples) ──
@@ -188,7 +190,7 @@ function refreshSounds() {
     showToast(msg);
   });
 }
-// toggleTestLoop lives in common.js (shared with /controls). Defining it here
+// toggleTestLoop lives in common.js. Defining it here
 // too would shadow the shared version — this inline script loads after
 // common.js — and reintroduce the blind-toggle bug.
 
@@ -259,9 +261,9 @@ function updateAutomation(){
     document.getElementById('auto-header-status').innerHTML=hdr;
     var curDiv=document.getElementById('auto-current');
     if(a.current_task){curDiv.style.display='';var ct=null;for(var i=0;i<a.tasks.length;i++){if(a.tasks[i].name===a.current_task){ct=a.tasks[i];break;}}var d='<span class="white'+flashCls('auto_current',a.current_task)+'">'+a.current_task+'</span>';if(ct)d+=' &mdash; <span class="yellow">'+ct.action+'</span> on <span class="cyan">'+ct.radio+'</span>';if(a.recording)d+=' <span class="red">[RECORDING]</span>';document.getElementById('auto-current-detail').innerHTML=d;}else{curDiv.style.display='none';}
-    var t='<table class="dash-tbl"><tr><th>Task</th><th>Action</th><th>Radio</th><th>Next</th><th>Last</th></tr>';
+    var t='<div class="table-scroll"><table class="dash-tbl"><tr><th>Task</th><th>Action</th><th>Radio</th><th>Next</th><th>Last</th></tr>';
     for(var i=0;i<a.tasks.length;i++){var tk=a.tasks[i];var active=(tk.name===a.current_task);var next=tk.schedule_type==='interval'?fmtSecs(tk.next_run_secs):('at '+tk.at+(tk.last_run_date?' (done)':''));var last=tk.last_run_ago!==null?fmtSecs(tk.last_run_ago)+' ago':'--';t+='<tr'+(active?' class="active"':'')+'><td class="white">'+(active?'&#9654; ':'')+tk.name+'</td><td class="yellow">'+tk.action+'</td><td class="cyan">'+tk.radio+'</td><td>'+next+'</td><td class="dim">'+last+'</td></tr>';}
-    t+='</table>';
+    t+='</table></div>';
     if(t!==_lastAutoTasksHTML){_lastAutoTasksHTML=t;document.getElementById('auto-tasks').innerHTML=t;}
     _autoHistTick++;
     if(_autoHistTick%3===0) _fetchAutoHistory();
@@ -272,9 +274,9 @@ function _fetchAutoHistory(){
   var _ac=new AbortController();setTimeout(function(){_ac.abort();},5000);
   fetch('/automationhistory',{signal:_ac.signal}).then(r=>r.json()).then(function(hist){
     if(!hist.length){var e='<div class="empty"><span class="empty-glyph">&#9675;</span>No completed tasks yet</div>';if(e!==_lastAutoHistHTML){_lastAutoHistHTML=e;document.getElementById('auto-history').innerHTML=e;}return;}
-    var h='<table class="dash-tbl"><tr><th>Time</th><th>Task</th><th>Radio</th><th>Duration</th><th>Result</th></tr>';
+    var h='<div class="table-scroll"><table class="dash-tbl"><tr><th>Time</th><th>Task</th><th>Radio</th><th>Duration</th><th>Result</th></tr>';
     for(var i=0;i<Math.min(hist.length,20);i++){var e=hist[i];var res='';if(e.result){if(e.result.error)res='<span class="red">ERR: '+e.result.error+'</span>';else if(e.result.frequency){res=e.result.frequency+' MHz';if(e.result.recording)res+=' <span class="green">recorded</span>';if(e.result.signal&&e.result.signal.has_signal)res+=' <span class="green">signal</span>';}else if(e.result.scanned)res=e.result.scanned+' scanned, '+e.result.active+' active';else if(e.result.text)res='TTS: '+e.result.text.substring(0,30)+'...';}h+='<tr><td class="dim">'+e.time+'</td><td class="white">'+e.task+'</td><td class="cyan">'+e.radio+'</td><td>'+e.elapsed+'s</td><td>'+res+'</td></tr>';}
-    h+='</table>';
+    h+='</table></div>';
     if(h!==_lastAutoHistHTML){_lastAutoHistHTML=h;document.getElementById('auto-history').innerHTML=h;}
   }).catch(function(){}).finally(function(){_autoHistBusy=false;});
 }

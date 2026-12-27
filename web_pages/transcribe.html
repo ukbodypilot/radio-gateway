@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live Transcription</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   /* Transcribe page — uses the gateway's standard CSS tokens
@@ -840,6 +841,7 @@ function switchRemoteModel() {
 }
 
 function restartTranscriber() {
+  if (!confirm('Restart the transcriber? Transcription pauses while the model reloads.')) return;
   setConfig('restart', true);
   _lastTimestamp = 0;
   _configSynced = false;
@@ -857,7 +859,7 @@ function restartTranscriber() {
   document.getElementById('ps-chart').innerHTML = '';
 }
 
-setInterval(poll, 500);
+setInterval(function() { if (!document.hidden) poll(); }, 500);   // not while hidden
 poll();
 </script>
 </body>

@@ -11,11 +11,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="preload" href="/pages/fonts/BarlowSemiCondensed-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/pages/fonts/DSEG7Classic-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   /* Shell-local styles. Theme vars come from common.css. */
   * { margin: 0; padding: 0; }
-  body { display: flex; flex-direction: column; height: 100vh; padding: 0; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: 0; }
 
   /* Header — one row: identity plate, menus, monitor keys. */
   #shell-bar {
@@ -291,8 +292,11 @@
   /* Phones and narrow tablets: identity + levels toggle / five equal menus /
      monitor keys (scrolls sideways rather than widening the page). */
   @media (max-width: 900px) {
-    body { height: auto; overflow: auto; }
-    #shell-frame { flex: none; height: calc(100vh - 96px); }
+    /* One scroll area: the page in the frame. The whole shell used to
+       scroll too, around a frame sized to a guessed 96 px header and the
+       iOS 100vh (taller than the visible screen). */
+    body { height: 100vh; height: 100dvh; overflow: hidden; }
+    #shell-frame { flex: 1 1 auto; min-height: 0; }
     #shell-bar { padding: 0 var(--s-2); gap: 0; }
     .shell-nav { width: 100%; }
     .id-cluster.shell-id { flex: 1 0 100%; justify-content: flex-start; border-right: none; min-height: 40px; margin: 0; padding: 0 var(--s-1); }
@@ -362,6 +366,7 @@
       <a href="/grafana" target="content" onclick="setActive(this)">Metrics</a>
       <a href="/config" target="content" onclick="setActive(this)">Config</a>
       <a href="/logs" target="content" onclick="setActive(this)">Logs</a>
+      <a href="/processes" target="content" onclick="setActive(this)">Processes</a>
       <button id="act-style" type="button" class="nav-set" title="How the header shows overall audio activity (saved in this browser)" onclick="toggleActStyle(event)">Audio activity <b id="act-style-val"></b></button>
     </div></div>
     <span class="shell-pcm">
@@ -1069,7 +1074,7 @@ function _sbEnsure(key, label) {
   var r = _sbRows[key];
   if (r) return r;
   var row = document.createElement('div'); row.className = 'sb';
-  row.innerHTML = '<span class="sb-label">'+label+'</span>'
+  row.innerHTML = '<span class="sb-label">'+esc(label)+'</span>'   // label may be an endpoint's self-reported name
                 + '<span class="sb-track"><span class="sb-bar"></span><span class="sb-peak"></span></span>'
                 + '<span class="mute-ind" style="display:none">M</span>';
   r = { row: row, bar: row.children[1].firstChild, peak: row.children[1].children[1], mute: row.children[2] };

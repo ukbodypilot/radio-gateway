@@ -765,6 +765,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _DeskCmdsMixin, _CertsMi
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_title_prefix}Radio Gateway - {title}</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   :root {{

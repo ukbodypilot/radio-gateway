@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Google Drive</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   .gd-row { display:flex; gap:var(--s-3); align-items:center; margin-bottom:var(--s-1);
@@ -63,6 +64,7 @@
   Set <b>ENABLE_GDRIVE</b>, <b>GDRIVE_REMOTE</b>, and <b>GDRIVE_FOLDER</b> in the config.
 </div>
 
+<script src="/pages/common.js"></script>
 <script>
 function setVal(id, text, cls) {
   var el = document.getElementById(id);
@@ -122,7 +124,7 @@ function refreshFiles() {
       var size = f.size ? fmtBytes(parseInt(f.size)) : '--';
       var mod = f.modifiedTime ? f.modifiedTime.replace('T',' ').replace('Z','').substring(0,19) : '--';
       var mime = (f.mimeType || '').split('/').pop().substring(0,20);
-      html += '<tr><td>' + f.name + '</td><td class="file-size">' + size + '</td><td>' + mod + '</td><td>' + mime + '</td></tr>';
+      html += '<tr><td>' + esc(f.name) + '</td><td class="file-size">' + size + '</td><td>' + mod + '</td><td>' + mime + '</td></tr>';
     }
     tbody.innerHTML = html;
   }).catch(function(e) {

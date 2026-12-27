@@ -1,6 +1,6 @@
 /* Radio Gateway — gateway-specific styles. The shared house style (fonts, --t-* tokens, base elements,
-   buttons, status colours, form wells) is rig.css; @import puts it first. */
-@import url('/pages/rig.css');
+   buttons, status colours, form wells) is rig.css. Pages link rig.css first
+   themselves (an @import here made it a second, serial download). */
 /* page padding of the gateway's own pages (rig.css leaves body padding to each app) */
 body { padding: var(--s-3) var(--s-4) var(--s-4); }
 /* Status grid rows (key/value readouts) — label above value reads faster
@@ -477,3 +477,9 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
                     border: 1px solid transparent; border-radius: var(--r-sm); }
 .rgc-range button:hover { color: var(--t-text); }
 .rgc-range button.on { color: var(--t-accent); border-color: var(--t-border-hi); background: var(--t-btn); }
+
+
+/* Wide tables scroll sideways inside their card on a phone instead of
+   widening the page. common.js wraps every table in the page source;
+   pages that build a table in script wrap it themselves. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
