@@ -49,6 +49,8 @@ All notable changes to Radio Gateway.
   page re-sends the key every second and the gateway unkeys by itself 2.5 s after the keepalives stop (tab hidden,
   phone locked, network gone). One `holdToTalk()` in `common.js`; new `ptt_hold` on `/linkcmd`, `/d75cmd`, `/kv4pcmd`
   and `MIC_PTT_HOLD` on `/catcmd`. The old toggle commands still work for scripts and MCP tools. IC-7100 unchanged.
+  Only a press keys: a keepalive or press that arrives after the release, or a keepalive after a network stall, is
+  refused (it used to key the radio for another 2.5 s), and a key-on the time-out withholds is reported as not keyed.
 - **Bus auto-PTT uses `PTT_TIMEOUT_SECONDS`** for its forced unkey (it was a separate hard-coded 180 s; with the
   time-out off it stays at 180 s).
 

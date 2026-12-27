@@ -679,11 +679,11 @@ function showPTT(p) {
 // gateway's dead-man behind it. It used to latch on one click, so a stray
 // tap on a phone kept the radio keyed until the time-out.
 document.addEventListener('DOMContentLoaded', function() {
-  holdToTalk(document.getElementById('ptt-btn'), function(state, keepalive) {
+  holdToTalk(document.getElementById('ptt-btn'), function(state, keepalive, id) {
     if (!keepalive) setText(document.getElementById('ptt-note'), state ? 'Keying...' : 'Releasing...');
     var seq = ++_pttSeq;
     if (!keepalive) _pttBusy++;
-    return postJson('/catcmd', {cmd: 'MIC_PTT_HOLD', state: state, keepalive: keepalive})
+    return postJson('/catcmd', {cmd: 'MIC_PTT_HOLD', state: state, keepalive: keepalive, hold: id})
       .then(function(d) {
         if (!keepalive) _pttBusy--;
         if (seq === _pttSeq && d.ptt) showPTT(d.ptt);

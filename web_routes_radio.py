@@ -120,6 +120,8 @@ class _HoldTimer:
         self.label = label
         self._lock = threading.Lock()
         self._timers = {}     # key (endpoint name) -> threading.Timer
+        self._ops = {}        # key -> RLock: one press/release/expiry at a time
+        self._released = {}   # key -> ids of the last presses that were let go
 
     def arm(self, link, ep, release=None):
         """(Re)start the dead-man for `ep`. `release` is called on expiry;
@@ -147,17 +149,35 @@ class _HoldTimer:
         with self._lock:
             return ep in self._timers
 
-    def _expired(self, ep, release):
+    def op(self, ep):
+        """Lock for one radio, held from the decision until the command is sent.
+        Each request has its own thread: without it a release could go out
+        between a press's decision and its key-on, with no dead-man left."""
         with self._lock:
-            if self._timers.get(ep) is not threading.current_thread():
-                return            # re-armed or cancelled meanwhile
-            self._timers.pop(ep, None)
-        print(f"[{self.label}] Hold-to-talk: no keepalive from the page for "
-              f"{self.TIMEOUT:g}s, releasing {ep}", flush=True)
-        try:
-            release()
-        except Exception:
-            log_exc()
+            return self._ops.setdefault(ep, threading.RLock())
+
+    def let_go(self, ep, hold_id):
+        """Remember a released press, so its late messages can't key again."""
+        if hold_id:
+            with self._lock:
+                self._released[ep] = (self._released.get(ep, []) + [hold_id])[-16:]
+
+    def was_let_go(self, ep, hold_id):
+        with self._lock:
+            return bool(hold_id) and hold_id in self._released.get(ep, ())
+
+    def _expired(self, ep, release):
+        with self.op(ep):
+            with self._lock:
+                if self._timers.get(ep) is not threading.current_thread():
+                    return            # re-armed or cancelled meanwhile
+                self._timers.pop(ep, None)
+            print(f"[{self.label}] Hold-to-talk: no keepalive from the page for "
+                  f"{self.TIMEOUT:g}s, releasing {ep}", flush=True)
+            try:
+                release()
+            except Exception:
+                log_exc()
 
     @staticmethod
     def release(link, ep):
@@ -172,24 +192,49 @@ _link_hold = _HoldTimer('Link')       # D75, KV4P and other link endpoints
 _th9800_hold = _HoldTimer('TH-9800')
 
 
-def _link_ptt_hold(gw, link, ep, data):
-    """Hold-to-talk for any link endpoint: {cmd:'ptt_hold', state, keepalive}.
+def _hold_ptt(timer, key, data, key_on, key_off):
+    """One hold-to-talk message from a page: {state, keepalive, hold}.
 
-    state true keys once and arms the dead-man; a keepalive (state true again)
-    only re-arms it, so the radio sees one key-up per press. state false, or
-    no keepalive for _HoldTimer.TIMEOUT seconds, unkeys."""
-    on = bool(data.get('state'))
-    if not on:
-        _link_hold.cancel(ep)
+    Only a press keys the radio. Messages can arrive late or out of order
+    (each has its own connection and thread), so:
+      * a keepalive only re-arms the dead-man of a key that is still held. After
+        a release, a time-out or a network stall it is refused, never keyed;
+      * `hold` is the page's id for one press. Once that press was let go,
+        nothing else with its id does anything, not even the press itself.
+    key_on/key_off return {'ok': bool, 'error': ...}."""
+    on, hold_id = bool(data.get('state')), str(data.get('hold') or '')[:64]
+    with timer.op(key):
+        if not on:
+            timer.cancel(key)
+            timer.let_go(key, hold_id)
+            return {'ptt': False, **key_off()}
+        if timer.was_let_go(key, hold_id):
+            return {'ok': False, 'ptt': False, 'error': 'already released'}
+        held = timer.held(key)
+        if data.get('keepalive') and not held:
+            return {'ok': False, 'ptt': False,
+                    'error': 'transmit stopped: the gateway lost touch with this page. Press again'}
+        timer.arm(None, key, release=key_off)   # before the send: a lost reply still expires
+        if held:
+            return {'ok': True, 'ptt': True}
+        result = key_on()
+        if not result.get('ok'):
+            timer.cancel(key)
+        return {'ptt': bool(result.get('ok')), **result}
+
+
+def _link_ptt_hold(gw, link, ep, data):
+    """Hold-to-talk for any link endpoint (D75, KV4P, ...). See _hold_ptt."""
+    def key_on():
+        if link.send_command_to(ep, {'cmd': 'ptt', 'state': True}):
+            return {'ok': True}
+        return {'ok': False, 'error': 'the transmit time-out is holding this radio off; let go and press again'}
+
+    def key_off():
         link.send_command_to(ep, {'cmd': 'ptt', 'state': False})
-        return {'ok': True, 'ptt': False}
-    first = not _link_hold.held(ep)
-    _link_hold.arm(link, ep)        # before the send: a lost reply still expires
-    if first:
-        # Only the press keys. A keepalive never re-keys, so a time-out or a
-        # bus that released the radio mid-hold stays released.
-        link.send_command_to(ep, {'cmd': 'ptt', 'state': True})
-    return {'ok': True, 'ptt': True}
+        return {'ok': True}
+
+    return _hold_ptt(_link_hold, ep, data, key_on, key_off)
 
 
 def _ic7100_ptt_hold(gw, link, ep, data):
@@ -629,22 +674,18 @@ def handle_catcmd(handler, parent):
             if _th is None:
                 result = {'ok': False, 'error': 'TH-9800 is not running'}
             else:
-                on = bool(data.get('state'))
-                if not on:
-                    _th9800_hold.cancel('th9800')
-                    r = _th.execute({'cmd': 'ptt', 'state': False})
-                else:
-                    first = not _th9800_hold.held('th9800')
-                    _th9800_hold.arm(None, 'th9800', release=lambda: _th.execute(
-                        {'cmd': 'ptt', 'state': False}))
-                    r = _th.execute({'cmd': 'ptt', 'state': True}) if first else {'ok': True}
-                    if first and r.get('error') and _th._ptt_active:
+                def _key_on():
+                    r = _th.execute({'cmd': 'ptt', 'state': True})
+                    if r.get('error') and _th._ptt_active:
                         _th._set_ptt(False)
-                    if first and not r.get('ok'):
-                        _th9800_hold.cancel('th9800')
-                result = {'ok': r.get('ok', False), 'ptt': _th.ptt_view()}
-                if r.get('error'):
-                    result['error'] = r['error']
+                    return {'ok': bool(r.get('ok')), **({'error': r['error']} if r.get('error') else {})}
+
+                def _key_off():
+                    r = _th.execute({'cmd': 'ptt', 'state': False})
+                    return {'ok': bool(r.get('ok')), **({'error': r['error']} if r.get('error') else {})}
+
+                result = _hold_ptt(_th9800_hold, 'th9800', data, _key_on, _key_off)
+                result['ptt'] = _th.ptt_view()
         elif cmd == 'MIC_PTT' and gw:
             # Key/unkey TH-9800 via configured PTT_METHOD, regardless of TX_RADIO.
             # The page says which state it wants. Without one (an old page) flip

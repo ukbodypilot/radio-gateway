@@ -123,13 +123,13 @@ function getJson(url) {
 // gone, or the release lost. A stray tap is a short key, never a latch, and
 // a stale page can't invert the state because every request names it.
 //
-//   holdToTalk(btn, function(state, keepalive) { return postJson(...); },
+//   holdToTalk(btn, function(state, keepalive, id) { return postJson(...); },
 //              {onChange: function(held) {...}})
 //
 // `send` must return a promise; a reply with ok:false releases the button.
 function holdToTalk(btn, send, opts) {
   opts = opts || {};
-  var held = false, timer = null, seq = 0;
+  var held = false, timer = null, seq = 0, id = '';
   function setHeld(on) {
     held = on;
     btn.classList.toggle('on', on);
@@ -141,7 +141,8 @@ function holdToTalk(btn, send, opts) {
     if (held || btn.disabled) return;
     setHeld(true);
     var my = ++seq;
-    Promise.resolve(send(true, false)).then(function(d) {
+    id = Math.random().toString(36).slice(2) + Date.now().toString(36);   // this press; see _hold_ptt
+    Promise.resolve(send(true, false, id)).then(function(d) {
       if (my === seq && held && d && d.ok === false) {
         release();
         if (opts.onError) opts.onError(d.error || 'Not keyed');
@@ -153,7 +154,15 @@ function holdToTalk(btn, send, opts) {
       // A page that re-rendered the button away mid-hold gets no pointerup
       // from it: stop and release rather than keep the key alive.
       if (!btn.isConnected) { release(); return; }
-      if (held) Promise.resolve(send(true, true)).catch(function() {});
+      if (!held) return;
+      // Refused: the gateway already unkeyed (network stall). Show it as
+      // released instead of letting the operator talk to nobody.
+      Promise.resolve(send(true, true, id)).then(function(d) {
+        if (my === seq && held && d && d.ok === false) {
+          release();
+          if (opts.onError) opts.onError(d.error || 'Not keyed');
+        }
+      }, function() {});
     }, 1000);
   }
   function release() {
@@ -161,7 +170,7 @@ function holdToTalk(btn, send, opts) {
     if (!held) return;
     setHeld(false);
     seq++;
-    Promise.resolve(send(false, false)).catch(function() {
+    Promise.resolve(send(false, false, id)).catch(function() {
       if (opts.onError) opts.onError('Release not confirmed; the gateway unkeys in 2.5 s');
     });
   }

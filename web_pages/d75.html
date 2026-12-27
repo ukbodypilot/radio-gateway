@@ -587,8 +587,8 @@ function _setCls(id, base, extra) {
 // that the gateway flipped from its own cached state.
 document.addEventListener('DOMContentLoaded', function() {
   var b = document.getElementById('d75-ptt-btn');
-  if (b) holdToTalk(b, function(state, keepalive) {
-    return postJson('/d75cmd', {cmd: 'ptt_hold', state: state, keepalive: keepalive});
+  if (b) holdToTalk(b, function(state, keepalive, id) {
+    return postJson('/d75cmd', {cmd: 'ptt_hold', state: state, keepalive: keepalive, hold: id});
   }, {onError: function(e) { _d75flash('PTT: ' + e, 'err'); }});
 });
 

@@ -9,8 +9,11 @@ Before this, D75, KV4P and the endpoint buttons were toggles, so a stray tap
 on a phone latched a transmitter until the time-out.
 """
 
+import io
+import json
 import os
 import sys
+import threading
 import time
 import types
 import unittest
@@ -88,6 +91,98 @@ class LinkHold(unittest.TestCase):
         self.gw._link_ptt_active['D75'] = False    # the time-out unkeyed it
         self.hold(state=True, keepalive=True)
         self.assertEqual(self.link.keys(), [True])
+
+
+    # Messages that arrive late or out of order must never key the radio.
+
+    def test_keepalive_after_the_release_does_not_key(self):
+        self.hold(state=True)
+        self.hold(state=False)
+        r = self.hold(state=True, keepalive=True)
+        self.assertFalse(r['ok'])
+        self.assertFalse(r['ptt'])
+        self.assertEqual(self.link.keys(), [True, False])
+
+    def test_keepalive_after_a_network_stall_does_not_key(self):
+        self.hold(state=True)
+        self.assertTrue(_wait_for(lambda: self.link.keys() == [True, False]))
+        self.assertFalse(self.hold(state=True, keepalive=True)['ok'])
+        self.assertEqual(self.link.keys(), [True, False])
+
+    def test_press_that_arrives_after_its_own_release_does_not_key(self):
+        self.hold(state=False, hold='tap1')
+        self.assertFalse(self.hold(state=True, hold='tap1')['ok'])
+        self.assertNotIn(True, self.link.keys())
+        self.assertTrue(self.hold(state=True, hold='tap2')['ok'])     # the next press works
+        self.assertIn(True, self.link.keys())
+
+    def test_refused_key_is_reported_and_not_held(self):
+        self.link.send_command_to = lambda ep, cmd: False      # the time-out withholds it
+        r = self.hold(state=True)
+        self.assertFalse(r['ok'])
+        self.assertFalse(r['ptt'])
+        self.assertIn('time-out', r['error'])
+        self.assertFalse(wr._link_hold.held('D75'))
+
+    def test_release_during_a_slow_key_up_is_sent_after_it(self):
+        send = self.link.send_command_to
+
+        def slow(ep, cmd):
+            if cmd['state']:
+                time.sleep(0.15)
+            return send(ep, cmd)
+        self.link.send_command_to = slow
+        t = threading.Thread(target=self.hold, kwargs={'state': True, 'hold': 'a'})
+        t.start()
+        time.sleep(0.05)
+        self.hold(state=False, hold='a')
+        t.join()
+        self.assertEqual(self.link.keys(), [True, False])
+
+
+class TH9800Hold(unittest.TestCase):
+    """MIC_PTT_HOLD through the real /catcmd handler."""
+
+    def setUp(self):
+        wr._th9800_hold = wr._HoldTimer('TH-9800')
+        wr._th9800_hold.TIMEOUT = 0.3
+        self.keys = []
+        test = self
+
+        class Radio:
+            _ptt_active = False
+
+            def execute(self, cmd):
+                test.keys.append(cmd['state'])
+                self._ptt_active = cmd['state']
+                return {'ok': True}
+
+            def ptt_view(self):
+                return {'on': self._ptt_active}
+        self.gw = types.SimpleNamespace(th9800_plugin=Radio(), cat_client=None)
+
+    def tearDown(self):
+        wr._th9800_hold.cancel('th9800')
+
+    def post(self, **data):
+        body = json.dumps({'cmd': 'MIC_PTT_HOLD', **data}).encode()
+        out = io.BytesIO()
+        h = types.SimpleNamespace(
+            headers={'Content-Length': str(len(body))}, rfile=io.BytesIO(body), wfile=out,
+            send_response=lambda *a: None, send_header=lambda *a: None, end_headers=lambda: None)
+        wr.handle_catcmd(h, types.SimpleNamespace(gateway=self.gw))
+        return json.loads(out.getvalue())
+
+    def test_press_keepalive_release_then_a_late_keepalive(self):
+        self.assertEqual(self.post(state=True, hold='a')['ptt'], {'on': True})
+        self.assertTrue(self.post(state=True, keepalive=True, hold='a')['ok'])
+        self.assertEqual(self.post(state=False, hold='a')['ptt'], {'on': False})
+        self.assertFalse(self.post(state=True, keepalive=True, hold='a')['ok'])
+        self.assertEqual(self.keys, [True, False])
+
+    def test_silence_unkeys(self):
+        self.post(state=True, hold='a')
+        self.assertTrue(_wait_for(lambda: self.keys == [True, False]))
 
 
 class GenericRelease(unittest.TestCase):

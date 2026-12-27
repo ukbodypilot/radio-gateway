@@ -64,8 +64,8 @@ function _bindLinkPtt(root) {
   _epPtt = {};
   root.querySelectorAll('[data-ptt-ep]').forEach(function(b) {
     var ep = b.dataset.pttEp;
-    _epPtt[ep] = holdToTalk(b, function(state, keepalive) {
-      return postJson('/linkcmd', {endpoint: ep, cmd: 'ptt_hold', state: state, keepalive: keepalive});
+    _epPtt[ep] = holdToTalk(b, function(state, keepalive, id) {
+      return postJson('/linkcmd', {endpoint: ep, cmd: 'ptt_hold', state: state, keepalive: keepalive, hold: id});
     }, {onError: function(e) { if (window.showToast) showToast(ep + ' PTT: ' + e, 'err'); }});
   });
 }
