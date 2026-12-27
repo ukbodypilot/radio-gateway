@@ -55,10 +55,18 @@
 // ══ Gateway Link ═══════════════════════════════════════════════════════════
 window._lastLinkEndpoints = [];
 function linkCmd(ep, cmd){ cmd.endpoint=ep; return postJson('/linkcmd',cmd).catch(function(){return{};}); }
-window._linkPttState = {};
-function linkPttToggle(ep) {
-  if(window._linkPttState[ep]===undefined){ for(var i=0;i<window._lastLinkEndpoints.length;i++){if(window._lastLinkEndpoints[i].name===ep){window._linkPttState[ep]=window._lastLinkEndpoints[i].ptt_active;break;}} }
-  var next=!window._linkPttState[ep]; window._linkPttState[ep]=next; linkCmd(ep,{cmd:'ptt',state:next});
+// Link PTT is hold-to-talk (holdToTalk in common.js): keyed only while held,
+// with the gateway's dead-man behind it. It used to toggle from a state this
+// page guessed, so a stale page could key when you meant to release.
+var _epPtt = {};      // endpoint name -> holdToTalk handle
+function _bindLinkPtt(root) {
+  _epPtt = {};
+  root.querySelectorAll('[data-ptt-ep]').forEach(function(b) {
+    var ep = b.dataset.pttEp;
+    _epPtt[ep] = holdToTalk(b, function(state, keepalive) {
+      return postJson('/linkcmd', {endpoint: ep, cmd: 'ptt_hold', state: state, keepalive: keepalive});
+    }, {onError: function(e) { if (window.showToast) showToast(ep + ' PTT: ' + e, 'err'); }});
+  });
 }
 function fmtDb(v){ v=parseInt(v)||0; return (v>0?'+':'')+v+' dB'; }
 // The readout follows the thumb while dragging (it used to change only when
@@ -115,7 +123,7 @@ function _epCardSkeleton(le) {
     + '</div>'
     + '<div class="link-ctrl-sep link-body">';
   if (le.capabilities && le.capabilities.ptt)
-    h += '<button onclick="linkPttToggle(&quot;'+esc(ename)+'&quot;)" class="'+(le.ptt_active?'link-ptt on':'link-ptt')+'">'+(le.ptt_active?'PTT ON':'PTT')+'</button>';
+    h += '<button class="link-ptt" data-ptt-ep="'+esc(ename)+'" title="Hold to talk" aria-label="Hold to talk on '+esc(ename)+'">PTT</button>';
   h += '<div class="link-col">'
     + '<div class="link-row link-dir"><span class="link-label">RX</span>'
     +   '<div class="link-bar vu vu-tone-mono" data-vu-rx="'+esc(ename)+'"><div class="link-fill rx"></div></div>'
@@ -207,7 +215,9 @@ createStatusPoller(function(s) {
 
   // Rebuild card skeletons only when identity/connection/PTT/mute changes.
   var lciKey = JSON.stringify(eps.map(function(e){
-    return {n:e.name, c:e.connected, p:e.ptt_active, m:e.rx_muted, m2:e.tx_muted, t:e.via_tunnel};
+    // PTT is updated in place below: a rebuild would swap the button out
+    // from under a finger that is holding it.
+    return {n:e.name, c:e.connected, m:e.rx_muted, m2:e.tx_muted, t:e.via_tunnel};
   }));
   if (lciKey !== _lastLciKey) {
     _lastLciKey = lciKey; _lastEpStatusHTML = {};
@@ -216,6 +226,7 @@ createStatusPoller(function(s) {
       h += '<div class="'+(i>0?'ep-sep':'')+'">'+_epCardSkeleton(eps[i])+'</div>';
     }
     list.innerHTML = h;
+    _bindLinkPtt(list);
   }
 
   var connected = eps.filter(function(e){ return e.connected; }).length;
@@ -231,6 +242,12 @@ createStatusPoller(function(s) {
       if (_lastEpStatusHTML[sid] !== eh) { _lastEpStatusHTML[sid] = eh; row.innerHTML = eh; }
     }
     epHistDraw(le, sid);
+    var _pb = list.querySelector('[data-ptt-ep="' + CSS.escape(le.name) + '"]');
+    if (_pb) {
+      var _held = _epPtt[le.name] && _epPtt[le.name].isHeld();
+      _pb.classList.toggle('on', !!le.ptt_active || _held);
+      setText(_pb, le.ptt_active ? 'PTT ON' : 'PTT');
+    }
     var _rxEl = document.querySelector('[data-vu-rx="' + le.name + '"]');
     var _txEl = document.querySelector('[data-vu-tx="' + le.name + '"]');
     if (_rxEl && window.RG && RG.vu) RG.vu.set(_rxEl, le.level || 0);

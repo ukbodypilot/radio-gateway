@@ -45,6 +45,8 @@ def handle_d75cmd(handler, parent):
             if cmd == 'cat':
                 _link.send_command_to(_d75_ep, {'cmd': 'cat', 'raw': args})
                 result = {'ok': True, 'response': f'sent via link endpoint'}
+            elif cmd == 'ptt_hold':
+                result = _link_ptt_hold(gw, _link, _d75_ep, data)
             elif cmd == 'ptt':
                 # Toggle: check current state from cached endpoint status
                 _ptt_now = getattr(gw, '_link_ptt_active', {}).get(_d75_ep, False)
@@ -102,29 +104,35 @@ def handle_d75cmd(handler, parent):
     return
 
 class _HoldTimer:
-    """The gateway's side of IC-7100 hold-to-talk.
+    """The gateway's side of hold-to-talk: a dead-man for a key held from a page.
 
-    The endpoint unkeys by itself when keepalives stop, but the gateway's own
-    PTT bookkeeping (the operator's hold, the time-out timer) would stay set,
-    and a stale operator hold stops a bus from releasing the radio later. So
-    when no keepalive has come for TIMEOUT seconds, or the endpoint says it
-    is no longer keyed, the gateway does a normal operator release.
+    The page re-sends the key about once a second while the button is held.
+    When no keepalive has come for TIMEOUT seconds (tab closed, phone locked,
+    network gone, the button release lost) the gateway releases the key
+    itself, so a lost "release" costs at most TIMEOUT seconds on air, not
+    PTT_TIMEOUT_SECONDS. The IC-7100 endpoint also unkeys by itself at 2.0 s;
+    other radios rely on this timer.
     """
 
-    TIMEOUT = 2.5   # endpoint unkeys at 2.0 s; this follows it
+    TIMEOUT = 2.5   # pages send a keepalive every 1 s
 
-    def __init__(self):
+    def __init__(self, label='IC7100'):
+        self.label = label
         self._lock = threading.Lock()
-        self._timers = {}     # endpoint name -> threading.Timer
+        self._timers = {}     # key (endpoint name) -> threading.Timer
 
-    def arm(self, link, ep):
+    def arm(self, link, ep, release=None):
+        """(Re)start the dead-man for `ep`. `release` is called on expiry;
+        the default sends a link PTT-off to `ep`."""
+        if release is None:
+            release = lambda: self.release(link, ep)  # noqa: E731
         with self._lock:
             old = self._timers.get(ep)
             if old:
                 old.cancel()
-            t = threading.Timer(self.TIMEOUT, self._expired, args=(link, ep))
+            t = threading.Timer(self.TIMEOUT, self._expired, args=(ep, release))
             t.daemon = True
-            t.name = 'ic7100-hold'
+            t.name = f'{self.label.lower()}-hold'
             self._timers[ep] = t
             t.start()
 
@@ -135,14 +143,21 @@ class _HoldTimer:
             t.cancel()
         return t is not None
 
-    def _expired(self, link, ep):
+    def held(self, ep):
+        with self._lock:
+            return ep in self._timers
+
+    def _expired(self, ep, release):
         with self._lock:
             if self._timers.get(ep) is not threading.current_thread():
                 return            # re-armed or cancelled meanwhile
             self._timers.pop(ep, None)
-        print(f"[IC7100] Hold-to-talk: no keepalive from the page for "
-              f"{self.TIMEOUT:g}s, releasing", flush=True)
-        self.release(link, ep)
+        print(f"[{self.label}] Hold-to-talk: no keepalive from the page for "
+              f"{self.TIMEOUT:g}s, releasing {ep}", flush=True)
+        try:
+            release()
+        except Exception:
+            log_exc()
 
     @staticmethod
     def release(link, ep):
@@ -153,6 +168,28 @@ class _HoldTimer:
 
 
 _ic7100_hold = _HoldTimer()
+_link_hold = _HoldTimer('Link')       # D75, KV4P and other link endpoints
+_th9800_hold = _HoldTimer('TH-9800')
+
+
+def _link_ptt_hold(gw, link, ep, data):
+    """Hold-to-talk for any link endpoint: {cmd:'ptt_hold', state, keepalive}.
+
+    state true keys once and arms the dead-man; a keepalive (state true again)
+    only re-arms it, so the radio sees one key-up per press. state false, or
+    no keepalive for _HoldTimer.TIMEOUT seconds, unkeys."""
+    on = bool(data.get('state'))
+    if not on:
+        _link_hold.cancel(ep)
+        link.send_command_to(ep, {'cmd': 'ptt', 'state': False})
+        return {'ok': True, 'ptt': False}
+    first = not _link_hold.held(ep)
+    _link_hold.arm(link, ep)        # before the send: a lost reply still expires
+    if first:
+        # Only the press keys. A keepalive never re-keys, so a time-out or a
+        # bus that released the radio mid-hold stays released.
+        link.send_command_to(ep, {'cmd': 'ptt', 'state': True})
+    return {'ok': True, 'ptt': True}
 
 
 def _ic7100_ptt_hold(gw, link, ep, data):
@@ -418,6 +455,10 @@ def handle_kv4pcmd(handler, parent):
             elif cmd == 'power':
                 result = _send({'cmd': 'power',
                                 'high': str(args).lower() in ('1', 'high', 'true', 'h')})
+            elif cmd == 'ptt_hold' and getattr(gw, 'link_server', None):
+                # The registered name (endpoints may strip 'hf': 'kv4p-v').
+                _name = next((n for n, s in gw.link_endpoints.items() if s is _ep_src), ep_name)
+                result = _link_ptt_hold(gw, gw.link_server, _name, data)
             elif cmd == 'ptt':
                 current_tx = bool(cached_status.get('transmitting', False))
                 result = _send({'cmd': 'ptt',
@@ -490,8 +531,13 @@ def handle_linkcmd(handler, parent):
                 # The time-out timer only runs for commands that say which way.
                 data['state'] = not gw._link_ptt_active.get(endpoint_name, False)
             data.pop('owner', None)
-            gw.link_server.send_command_to(endpoint_name, data)
-            if cmd_name == 'status':
+            if cmd_name == 'ptt_hold':
+                result = _link_ptt_hold(gw, gw.link_server, endpoint_name, data)
+            else:
+                gw.link_server.send_command_to(endpoint_name, data)
+            if cmd_name == 'ptt_hold':
+                pass
+            elif cmd_name == 'status':
                 import time as _time
                 for _ in range(10):  # 1 second max
                     _time.sleep(0.1)
@@ -576,6 +622,29 @@ def handle_catcmd(handler, parent):
         elif cmd == 'SERIAL_STATUS' and gw and gw.cat_client:
             resp = gw.cat_client._send_cmd("!serial status")
             result = {'ok': True, 'status': resp or 'unknown'}
+        elif cmd == 'MIC_PTT_HOLD' and gw:
+            # Hold-to-talk from the page: same key path as MIC_PTT, plus the
+            # dead-man that unkeys when the page stops sending keepalives.
+            _th = getattr(gw, 'th9800_plugin', None)
+            if _th is None:
+                result = {'ok': False, 'error': 'TH-9800 is not running'}
+            else:
+                on = bool(data.get('state'))
+                if not on:
+                    _th9800_hold.cancel('th9800')
+                    r = _th.execute({'cmd': 'ptt', 'state': False})
+                else:
+                    first = not _th9800_hold.held('th9800')
+                    _th9800_hold.arm(None, 'th9800', release=lambda: _th.execute(
+                        {'cmd': 'ptt', 'state': False}))
+                    r = _th.execute({'cmd': 'ptt', 'state': True}) if first else {'ok': True}
+                    if first and r.get('error') and _th._ptt_active:
+                        _th._set_ptt(False)
+                    if first and not r.get('ok'):
+                        _th9800_hold.cancel('th9800')
+                result = {'ok': r.get('ok', False), 'ptt': _th.ptt_view()}
+                if r.get('error'):
+                    result['error'] = r['error']
         elif cmd == 'MIC_PTT' and gw:
             # Key/unkey TH-9800 via configured PTT_METHOD, regardless of TX_RADIO.
             # The page says which state it wants. Without one (an old page) flip

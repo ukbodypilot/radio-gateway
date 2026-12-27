@@ -204,7 +204,7 @@ function buildPanel(instance, label, sublabel) {
         </div>
 
         <div class="kv-row-buttons" style="margin-top:var(--s-2)">
-          <button class="rb rb-sm kv-ptt-btn" data-cmd="ptt">PTT</button>
+          <button class="rb rb-sm kv-ptt-btn" title="Hold to talk">PTT</button>
           <button class="rb rb-sm" data-cmd="testtone" data-args="400">Tone 400</button>
           <button class="rb rb-sm" data-cmd="testtone" data-args="1000">Tone 1k</button>
           <button class="rb rb-sm" data-cmd="testtone">Stop</button>
@@ -307,6 +307,15 @@ Kv4pCtrl.prototype._editLock = function(ms) {
 
 Kv4pCtrl.prototype._setupHandlers = function() {
   var self = this;
+  // PTT is hold-to-talk (holdToTalk in common.js), not a toggle.
+  var pttBtn = this._q('.kv-ptt-btn');
+  if (pttBtn) holdToTalk(pttBtn, function(state, keepalive) {
+    return postJson('/kv4pcmd', {cmd: 'ptt_hold', instance: self.instance,
+                                 state: state, keepalive: keepalive});
+  }, {onError: function(e) {
+    var fb = self._q('.kv-feedback');
+    if (fb) { fb.className = 'kv-feedback kv-val err'; fb.textContent = 'PTT: ' + e; }
+  }});
   // Buttons with data-cmd fire kvCmd(cmd, args)
   this.root.querySelectorAll('[data-cmd]').forEach(function(btn) {
     btn.addEventListener('click', function() {

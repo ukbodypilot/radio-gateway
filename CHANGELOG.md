@@ -4,6 +4,15 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Transmit is hold-to-talk on every radio page.** The D75, KV4P and endpoint PTT buttons were toggles (D75 and the
+  endpoint cards guessed the current state), and the TH-9800 latched on one click, so a stray tap on a phone kept a
+  radio keyed until the time-out. Now the radio is keyed only while the button is held (pointer, Space or Enter); the
+  page re-sends the key every second and the gateway unkeys by itself 2.5 s after the keepalives stop (tab hidden,
+  phone locked, network gone). One `holdToTalk()` in `common.js`; new `ptt_hold` on `/linkcmd`, `/d75cmd`, `/kv4pcmd`
+  and `MIC_PTT_HOLD` on `/catcmd`. The old toggle commands still work for scripts and MCP tools. IC-7100 unchanged.
+- **Bus auto-PTT uses `PTT_TIMEOUT_SECONDS`** for its forced unkey (it was a separate hard-coded 180 s; with the
+  time-out off it stays at 180 s).
+
 - **45 settings that did nothing are retired**: VOX, APRS-IS, the old ALSA SDR knobs (mix ratio, buffer multiplier,
   watchdog), the PTT/TTS/announcement delays, the stream health and format keys, the D75 gate and filter values (the
   endpoint does its own processing), `HEADLESS_MODE`, `START_CLAUDE_CODE` and others. They are off the web form; a

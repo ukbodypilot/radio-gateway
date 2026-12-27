@@ -49,6 +49,84 @@ function getJson(url) {
 }
 
 
+// ── Hold-to-talk ───────────────────────────────────────────────────────────
+//
+// One transmit button behaviour for every radio. The radio is keyed only
+// while the button is held (pointer or Space/Enter). While held the page
+// re-sends the key once a second; the gateway's dead-man (_HoldTimer,
+// 2.5 s) unkeys by itself if those stop: tab hidden, phone locked, network
+// gone, or the release lost. A stray tap is a short key, never a latch, and
+// a stale page can't invert the state because every request names it.
+//
+//   holdToTalk(btn, function(state, keepalive) { return postJson(...); },
+//              {onChange: function(held) {...}})
+//
+// `send` must return a promise; a reply with ok:false releases the button.
+function holdToTalk(btn, send, opts) {
+  opts = opts || {};
+  var held = false, timer = null, seq = 0;
+  function setHeld(on) {
+    held = on;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (opts.onChange) opts.onChange(on);
+  }
+  function press(ev) {
+    if (ev) { ev.preventDefault(); }
+    if (held || btn.disabled) return;
+    setHeld(true);
+    var my = ++seq;
+    Promise.resolve(send(true, false)).then(function(d) {
+      if (my === seq && held && d && d.ok === false) {
+        release();
+        if (opts.onError) opts.onError(d.error || 'Not keyed');
+      }
+    }, function() {
+      if (my === seq && held) { release(); if (opts.onError) opts.onError('No answer from the gateway'); }
+    });
+    timer = setInterval(function() {
+      // A page that re-rendered the button away mid-hold gets no pointerup
+      // from it: stop and release rather than keep the key alive.
+      if (!btn.isConnected) { release(); return; }
+      if (held) Promise.resolve(send(true, true)).catch(function() {});
+    }, 1000);
+  }
+  function release() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (!held) return;
+    setHeld(false);
+    seq++;
+    Promise.resolve(send(false, false)).catch(function() {
+      if (opts.onError) opts.onError('Release not confirmed; the gateway unkeys in 2.5 s');
+    });
+  }
+  btn.addEventListener('pointerdown', function(ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    try { btn.setPointerCapture(ev.pointerId); } catch (e) { /* old browser */ }
+    press(ev);
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(t) {
+    btn.addEventListener(t, function() { release(); });
+  });
+  btn.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });   // iOS long-press menu
+  btn.addEventListener('click', function(ev) { ev.preventDefault(); });         // no click-to-latch
+  btn.addEventListener('keydown', function(ev) {
+    if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) press(ev);
+  });
+  btn.addEventListener('keyup', function(ev) {
+    if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); release(); }
+  });
+  btn.addEventListener('blur', function() { release(); });
+  document.addEventListener('visibilitychange', function() { if (document.hidden) release(); });
+  window.addEventListener('pagehide', function() { release(); });
+  btn.style.touchAction = 'none';
+  btn.style.userSelect = 'none';
+  btn.style.webkitUserSelect = 'none';
+  btn.setAttribute('aria-pressed', 'false');
+  return {release: release, isHeld: function() { return held; }};
+}
+
+
 // ── Polling ────────────────────────────────────────────────────────────────
 
 function createPoller(url, intervalMs, callback, opts) {

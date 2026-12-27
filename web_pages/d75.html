@@ -324,7 +324,7 @@
     <button id="d75-btstop-btn" class="rb rb-sm" onclick="d75cmd('btstop')" style="display:none;">BT Stop</button>
     <button id="d75-audio-off-btn" class="rb rb-sm" onclick="d75cmd('audio','disconnect')" style="display:none;">Audio Off</button>
     <button id="d75-audio-on-btn" class="rb rb-sm" onclick="d75cmd('audio','connect')" style="display:none;">Audio On</button>
-    <button class="rb rb-sm" onclick="d75cmd('ptt')" id="d75-ptt-btn">PTT</button>
+    <button class="rb rb-sm" id="d75-ptt-btn" title="Hold to talk">PTT</button>
   </div>
 
   <!-- Radio Controls Row -->
@@ -581,6 +581,15 @@ function _setCls(id, base, extra) {
   var el = document.getElementById(id);
   if (el) el.className = base + (extra ? ' ' + extra : '');
 }
+
+// PTT is hold-to-talk (holdToTalk in common.js); it used to be a bare toggle
+// that the gateway flipped from its own cached state.
+document.addEventListener('DOMContentLoaded', function() {
+  var b = document.getElementById('d75-ptt-btn');
+  if (b) holdToTalk(b, function(state, keepalive) {
+    return postJson('/d75cmd', {cmd: 'ptt_hold', state: state, keepalive: keepalive});
+  }, {onError: function(e) { _d75flash('PTT: ' + e, 'err'); }});
+});
 
 function d75cmd(cmd, args) {
   var body = {cmd: cmd};

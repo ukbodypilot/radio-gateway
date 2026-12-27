@@ -567,11 +567,11 @@
       <div class="sec-head">Transmit</div>
       <div class="ptt-wrap">
         <div class="ptt-col">
-          <button id="ptt-btn" class="ptt-pad" onclick="togglePTT()" aria-label="Push to talk">
+          <button id="ptt-btn" class="ptt-pad" aria-label="Hold to talk">
             <span class="ptt-idle">Push to talk</span><span class="ptt-live">On air</span>
           </button>
           <span id="ptt-note" class="ptt-hint" role="status"></span>
-          <span class="ptt-hint"><span class="ptt-idle">Click once to key the radio, again to release.</span><span class="ptt-live">Click to release. The transmit timeout still applies.</span></span>
+          <span class="ptt-hint"><span class="ptt-idle">Hold to key the radio; let go to release.</span><span class="ptt-live">Let go to release. The transmit timeout still applies.</span></span>
         </div>
       </div>
     </div>
@@ -674,25 +674,27 @@ function showPTT(p) {
   setText(document.getElementById('ptt-note'), note);
 }
 
-function togglePTT() {
-  // Ask for a definite state, never "the other one": if this page is out of
-  // date the worst a click can do is repeat what is already so.
-  var want = !_pttActive, seq = ++_pttSeq;
-  _pttActive = want;      // so a second click during the request means "undo"
-  _pttBusy++;
-  setText(document.getElementById('ptt-note'), want ? 'Keying...' : 'Releasing...');
-  postJson('/catcmd', {cmd: 'MIC_PTT', state: want})
-    .then(function(d) {
-      _pttBusy--;
-      if (seq !== _pttSeq) return;
-      if (d.ptt) showPTT(d.ptt);
-      else document.getElementById('ptt-btn').classList.toggle('on', want);
-      if (!d.ok && d.error) showError(d.error);
-    }).catch(function() {
-      _pttBusy--;
-      if (seq === _pttSeq) showError('No answer from the gateway. PTT state unknown.');
-    });
-}
+// Hold-to-talk (holdToTalk in common.js): keyed only while held, with the
+// gateway's dead-man behind it. It used to latch on one click, so a stray
+// tap on a phone kept the radio keyed until the time-out.
+document.addEventListener('DOMContentLoaded', function() {
+  holdToTalk(document.getElementById('ptt-btn'), function(state, keepalive) {
+    if (!keepalive) setText(document.getElementById('ptt-note'), state ? 'Keying...' : 'Releasing...');
+    var seq = ++_pttSeq;
+    if (!keepalive) _pttBusy++;
+    return postJson('/catcmd', {cmd: 'MIC_PTT_HOLD', state: state, keepalive: keepalive})
+      .then(function(d) {
+        if (!keepalive) _pttBusy--;
+        if (seq === _pttSeq && d.ptt) showPTT(d.ptt);
+        if (!d.ok && d.error) showError(d.error);
+        return d;
+      }, function(e) {
+        if (!keepalive) _pttBusy--;
+        if (seq === _pttSeq) showError('No answer from the gateway. PTT state unknown.');
+        throw e;
+      });
+  });
+});
 
 setInterval(function() {
   if (Date.now() - _pttSeen > 5000 && _pttActive)

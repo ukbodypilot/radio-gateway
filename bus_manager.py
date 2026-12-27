@@ -1828,15 +1828,19 @@ class BusManager:
                         self._auto_ptt(_ptt_ep, True)
                     except Exception:
                         log_exc()
-            _PTT_SAFETY_TIMEOUT = 180.0
+            # Auto-PTT time-out: the same PTT_TIMEOUT_SECONDS as manual keying
+            # (it was a separate hard-coded 180 s). With the time-out set to
+            # 0 (off) this bus backstop stays at 180 s, as before: auto-PTT
+            # follows audio, and stuck audio must not hold a radio forever.
+            _PTT_SAFETY_TIMEOUT = float(self.config.PTT_TIMEOUT_SECONDS or 0) or 180.0
             if hasattr(self, '_sink_ptt_hold'):
                 _now_ptt = time.monotonic()
                 for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
-                    # Safety timeout — force unkey after 3 minutes
+                    # Safety timeout: force unkey after _PTT_SAFETY_TIMEOUT
                     _ptt_start = self._sink_ptt_start.get(_ptt_ep, 0)
                     if _ptt_start > 0 and _now_ptt - _ptt_start > _PTT_SAFETY_TIMEOUT:
                         if gw._link_ptt_active.get(_ptt_ep, False):
-                            print(f"  [BusManager] PTT safety timeout on {_ptt_ep} — forcing unkey")
+                            print(f"  [BusManager] PTT time-out ({_PTT_SAFETY_TIMEOUT:g} s) on {_ptt_ep} — forcing unkey")
                             try:
                                 self._auto_ptt(_ptt_ep, False, force=True)
                             except Exception:
