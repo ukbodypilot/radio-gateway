@@ -138,7 +138,6 @@ class _AudioProcMixin:
                     # VAD opening
                     self.vad_active = True
                     self.vad_open_time = current_time
-                    self.vad_transmissions += 1
                 return True
             else:
                 # Below threshold

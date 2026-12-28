@@ -286,7 +286,6 @@ class _LifecycleMixin:
             # Cache bus metadata for web UI (refreshed after routing saves)
             self._bus_sinks = self.bus_manager.get_bus_sinks()
             self._listen_bus_id = self.bus_manager.get_listen_bus_id()
-            self._listen_bus_muted = self.bus_manager.is_bus_muted(self._listen_bus_id)
             # Restore persisted source/sink gains
             self._load_source_gains()
             self._apply_source_gains()

@@ -385,7 +385,6 @@ class RemoteAudioSource(AudioSource):
         self.sdr_priority = int(config.REMOTE_AUDIO_PRIORITY)
         self.ptt_control = True
         self.volume = 1.0
-        self.mix_ratio = 1.0
         self.duck = config.REMOTE_AUDIO_DUCK
         self.enabled = True
         self.muted = False
@@ -745,7 +744,6 @@ class LinkAudioSource(AudioSource):
         self.sdr_priority = self.priority
         self.ptt_control = True
         self.volume = 1.0
-        self.mix_ratio = 1.0
         self.duck = config.LINK_AUDIO_DUCK
         self.tx_audio_boost = 1.0     # separate TX gain for put_audio path
         self.tx_audio_level = 0       # TX level 0-100 (updated in put_audio)

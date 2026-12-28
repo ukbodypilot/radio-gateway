@@ -186,7 +186,6 @@ class TH9800Plugin:
         self._ptt_active = False
         self._ptt_method = 'aioc'
         self._ptt_channel = 3
-        self._ptt_change_time = 0.0
         # Serialises the whole check-then-act + multi-step key sequence.
         # _set_ptt has four concurrent entry points (SoloBus PTT worker,
         # main-loop SDR rebroadcast, manual/web/MCP PTT, repeater bus ticks)
@@ -222,7 +221,6 @@ class TH9800Plugin:
         self.tx_audio_boost = 1.0
 
         # Stream health (reader thread manages lifecycle)
-        self._last_audio_capture_time = 0
         self._stream_restart_count = 0
         self._stream_trace = None  # set by gateway after setup
 
@@ -730,7 +728,6 @@ class TH9800Plugin:
                     if not data or len(data) == 0:
                         break  # arecord died
 
-                    self._last_audio_capture_time = time.time()
                     _consecutive_errors = 0
 
                     chunk = data
@@ -1017,7 +1014,6 @@ class TH9800Plugin:
             # the key failed: the unkey that follows must always be attempted.
             # "Not active, not ok" is an unkey still owed, see ptt_active.
             self._ptt_active = state_on
-            self._ptt_change_time = time.monotonic()
             if self._ptt_ok:
                 self._ptt_last_error = ''
             if not state_on:

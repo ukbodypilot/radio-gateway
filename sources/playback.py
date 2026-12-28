@@ -36,7 +36,6 @@ class FilePlaybackSource(AudioSource):
         import threading as _th
         self._play_lock = _th.Lock()  # Serializes stop+decode+queue
         self._loop_active = False  # Test loop / BGM mode
-        self._loop_label = None    # 'test' or 'bgm<N>' — which bed is looping
         
         # Periodic announcement - auto-detect station_id file
         self.last_announcement_time = 0
@@ -694,7 +693,6 @@ class FilePlaybackSource(AudioSource):
         if want_stop:
             was = self._loop_active
             self._loop_active = False
-            self._loop_label = None
             if was:
                 self.stop_playback()
                 print("[Playback] Test loop stopped")
@@ -704,7 +702,6 @@ class FilePlaybackSource(AudioSource):
             path = os.path.join(self.announcement_directory, name)
             if os.path.exists(path):
                 self._loop_active = True
-                self._loop_label = 'test'
                 self.queue_file(path)
                 print(f"[Playback] Test loop started: {name}")
                 return {'ok': True, 'looping': True, 'file': name}
@@ -726,7 +723,6 @@ class FilePlaybackSource(AudioSource):
 
         # Clear current playback
         self._loop_active = False
-        self._loop_label = None
         self.current_file = None
         # Inject 200ms silence to flush downstream buffers (endpoint aplay,
         # WebSocket send queue, browser audio buffer) before clearing file_data
@@ -1155,7 +1151,6 @@ class LoopPlaybackSource(AudioSource):
         self._diag_get_empty = 0      # get_audio: queue was empty (underrun)
         self._diag_get_pad = 0        # get_audio: chunk needed zero-padding
         self._diag_get_trim = 0       # get_audio: chunk was oversized
-        self._diag_last_qd = 0        # most recent queue depth at get_audio
         self._diag_max_qd = 0         # max queue depth seen in window
         self._diag_min_qd = 200       # min queue depth seen in window
         self._diag_get_intervals = [] # monotonic intervals between get_audio calls
@@ -1414,7 +1409,6 @@ class LoopPlaybackSource(AudioSource):
             return None, False
 
         _qd = self._pcm_queue.qsize()
-        self._diag_last_qd = _qd
         if _qd > self._diag_max_qd:
             self._diag_max_qd = _qd
         if _qd < self._diag_min_qd:

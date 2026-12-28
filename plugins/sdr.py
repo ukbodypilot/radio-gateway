@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from audio_bus import DuckGroup, check_signal_instant, mix_audio_streams
+from audio_bus import check_signal_instant, mix_audio_streams
 from audio_util import AudioProcessor, rms_to_level, settle_filter_state, update_level
 from plugins._base import (
     CAPABILITY_AUDIO_RX, CAPABILITY_FREQUENCY, CAPABILITY_STATUS,
@@ -195,18 +195,10 @@ class _TunerCapture:
         self.priority = 2
         self.sdr_priority = 1
         self.volume = 1.0
-        self.mix_ratio = 1.0
-
         self._parec_proc = None
         self._reader_thread = None
         self._reader_running = False
         self._chunk_queue = _queue_mod.Queue(maxsize=16)
-        self._last_successful_read = time.monotonic()
-        self._last_serve_sample = 0
-        self._serve_discontinuity = 0.0
-        self._sub_buffer_after = 0
-        self.total_reads = 0
-        self.last_read_time = 0
         self._stream_trace = None  # set by gateway
 
         self._audio_rate = config.AUDIO_RATE
@@ -308,7 +300,6 @@ class _TunerCapture:
                     break
                 if len(data) < chunk_bytes:
                     data += b'\x00' * (chunk_bytes - len(data))
-                self._last_successful_read = time.monotonic()
                 # Track level in reader thread (works without bus)
                 try:
                     arr = np.frombuffer(data, dtype=np.int16)
@@ -400,9 +391,6 @@ class _TunerCapture:
                 pass
             else:
                 mono_silence = b'\x00' * (self._chunk_size * 2)
-                self._last_serve_sample = 0
-                self._serve_discontinuity = 0.0
-                self._sub_buffer_after = 0
                 self.audio_level = update_level(self.audio_level, 0)
                 _st = self._stream_trace
                 if _st:
@@ -423,9 +411,6 @@ class _TunerCapture:
             self.audio_level = update_level(self.audio_level, 0)
             return None
 
-        self.total_reads += 1
-        self.last_read_time = time.time()
-
         # Stereo→mono
         arr = np.frombuffer(data, dtype=np.int16)
         if len(arr) >= 2:
@@ -434,14 +419,6 @@ class _TunerCapture:
             raw = arr.tobytes()
         else:
             raw = data
-
-        # Discontinuity tracking
-        if len(raw) >= 2:
-            first_sample = int.from_bytes(raw[0:2], byteorder='little', signed=True)
-            self._serve_discontinuity = float(abs(first_sample - self._last_serve_sample))
-            self._last_serve_sample = int.from_bytes(raw[-2:], byteorder='little', signed=True)
-
-        self._sub_buffer_after = self._chunk_queue.qsize() * self._chunk_bytes
 
         # Level metering + audio boost
         if len(arr) > 0:
@@ -649,7 +626,6 @@ class SDRPlugin:
         self._processor2 = None
 
         # Internal ducking (master ducks slave)
-        self._duck_group = None
         self._signal_threshold = -60.0
         self._master_has_signal_hyst = False
         self._master_signal_continuous_start = 0.0
@@ -721,13 +697,6 @@ class SDRPlugin:
         self._sync_processor(self._processor1, config)
         self._sync_processor(self._processor2, config)
 
-        # Internal ducking
-        self._duck_group = DuckGroup(
-            switch_padding_time=0.0,  # no padding for internal SDR ducking
-            reduck_inhibit_time=config.SDR_DUCK_COOLDOWN,
-            blob_gap_hold_time=0.5,
-        )
-
         # Bus compat
         self.duck = config.SDR_DUCK
 
@@ -744,13 +713,9 @@ class SDRPlugin:
             sdr_order = 'sdr1'
         self._sdr_order = sdr_order
         if sdr_order == 'sdr2':
-            self._master_name, self._slave_name = 'SDR2', 'SDR1'
-            self._master_sink, self._slave_sink = sink2, sink1
-            self._master_proc, self._slave_proc = self._processor2, self._processor1
+            self._master_name = 'SDR2'
         else:
-            self._master_name, self._slave_name = 'SDR1', 'SDR2'
-            self._master_sink, self._slave_sink = sink1, sink2
-            self._master_proc, self._slave_proc = self._processor1, self._processor2
+            self._master_name = 'SDR1'
 
         # Start rtl_airband if not already running — retry in background if first attempt fails
         try:

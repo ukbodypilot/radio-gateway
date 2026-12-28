@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bus AGC (AudioProcessor._apply_agc), added 2026-11-13 in place of the bus
+"""Bus AGC (AudioProcessor._apply_level with enable_agc), added 2026-11-13 in place of the bus
 noise gate.
 
 The SDRs hear nearby repeaters at full RF strength, but each station's audio

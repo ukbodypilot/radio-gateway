@@ -91,7 +91,6 @@ class BusManager:
         # tick threads mixing at once.
         self._reload_lock = threading.RLock()
         self.reloads = 0            # instrumentation: completed reloads
-        self.stale_tick_exits = 0   # tick threads that found themselves superseded
         self._config_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), 'routing_config.json')
         self._tick_interval = 0.05  # 50ms = 20 ticks/sec (matches main loop)
@@ -568,10 +567,6 @@ class BusManager:
             if bus_cfg.get('type') == 'listen':
                 return bus_cfg['id']
         return 'listen'
-
-    def is_bus_muted(self, bus_id):
-        """Check if a bus is muted."""
-        return self._bus_config.get(bus_id, {}).get('muted', False)
 
     def sync_listen_bus(self):
         """Reconcile primary listen bus sources with routing config.
@@ -1295,13 +1290,6 @@ class BusManager:
         gw = self.gateway
         data = output.mixed_audio
 
-        # Health flags
-        if data is not None:
-            gw.last_audio_capture_time = time.time()
-            gw.audio_capture_active = True
-        else:
-            gw.audio_capture_active = False
-
         # Ducked states for status bar
         gw.sdr_ducked = 'SDR1' in output.ducked_sources
         gw.sdr2_ducked = 'SDR2' in output.ducked_sources
@@ -1477,7 +1465,6 @@ class BusManager:
         _me = threading.current_thread()
         while self._running:
             if self._thread is not _me:
-                self.stale_tick_exits += 1
                 try:
                     import metrics as _m
                     _m.bus_stale_tick_exits_total.inc()

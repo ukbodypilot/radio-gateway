@@ -417,7 +417,6 @@ class SourceSlot:
         self.has_signal = False
         self.signal_continuous_start = 0.0
         self.last_signal_time = 0.0
-        self.last_silence_time = 0.0
 
         # Inclusion (instant attack + held release)
         self.hold_until = 0.0
@@ -587,8 +586,6 @@ class ListenBus(AudioBus):
         self.signal_threshold_db = config.SDR_SIGNAL_THRESHOLD
         self.duck_cooldown_time = config.SDR_DUCK_COOLDOWN
         self.verbose = config.VERBOSE_LOGGING
-
-        self.call_count = 0
         self._last_trace_state = {}
 
     # -- Signal detection with hysteresis --
@@ -607,7 +604,6 @@ class ListenBus(AudioBus):
             if slot.signal_continuous_start == 0.0:
                 slot.signal_continuous_start = current_time
         else:
-            slot.last_silence_time = current_time
             slot.signal_continuous_start = 0.0
 
         if not slot.has_signal:
@@ -632,7 +628,6 @@ class ListenBus(AudioBus):
 
     def tick(self, chunk_size):
         """Process one audio cycle through the 6-phase mixing pipeline."""
-        self.call_count += 1
         current_time = time.monotonic()
 
         ptt_audio = None
@@ -925,7 +920,6 @@ class SoloBus(AudioBus):
         self._auto_ptt_level = float(getattr(
             config, 'AUTO_PTT_THRESHOLD',
             config.LINK_AUTO_PTT_THRESHOLD))
-        self.call_count = 0
         # Serialised off-tick PTT for every TX radio on this bus (primary +
         # extras), applied strictly in request order. See _PttWorker.
         self._ptt = _PttWorker(
@@ -995,7 +989,6 @@ class SoloBus(AudioBus):
         2. Get audio from radio via get_audio() → deliver to sinks
         3. Manage PTT state
         """
-        self.call_count += 1
         current_time = time.monotonic()
 
         active_sources = []
@@ -1164,7 +1157,6 @@ class DuplexRepeaterBus(AudioBus):
         self._b_ptt_hold_until = 0.0
         self._ptt_hold_time = float(config.REPEATER_PTT_HOLD)
         self._signal_threshold = float(config.SDR_SIGNAL_THRESHOLD)
-        self.call_count = 0
         # Per-side off-tick PTT. Keying inline used to stall every bus on
         # the gateway for the 150-600 ms a CAT/HID key takes; each side also
         # needs its own worker so a slow radio on one side can't delay the
@@ -1200,7 +1192,6 @@ class DuplexRepeaterBus(AudioBus):
         3. Route B's RX → A's TX (with PTT)
         4. Deliver mixed audio to sinks (for recording/monitoring)
         """
-        self.call_count += 1
         current_time = time.monotonic()
         active_sources = []
 
@@ -1351,7 +1342,6 @@ class SimplexRepeaterBus(AudioBus):
         self._max_buffer_chunks = 0  # set in first tick
         self._ptt_active_a = False
         self._ptt_active_b = False
-        self.call_count = 0
         # Per-side off-tick PTT (see _PttWorker). Buffer playback is gated on
         # worker.applied, so store-and-forward never starts talking into a
         # radio that hasn't keyed yet — the audio is already buffered, so
@@ -1372,7 +1362,6 @@ class SimplexRepeaterBus(AudioBus):
 
     def tick(self, chunk_size):
         """Process one audio cycle through the simplex state machine."""
-        self.call_count += 1
         current_time = time.monotonic()
         active_sources = []
 

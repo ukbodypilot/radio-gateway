@@ -537,7 +537,7 @@ class AudioProcessor:
         self.gate_attack = 0.01       # seconds
         self.gate_release = 0.1       # seconds
         self.enable_agc = False       # Automatic gain control, last in the
-                                      # chain. See _apply_agc.
+                                      # chain. See _apply_level.
         self.agc_gain_db = 0.0        # current AGC gain (state)
         self.agc_limited = 0          # chunks where the clip guard cut gain
         self.enable_comp = False      # Compressor after the AGC. See _apply_comp.
@@ -603,9 +603,8 @@ class AudioProcessor:
             print(f"  [AudioProcessor] rejecting unknown dfn_engine '{engine}'")
             return
         self.dfn_engine = engine
-        # Worker owns the stream — signal it to rebuild. We can't just
-        # close the stream here since we don't hold the worker's lock.
-        self._dn_engine_dirty = True
+        # The worker owns the stream and rebuilds it when the next chunk
+        # arrives tagged with a different engine (see _dn_worker_loop).
 
     def reset_state(self):
         """Reset all filter states (e.g. when source restarts)."""
@@ -861,7 +860,6 @@ class AudioProcessor:
         if self._dn_lock is None:
             self._dn_lock = threading.Lock()
             self._dn_evt = threading.Event()
-        self._dn_engine_dirty = False
         self._dn_running = True
         self._dn_thread = threading.Thread(
             target=self._dn_worker_loop, daemon=True,
@@ -1049,15 +1047,6 @@ class AudioProcessor:
             _m.agc_limited_total.labels(bus=getattr(self, 'name', 'unknown')).inc()
         except Exception:
             log_exc()
-
-    def _apply_agc(self, pcm_data):
-        """AGC alone (kept for callers and tests): see _apply_level."""
-        comp, self.enable_comp = self.enable_comp, False
-        agc, self.enable_agc = self.enable_agc, True
-        try:
-            return self._apply_level(pcm_data)
-        finally:
-            self.enable_comp, self.enable_agc = comp, agc
 
     def _apply_comp(self, y, level_db):
         """Feed-forward soft-knee compressor on float samples (int16 scale).

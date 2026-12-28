@@ -57,7 +57,6 @@ def setup_sdr(gw):
         gw.sdr_plugin = None
     if gw.sdr_plugin:
         gw.sdr_processor = gw.sdr_plugin._processor1
-        gw.sdr2_processor = gw.sdr_plugin._processor2
 
 
 # ── Phase 2: TH-9800 (AIOC + CAT + relays + audio streams) ─────────────────
@@ -740,7 +739,6 @@ def setup_gateway_link(gw):
         print(f"  Gateway Link error: {e}")
         traceback.print_exc()
         gw.link_server = None
-        gw.link_audio_source = None
 
 
 # ── Phase 11: Mumble local servers ─────────────────────────────────────────

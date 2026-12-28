@@ -80,7 +80,6 @@ class _USBAudioMixin:
                         break
                 # Track drops for audio quality trace
                 self._spk_drop_count += _dropped
-                self._spk_drop_total += _dropped
             self.speaker_queue.put_nowait(spk)
         except Exception:
             log_exc()

@@ -343,9 +343,6 @@ class _RoutingCmdsMixin:
                 bm = self.gateway.bus_manager if self.gateway else None
                 if bm and bus_id in bm._bus_config:
                     bm._bus_config[bus_id]['muted'] = b['muted']
-                # Update primary listen bus mute cache
-                if self.gateway and bus_id == self.gateway._listen_bus_id:
-                    self.gateway._listen_bus_muted = b['muted']
                 return {'ok': True, 'muted': b['muted']}
         return {'ok': False, 'error': f'bus not found: {bus_id}'}
 

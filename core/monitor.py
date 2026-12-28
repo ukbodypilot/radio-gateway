@@ -62,7 +62,6 @@ class _MonitorMixin:
                     # immediately so this block is not re-entered on the next tick.
                     self.ptt_active = False
                     self._pending_ptt_state = False
-                    self._ptt_change_time = time.monotonic()
 
             # Manual PTT safety timeout. Manual mode deliberately bypasses
             # the auto-release above, but on a remotely-operated station a
@@ -80,7 +79,6 @@ class _MonitorMixin:
                     self.manual_ptt_mode = False
                     self.ptt_active = False
                     self._pending_ptt_state = False
-                    self._ptt_change_time = time.monotonic()
                     self._manual_ptt_keyed_at = 0
             else:
                 self._manual_ptt_keyed_at = 0

@@ -138,7 +138,6 @@ def _build_host(log, sandbox):
         'reload': lambda self: log.append('BusManager.reload'),
         'get_bus_sinks': lambda self: {},
         'get_listen_bus_id': lambda self: 'lb',
-        'is_bus_muted': lambda self, i: False,
         'listen_bus': None,
     }
     _fake_module('bus_manager', BusManager=_recording_class('BusManager', log, bus_extra))

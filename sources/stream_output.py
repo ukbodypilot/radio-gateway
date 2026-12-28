@@ -109,7 +109,6 @@ class StreamOutputSource:
         self._last_error = ''
         self._last_error_time = 0.0   # unix epoch, 0 = never
         self._reconnect_count = 0
-        self._last_drop_time = 0   # monotonic time of last connection drop
         self._was_connected = False  # True once first successful connection
         # Reconnect-in-flight guard. Previously this only ever existed via
         # getattr(self, '_reconnecting', False), so it was invisible in
@@ -366,7 +365,6 @@ class StreamOutputSource:
                     print(f"  [Broadcastify] Connection lost after {uptime_s}s: {e}")
                     self._note_error(f"connection lost after {uptime_s}s: {e}")
                     self.connected = False
-                    self._last_drop_time = time.monotonic()
                     # Our source connection just died, so the server may still
                     # be holding the mount. Assume so until a connect proves
                     # otherwise — retrying before it is reaped only earns a
@@ -396,7 +394,6 @@ class StreamOutputSource:
             if self.connected:
                 uptime_s = int(time.time() - self._connect_time) if self._connect_time else 0
                 print(f"  [Broadcastify] Reader thread exited (was connected {uptime_s}s)")
-                self._last_drop_time = time.monotonic()
                 self._mount_in_use = True   # same reasoning as above
             self.connected = False
             # Reap the encoder. THIS thread is ffmpeg's only stdout consumer,
@@ -766,7 +763,6 @@ class StreamOutputSource:
         print("  [Broadcastify] Encoder stopped accepting audio — reaping and reconnecting")
         self._note_error("encoder wedged (write deadline exceeded)")
         self.connected = False
-        self._last_drop_time = time.monotonic()
         # Our source connection is going away, so the server may still hold
         # the mount — same reasoning as the reader thread's drop path.
         self._mount_in_use = True

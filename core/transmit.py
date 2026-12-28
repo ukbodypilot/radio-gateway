@@ -119,7 +119,6 @@ class _TransmitMixin:
                 if pending_ptt is not None:
                     self._pending_ptt_state = None
                     self.set_ptt_state(pending_ptt)
-                    self._ptt_change_time = time.monotonic()  # Tell get_audio to fade in next chunk
 
                 # AIOC stream health now handled by TH9800Plugin.check_watchdog()
 
@@ -136,7 +135,6 @@ class _TransmitMixin:
                 # Main loop drains queues for SDR rebroadcast TX and WebSocket push.
                 data = None  # no longer produced here; kept for trace compat
                 if not self.bus_manager:
-                    self.audio_capture_active = False
                     continue
 
                 # Drain PCM/MP3 for WebSocket push
@@ -181,7 +179,6 @@ class _TransmitMixin:
 
             except Exception as e:
                 consecutive_errors += 1
-                self.audio_capture_active = False
                 _tr_outcome = 'exception'
 
                 error_type = type(e).__name__
@@ -192,8 +189,6 @@ class _TransmitMixin:
                     print(f"  [MainLoop] Exception #{consecutive_errors}: {error_type}: {error_msg}")
                     if consecutive_errors == 1:
                         import traceback; traceback.print_exc()
-
-                self.last_stream_error = f"{error_type}: {error_msg}"
 
                 if consecutive_errors >= max_consecutive_errors:
                     # Stream lifecycle is managed by TH9800Plugin reader thread.

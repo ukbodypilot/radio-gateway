@@ -47,14 +47,10 @@ class CloudflareTunnel:
         self._url = None
         self._last_url = None    # never cleared: the health check blanks _url before the respawn
         self._on_url_changed = on_url_changed
-        self._supervisor = supervisor          # set via attach_supervisor() if None
+        self._supervisor = supervisor
         self._health_thread = None
         self._tail_thread = None
         self._tail_stop = threading.Event()
-
-    def attach_supervisor(self, supervisor):
-        """Set the ProcessSupervisor after construction (gateway init order)."""
-        self._supervisor = supervisor
 
     # ── Lifecycle ───────────────────────────────────────────────────
 

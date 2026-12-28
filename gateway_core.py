@@ -202,21 +202,16 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.ptt_active = False
         self.running = True
         self.last_sound_time = 0
-        self.last_audio_capture_time = 0
-        self.audio_capture_active = False
         self.rx_audio_level = 0  # Received audio level (Mumble → Radio)
         self.tx_audio_level = 0  # Transmitted audio level (Radio → Mumble)
         self.sv_audio_level = 0  # Audio level sent to remote client (SV bar)
         self.last_rx_audio_time = 0  # When we last received audio
-
-        self.last_stream_error = "None"
 
         # VAD (Voice Activity Detection) state
         self.vad_active = False
         self.vad_envelope = 0.0
         self.vad_open_time = 0  # When VAD opened
         self.vad_close_time = 0  # When VAD closed
-        self.vad_transmissions = 0  # Count of transmissions
 
         # Mute controls (keyboard toggle)
         self.tx_muted = False  # Mute Mumble → Radio (press 't')
@@ -226,7 +221,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # Manual PTT control (keyboard toggle)
         self.manual_ptt_mode = False  # Manual PTT control (press 'p')
         self._pending_ptt_state = None  # Queued PTT change (applied between audio reads)
-        self._ptt_change_time = 0.0  # Monotonic time of last PTT state change (for click suppression)
         self.announcement_delay_active = False   # True while waiting for PTT relay to settle before announcing
         self._announcement_ptt_delay_until = 0.0  # time.time() deadline for announcement delay
 
@@ -264,7 +258,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         # Per-source audio processors
         self.radio_processor = AudioProcessor("radio", config)
         self.sdr_processor = AudioProcessor("sdr", config)    # placeholder, replaced by SDRPlugin's processor
-        self.sdr2_processor = AudioProcessor("sdr2", config)  # placeholder, replaced by SDRPlugin's processor
         self.d75_processor = AudioProcessor("d75", config)
         self._sync_radio_processor()
         
@@ -364,7 +357,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.bus_manager = None           # BusManager (created in _setup_routing)
         self._bus_sinks = {}              # {bus_id: set(sink_ids)} — populated by _setup_routing
         self._listen_bus_id = 'listen'    # Primary listen bus ID — set by _setup_routing
-        self._listen_bus_muted = False    # Primary listen bus mute — set by _setup_routing
         self._muted_sinks = set()         # Set of muted sink IDs
 
         # Mumble Server instances (local mumble-server/murmurd)
@@ -413,7 +405,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.netplayer_source = None
         self.echolink_source = None
         self.mumble_source = None
-        self.link_audio_source = None
         self.stream_output = None         # Broadcastify
         self.gdrive = None
         self.tts_engine = None
@@ -445,7 +436,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self._mumble_pending_state = None          # None = no change pending
         self._mumble_state_since = 0.0
         self._spk_drop_count = 0
-        self._spk_drop_total = 0
         self._srh_count = 0
         self._srh_max_ms = 0.0
         self._srh_total_ms = 0.0
