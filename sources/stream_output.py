@@ -517,13 +517,24 @@ class StreamOutputSource:
 
     # ── Recovery: one owner thread ───────────────────────────────
 
+    @property
+    def _standing_down(self):
+        """No more recovery: cleanup() ran, or the gateway is shutting down.
+        systemd's SIGTERM kills the encoder along with us, and the stream
+        used to treat that as a drop and reconnect while the rest of the
+        gateway stopped. The SDR watchdog stands down the same way."""
+        if self._shutdown:
+            return True
+        gw = getattr(self, 'gateway', None)
+        return gw is not None and not getattr(gw, 'running', True)
+
     def _ensure_owner(self):
         """Start the owner thread unless it is already running."""
         with self._reconnect_lock:
             t = self._supervisor_thread
             if t is not None and t.is_alive():
                 return
-            if self._shutdown:
+            if self._standing_down:
                 return
             self._supervisor_thread = threading.Thread(
                 target=self._owner_loop, daemon=True, name="Broadcastify-owner")
@@ -534,7 +545,7 @@ class StreamOutputSource:
         wakes the owner, which decides what to do. Safe to call from any
         thread, as often as you like (the keepalive calls it every 50 ms
         while down)."""
-        if not self._was_connected or self._shutdown:
+        if not self._was_connected or self._standing_down:
             return
         if self.state == 'streaming':
             self.state = 'down'
@@ -554,7 +565,7 @@ class StreamOutputSource:
             self._wake.wait(self.SUPERVISOR_INTERVAL)
             self._wake.clear()
             try:
-                if self._shutdown:
+                if self._standing_down:
                     self.state = 'shutdown'
                     return
                 forced = self._force_reconnect
@@ -570,7 +581,7 @@ class StreamOutputSource:
                         print("  [Broadcastify] Stream down with encoder still alive — reaping it")
                         self._teardown_encoder()
                 self._attempt(forced)
-                if not self.connected and not self._shutdown:
+                if not self.connected and not self._standing_down:
                     self._wake.set()        # still down: next attempt follows its wait
             except Exception as e:
                 print(f"  [Broadcastify] Recovery error: {e}")
@@ -605,7 +616,7 @@ class StreamOutputSource:
             else:
                 delay = self._reconnect_backoff
             self.state = 'waiting'
-            if self._stop.wait(delay) or self._shutdown:
+            if self._stop.wait(delay) or self._standing_down:
                 return
             if self.connected and self._encoder is not None and not forced:
                 self._reconnect_superseded += 1
@@ -688,7 +699,7 @@ class StreamOutputSource:
         started = time.monotonic()
         deadline = started + self._connect_confirm
         while time.monotonic() < deadline:
-            if self._shutdown:
+            if self._standing_down:
                 return False
             if not self.connected:
                 return False       # dropped again mid-confirmation

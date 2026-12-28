@@ -580,6 +580,14 @@ class TH9800Plugin:
         """No-op — stream lifecycle is fully managed by _rx_reader_loop."""
         pass
 
+    def _rx_wanted(self):
+        """Keep reading (and reopening arecord)? Not once the gateway is
+        shutting down: systemd's SIGTERM kills arecord along with us, and the
+        reader used to see that as a dropout and reopen it while the rest of
+        the gateway was stopping. The SDR watchdog stands down the same way."""
+        gw = self._gateway
+        return self._rx_running and (gw is None or getattr(gw, 'running', True))
+
     def cleanup(self):
         self.teardown()
 
@@ -693,7 +701,7 @@ class TH9800Plugin:
         name_match = str(self._config.AIOC_DEVICE_NAME).lower()
         _missing = False
 
-        while self._rx_running:
+        while self._rx_wanted():
             # ── Phase 1: Find ALSA device and start arecord ──
             proc = None
             alsa_card = self._find_alsa_card(name_match)
@@ -722,7 +730,7 @@ class TH9800Plugin:
 
             # ── Phase 2: Read loop — read fixed-size chunks from stdout ──
             _consecutive_errors = 0
-            while self._rx_running:
+            while self._rx_wanted():
                 try:
                     data = proc.stdout.read(chunk_bytes)
                     if not data or len(data) == 0:
@@ -790,7 +798,7 @@ class TH9800Plugin:
                     proc.wait(timeout=2)
                 except Exception:
                     pass
-            if self._rx_running:
+            if self._rx_wanted():
                 print("  [TH9800-RX] arecord stopped — reopening in 1s")
                 time.sleep(1)
 

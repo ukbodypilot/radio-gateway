@@ -29,6 +29,7 @@ class Fake:
     # raised inside a daemon worker and SWALLOWED: the suite still exited 0
     # while the code under test was dead. See [[feedback_silent_attribute_misses]].
     _confirm_bytes_moving = S._confirm_bytes_moving
+    _standing_down = S._standing_down
 
     def __init__(self, dns_down_for, legacy=False):
         self.legacy = legacy
