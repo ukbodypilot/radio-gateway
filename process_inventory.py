@@ -39,6 +39,7 @@ SYSTEMD_UNITS = (
 CHILD_KEEPERS = {
     'rtl_airband': 'SDR plugin watchdog (restarts it)',
     'parec': 'SDR plugin watchdog (restarts that tuner\'s parec)',
+    'arecord': 'TH-9800 plugin (reopens it)',
     'ffmpeg': 'stream/encoder code that started it',
     'lame': 'stream/encoder code that started it',
     'direwolf': 'packet TNC (packet_tnc.py)',
@@ -62,13 +63,13 @@ def _boot_time():
 
 
 def _read_stat(pid, proc='/proc'):
-    """(comm, state, ppid, start_ticks) or None."""
+    """(comm, state, ppid, start_ticks, session) or None."""
     try:
         with open(f'{proc}/{pid}/stat') as f:
             raw = f.read()
         comm = raw.split('(', 1)[1].rsplit(')', 1)[0]
         rest = raw.rsplit(')', 1)[1].split()
-        return comm, rest[0], int(rest[1]), int(rest[19])
+        return comm, rest[0], int(rest[1]), int(rest[19]), int(rest[3])
     except (OSError, IndexError, ValueError):
         return None
 
@@ -84,7 +85,11 @@ def _cmdline(pid, proc='/proc'):
 
 
 def child_processes(root_pid=None, proc='/proc', skip_pids=()):
-    """Every descendant of root_pid (default: this process), as rows."""
+    """Every descendant of root_pid (default: this process), as rows.
+
+    rtl_airband puts itself in the background, which hands it to pid 1. It
+    keeps the gateway's session id (under systemd the gateway leads one), so
+    orphans with that session are the gateway's too."""
     root_pid = root_pid or os.getpid()
     stats = {}
     for name in os.listdir(proc):
@@ -95,7 +100,8 @@ def child_processes(root_pid=None, proc='/proc', skip_pids=()):
     children = {}
     for pid, st in stats.items():
         children.setdefault(st[2], []).append(pid)
-    out, todo, seen = [], list(children.get(root_pid, ())), set()
+    orphans = [p for p in children.get(1, ()) if p != root_pid and stats[p][4] == root_pid]
+    out, todo, seen = [], list(children.get(root_pid, ())) + orphans, set()
     btime = _boot_time()
     now = time.time()
     while todo:
@@ -106,7 +112,7 @@ def child_processes(root_pid=None, proc='/proc', skip_pids=()):
         todo.extend(children.get(pid, ()))
         if pid in skip_pids:
             continue
-        comm, state, ppid, start = stats[pid]
+        comm, state, ppid, start, _ = stats[pid]
         uptime = round(now - (btime + start / _CLK_TCK), 1) if btime else None
         parent = stats.get(ppid, ('?',))[0]
         out.append({

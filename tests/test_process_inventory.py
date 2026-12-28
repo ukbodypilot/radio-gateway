@@ -52,6 +52,20 @@ finally:
     import signal
     kid.kill()
     os.killpg(grandkid.pid, signal.SIGKILL)
+# rtl_airband backgrounds itself: its parent becomes pid 1, its session stays.
+import tempfile  # noqa: E402
+with tempfile.TemporaryDirectory() as proc:
+    for pid, comm, ppid, session in ((1, 'systemd', 0, 1), (500, 'python3', 1, 500),
+                                     (501, 'parec', 500, 500), (600, 'rtl_airband', 1, 500),
+                                     (700, 'rtl_airband', 1, 700)):
+        os.mkdir(f'{proc}/{pid}')
+        with open(f'{proc}/{pid}/stat', 'w') as f:
+            f.write(f'{pid} ({comm}) S {ppid} {pid} {session} ' + '0 ' * 15 + '100 0')
+        open(f'{proc}/{pid}/cmdline', 'w').close()
+    pids = [r['pid'] for r in pi.child_processes(500, proc)]
+check("a program that put itself in the background is listed", 600 in pids, pids)
+check("another session's program is not", sorted(pids) == [501, 600], pids)
+check("the TH-9800's arecord names who reopens it", 'TH-9800' in pi.CHILD_KEEPERS.get('arecord', ''))
 check("rtl_airband and parec name the SDR watchdog",
       'watchdog' in pi.CHILD_KEEPERS['rtl_airband'] and 'watchdog' in pi.CHILD_KEEPERS['parec'])
 
