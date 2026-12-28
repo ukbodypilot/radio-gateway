@@ -251,6 +251,7 @@ BUS_CHUNK_BYTES = BUS_CHUNK_SAMPLES * 2
 
 # Tuning
 RX_QUEUE_MAX = 6                       # ~300 ms of 48 kHz chunks before dropping oldest
+RX_PREFILL = 2                         # chunks in hand before an over starts playing (+50 ms)
 TX_BUF_MAX_8K = USRP_RATE             # cap TX backlog at ~1 s of 8 kHz audio
 TX_HANG_S = 0.20                       # auto-unkey if no put_audio for this long
 
@@ -262,6 +263,7 @@ class UsrpPlugin:
     # also names the web routes (/usrp, /usrp2) and the state files
     # (usrp_recent.json, usrp2_desired.json, ...).
     CONFIG_PREFIX = 'USRP'
+    _rx_flowing = False      # get_audio(): an over is playing, its cushion filled
     PLUGIN_NAME = 'AllStar 1 (USRP)'   # numbered to match /routing and the nav
     CAPABILITIES = {
         CAPABILITY_AUDIO_RX,
@@ -533,9 +535,19 @@ class UsrpPlugin:
             while len(self._rx_queue) > 1:
                 self._rx_queue.popleft()
 
+        # USRP frames are 20 ms and a bus tick is 50, so chunks get ready 40 or
+        # 60 ms apart. Start each over with one chunk in hand, or a tick finds
+        # the queue empty and leaves a 50 ms hole. An over too short for that
+        # is played once no more packets come.
+        if not self._rx_flowing:
+            n = len(self._rx_queue)
+            if n < RX_PREFILL and not (n and time.monotonic() - self._last_rx_mono > 0.06):
+                return None, False
+            self._rx_flowing = True
         try:
             data = self._rx_queue.popleft()
         except IndexError:
+            self._rx_flowing = False
             return None, False
 
         return data, True

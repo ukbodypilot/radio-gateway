@@ -300,7 +300,11 @@ function startWS() {
   // fallback (_drainPCM, below) and the AudioWorklet inline blob can't
   // drift out of sync. Editing one without the other was a real footgun.
   // All sample counts assume 48 kHz mono.
+  // The head is filled again whenever the buffer has run dry: a radio is
+  // silent between overs and no audio is sent then, so without that only the
+  // first over after pressing play would have any cushion against jitter.
   var PCM_PREFILL = 9600;        // 200 ms head before playback starts
+  var PCM_PREFILL_WAIT = 14400;  // 300 ms: play less than a full head after this
   var PCM_DROP_CEILING = 48000;  // drop oldest when buffer exceeds 1 s
   var PCM_DROP_TARGET = 9600;    // drain back down to this on overflow
   var PCM_BUF_MAX_CHUNKS = 20;   // receive-side hard cap (~1 s @ 50 ms/chunk)
@@ -309,16 +313,18 @@ function startWS() {
   var _pcmPos = 0;
   var _pcmTotal = 0;
   var _pcmReady = false;
+  var _pcmWait = 0;
 
   function _drainPCM(output) {
     var w = 0, need = output.length;
     if (!_pcmReady) {
-      if (_pcmTotal < PCM_PREFILL) { for (w = 0; w < need; w++) output[w] = 0; return; }
-      _pcmReady = true;
+      if (_pcmTotal > 0) _pcmWait += need;
+      if (_pcmTotal < PCM_PREFILL && _pcmWait < PCM_PREFILL_WAIT) { for (w = 0; w < need; w++) output[w] = 0; return; }
+      _pcmReady = true; _pcmWait = 0;
     }
     while (_pcmTotal > PCM_DROP_CEILING && _pcmBuf.length > 1) { _pcmTotal -= _pcmBuf[0].length; _pcmBuf.shift(); _pcmPos = 0; }
     while (w < need) {
-      if (!_pcmBuf.length) { for (; w < need; w++) output[w] = 0; break; }
+      if (!_pcmBuf.length) { _pcmReady = false; for (; w < need; w++) output[w] = 0; break; }
       var cur = _pcmBuf[0], avail = cur.length - _pcmPos;
       var take = Math.min(avail, need - w);
       for (var j = 0; j < take; j++) output[w++] = cur[_pcmPos++];
@@ -386,7 +392,7 @@ function startWS() {
     // Thresholds interpolated from the consts above so the worklet and the
     // ScriptProcessor fallback can't drift. PREFILL / DROP_CEILING / DROP_TARGET
     // match the same names in _drainPCM.
-    var workletCode = 'class P extends AudioWorkletProcessor{constructor(){super();this.b=[];this.p=0;this.tot=0;this.ready=false;this.port.onmessage=e=>{this.b.push(e.data);this.tot+=e.data.length;if(!this.ready&&this.tot>=' + PCM_PREFILL + ')this.ready=true;if(this.tot>' + PCM_DROP_CEILING + '){while(this.tot>' + PCM_DROP_TARGET + '&&this.b.length>1){this.tot-=this.b[0].length;this.b.shift()}this.p=0}}}process(i,o){var c=o[0][0];if(!c)return true;var n=c.length,w=0;if(!this.ready){for(w=0;w<n;w++)c[w]=0;return true}while(w<n){if(!this.b.length){for(;w<n;w++)c[w]=0;break}var r=this.b[0],a=r.length-this.p,t=Math.min(a,n-w);for(var j=0;j<t;j++)c[w++]=r[this.p++];if(this.p>=r.length){this.b.shift();this.p=0;this.tot-=r.length}}return true}}registerProcessor("p",P)';
+    var workletCode = 'class P extends AudioWorkletProcessor{constructor(){super();this.b=[];this.p=0;this.tot=0;this.k=0;this.ready=false;this.port.onmessage=e=>{this.b.push(e.data);this.tot+=e.data.length;if(!this.ready&&this.tot>=' + PCM_PREFILL + '){this.ready=true;this.k=0}if(this.tot>' + PCM_DROP_CEILING + '){while(this.tot>' + PCM_DROP_TARGET + '&&this.b.length>1){this.tot-=this.b[0].length;this.b.shift()}this.p=0}}}process(i,o){var c=o[0][0];if(!c)return true;var n=c.length,w=0;if(!this.ready){if(this.tot>0)this.k+=n;if(this.k<' + PCM_PREFILL_WAIT + '){for(w=0;w<n;w++)c[w]=0;return true}this.ready=true;this.k=0}while(w<n){if(!this.b.length){this.ready=false;for(;w<n;w++)c[w]=0;break}var r=this.b[0],a=r.length-this.p,t=Math.min(a,n-w);for(var j=0;j<t;j++)c[w++]=r[this.p++];if(this.p>=r.length){this.b.shift();this.p=0;this.tot-=r.length}}return true}}registerProcessor("p",P)';
     var blob = new Blob([workletCode], {type: 'application/javascript'});
     var blobURL = URL.createObjectURL(blob);
     _wsCtx.audioWorklet.addModule(blobURL).then(function() {
