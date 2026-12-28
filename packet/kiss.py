@@ -12,6 +12,45 @@ import threading
 import time
 
 
+FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
+_COMPRESSED_TABLES = '/\\' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' + 'abcdefghij'
+
+
+class KissDecoder:
+    """Turns a KISS byte stream into frames, across any split of the input.
+
+    feed(data) returns a list of (port_cmd, payload) for each frame that
+    data completed. FESC TFEND is a 0xC0 in the payload and FESC TFESC a
+    0xDB (KISS spec). The old inline loop dropped the FESC and kept the
+    TFEND/TFESC byte itself, so an escaped byte arrived as 0xDC/0xDD.
+    """
+
+    def __init__(self):
+        self._buf = bytearray()
+        self._in_frame = False
+        self._esc = False
+
+    def feed(self, data):
+        frames = []
+        for byte in data:
+            if byte == FEND:
+                if self._in_frame and len(self._buf) > 1:
+                    frames.append((self._buf[0], bytes(self._buf[1:])))
+                self._buf = bytearray()
+                self._in_frame = True
+                self._esc = False
+            elif not self._in_frame:
+                continue
+            elif self._esc:
+                self._buf.append(FEND if byte == TFEND else FESC if byte == TFESC else byte)
+                self._esc = False
+            elif byte == FESC:
+                self._esc = True
+            else:
+                self._buf.append(byte)
+        return frames
+
+
 class _KISSMixin:
     def _disconnect_kiss(self):
         """Close KISS TCP connection."""
@@ -82,29 +121,15 @@ class _KISSMixin:
 
     def _kiss_reader(self):
         """Read KISS frames from Direwolf and dispatch to mode handler."""
-        FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
-        buf = bytearray()
-        in_frame = False
-
+        dec = KissDecoder()
         while self._running and self._kiss_sock:
             try:
                 data = self._kiss_sock.recv(4096)
                 if not data:
                     break
-                for byte in data:
-                    if byte == FEND:
-                        if in_frame and len(buf) > 1:
-                            if (buf[0] & 0x0F) == 0:  # Data frame
-                                self._handle_ax25_frame(bytes(buf[1:]))
-                        buf = bytearray()
-                        in_frame = True
-                    elif in_frame:
-                        if byte == FESC:
-                            pass
-                        elif len(buf) > 0 and buf[-1] == FESC:
-                            buf[-1] = TFEND if byte == TFEND else (TFESC if byte == TFESC else byte)
-                        else:
-                            buf.append(byte)
+                for port_cmd, payload in dec.feed(data):
+                    if (port_cmd & 0x0F) == 0:  # data frame
+                        self._handle_ax25_frame(payload)
             except socket.timeout:
                 continue
             except Exception as e:
@@ -273,8 +298,13 @@ class _KISSMixin:
         if not pos_str:
             return lat, lon, symbol, comment, 'unknown'
 
-        # Compressed format
-        if len(pos_str) >= 13 and pos_str[0] in '/\\' and not pos_str[1].isdigit():
+        # Compressed format. An uncompressed position starts with a latitude
+        # digit; a compressed one with its symbol table ('/', '\\' or an
+        # overlay A-Z, a-j). Its latitude bytes are base 91 and include the
+        # digits: the old "second byte is not a digit" test threw away every
+        # compressed position between about 40.5 and 60.3 degrees north.
+        if (len(pos_str) >= 13 and pos_str[0] in _COMPRESSED_TABLES
+                and all('!' <= c <= '{' for c in pos_str[1:9])):
             try:
                 sym_table = pos_str[0]
                 y = sum((ord(pos_str[1 + i]) - 33) * (91 ** (3 - i)) for i in range(4))

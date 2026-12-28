@@ -667,13 +667,12 @@ class AutomationEngine:
                     return
                 time.sleep(0.5)
 
-    def _check_tasks(self):
-        """Check all tasks and run any that are due."""
-        if not self._in_time_window():
+    def _check_tasks(self, now_mono=None, now_dt=None):
+        """Check all tasks and run any that are due (times injectable for tests)."""
+        now_mono = time.monotonic() if now_mono is None else now_mono
+        now_dt = datetime.now() if now_dt is None else now_dt
+        if not self._in_time_window(now_dt):
             return
-
-        now_mono = time.monotonic()
-        now_dt = datetime.now()
 
         for t in self._tasks:
             state = self._task_state.get(t.name)
@@ -692,10 +691,17 @@ class AutomationEngine:
             elif t.schedule.type == 'daily':
                 today = now_dt.strftime('%Y-%m-%d')
                 if state.get('last_run_date') != today:
-                    # Check if we're past the target time (with jitter)
-                    target = now_dt.replace(hour=t.schedule.at_hour, minute=t.schedule.at_minute, second=0)
-                    jitter = random.uniform(-t.schedule.jitter, t.schedule.jitter) if t.schedule.jitter else 0
-                    target += timedelta(seconds=jitter)
+                    # Past today's target time (with jitter)? The jitter is
+                    # drawn once a day: drawn afresh on every 30 s check, a
+                    # low draw came up long before the high ones, so jittered
+                    # tasks nearly always ran near the early end of the window.
+                    if state.get('jitter_date') != today:
+                        state['jitter_date'] = today
+                        state['jitter_s'] = (random.uniform(-t.schedule.jitter, t.schedule.jitter)
+                                             if t.schedule.jitter else 0)
+                    target = now_dt.replace(hour=t.schedule.at_hour, minute=t.schedule.at_minute,
+                                            second=0, microsecond=0)
+                    target += timedelta(seconds=state['jitter_s'])
                     if now_dt >= target:
                         due = True
 
@@ -707,18 +713,21 @@ class AutomationEngine:
                     elif t.schedule.type == 'daily':
                         state['last_run_date'] = now_dt.strftime('%Y-%m-%d')
 
-                # Execute in a thread (but acquire radio lock for serialization)
-                threading.Thread(
-                    target=self._execute_task, args=(t,),
-                    name=f"Auto-{t.name}", daemon=True
-                ).start()
+                self._launch(t)
 
-    def _in_time_window(self):
+    def _launch(self, t):
+        """Run a task on its own thread (_execute_task takes the radio lock)."""
+        threading.Thread(
+            target=self._execute_task, args=(t,),
+            name=f"Auto-{t.name}", daemon=True
+        ).start()
+
+    def _in_time_window(self, now=None):
         """Check if current time is within the automation time window."""
         start_str = self._config.AUTOMATION_START_TIME
         end_str = self._config.AUTOMATION_END_TIME
         try:
-            now = datetime.now()
+            now = datetime.now() if now is None else now
             start_h, start_m = map(int, start_str.split(':'))
             end_h, end_m = map(int, end_str.split(':'))
             start_mins = start_h * 60 + start_m

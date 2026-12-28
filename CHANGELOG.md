@@ -4,6 +4,17 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Packet and automation tests, and three fixes they found**:
+  - Compressed APRS positions between about 40.5 and 60.3 degrees north were dropped. The parser took a digit in
+    the second byte to mean "not compressed", but base 91 latitude bytes include digits. Overlay symbol tables
+    (A-Z, a-j) now work as well.
+  - KISS un-escaping kept the TFEND/TFESC byte instead of turning it back into 0xC0/0xDB. Framing is now
+    `packet.kiss.KissDecoder`, tested with the stream split at every byte.
+  - Daily automation tasks with `jitter=` drew a new random offset on every 30-second check, so they ran about 6
+    minutes early on average for a 10-minute jitter. The offset is now drawn once a day.
+  - New tests: `tests/test_kiss_parser.py` (KISS, AX.25 path, uncompressed/compressed/object/Mic-E positions,
+    weather) and `tests/test_automation_scheduler.py` (schedule and option parsing, interval, daily, max_runs,
+    start_now, overnight window). Expected values come from the specs, not from the code's own output.
 - **Config page off the menu**: System → Config is gone from the menu, since settings are changed in
   `gateway_config.txt`. The page still works at `/config`.
 - **Ids in data-* attributes**: the routing, recorder, recordings and denoise pages no longer splice bus ids or file
