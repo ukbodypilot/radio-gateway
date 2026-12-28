@@ -31,7 +31,7 @@ All notable changes to Radio Gateway.
 - **SDR watchdog**: nothing restarted rtl_airband or a tuner's parec if one died while running. Now a dead parec is
   restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
   5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold
-  `_restart_lock` and the watchdog stays out of their way.
+  `_restart_lock` and the watchdog stays out of their way, as it does while the gateway shuts down.
 - **SDR receiver unplugged and replugged**: rtl_airband doesn't exit when that happens, it only goes silent, so the SDRs
   stayed dead until a restart. The watchdog now watches the receiver on USB, stops rtl_airband while it is
   unplugged and restarts it when it is back.

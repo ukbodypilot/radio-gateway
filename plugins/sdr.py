@@ -1193,7 +1193,10 @@ class SDRPlugin:
 
     def _watchdog_check(self, now):
         """One pass. Skips while a deliberate restart holds _restart_lock and
-        for WATCHDOG_GRACE_S after any restart."""
+        for WATCHDOG_GRACE_S after any restart, and while the gateway shuts
+        down: systemd stops rtl_airband along with it, which is no crash."""
+        if not getattr(self._gateway, 'running', True):
+            return
         if not self._restart_lock.acquire(blocking=False):
             return                      # daily / retune / page restart running
         try:

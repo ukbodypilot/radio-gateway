@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import threading
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -197,6 +198,16 @@ th.start()
 p._wd_stop.set()
 th.join(1)
 check("loop exits", not th.is_alive())
+
+p = make(count=0)
+p._gateway = types.SimpleNamespace(running=False)
+p.state['usb'] = None
+p._tuner1._parec_proc = FakeProc(0)
+p._watchdog_check(0.0)
+check("gateway shutting down: nothing is restarted", p.restarts == [] and p._tuner1.restarts == 0 and p._wd_last == [])
+p._gateway.running, p.state['usb'] = True, '2-4#36'
+p._watchdog_check(10.0)
+check("...and a running gateway is watched", p.restarts == [0] and p._tuner1.restarts == 1)
 
 print("\n8. receiver unplugged and replugged (rtl_airband keeps running, silent)")
 p = make()
