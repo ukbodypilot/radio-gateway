@@ -26,7 +26,6 @@ import threading
 import time
 import queue as _queue_mod
 import subprocess
-import json
 import collections
 import socket
 
@@ -48,6 +47,36 @@ try:
 except Exception:
     def log_exc(*_a, **_k):
         pass
+
+# Gains and the settings file, shared with the IC-7100 plugin. An older
+# gateway_link.py lacks them: the same helpers, here, until every endpoint
+# runs a gateway_link that has them.
+try:
+    from gateway_link import clamp_gain_db, db_to_linear, save_settings_json, load_settings_json
+except ImportError:
+    def clamp_gain_db(value):
+        return max(-20.0, min(20.0, float(value or 0)))
+
+    def db_to_linear(db):
+        return 10 ** (db / 20.0)
+
+    def save_settings_json(path, data):
+        import json
+        if os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w') as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + '.tmp', path)
+
+    def load_settings_json(path):
+        import json
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
 
 def _pcm_peak_pct(pcm: bytes, prev: int = 0) -> int:
     """Cheap S16_LE peak level estimator (0-100) with a fast-attack /
@@ -1984,8 +2013,8 @@ class IC7100Plugin(EndpointPlugin):
 
         saved = self._load_settings()
         if saved:
-            self._rx_gain_db = max(-20, min(20, float(saved.get('rx_gain_db', 0))))
-            self._tx_gain_db = max(-20, min(20, float(saved.get('tx_gain_db', 0))))
+            self._rx_gain_db = clamp_gain_db(saved.get('rx_gain_db'))
+            self._tx_gain_db = clamp_gain_db(saved.get('tx_gain_db'))
             print(f"[IC7100] Restored gains RX={self._rx_gain_db:+.1f} dB "
                   f"TX={self._tx_gain_db:+.1f} dB", flush=True)
             # TX interlock persistence — re-apply the last known operator
@@ -2096,7 +2125,7 @@ class IC7100Plugin(EndpointPlugin):
         try:
             data = self._rx_queue.get_nowait()
             if self._rx_gain_db != 0.0:
-                data = _apply_volume(data, _db_to_linear(self._rx_gain_db))
+                data = _apply_volume(data, db_to_linear(self._rx_gain_db))
             return data, False
         except _queue_mod.Empty:
             return None, False
@@ -2113,7 +2142,7 @@ class IC7100Plugin(EndpointPlugin):
         if not self._playback:
             return
         if self._tx_gain_db != 0.0:
-            pcm = _apply_volume(pcm, _db_to_linear(self._tx_gain_db))
+            pcm = _apply_volume(pcm, db_to_linear(self._tx_gain_db))
         self._playback.write(pcm)
 
     # -- Command dispatch --
@@ -2342,13 +2371,13 @@ class IC7100Plugin(EndpointPlugin):
 
     def _cmd_rx_gain(self, cmd):
         """Set gateway-side RX gain: {db}, clamped to +/-20. Saved to the settings file."""
-        self._rx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+        self._rx_gain_db = clamp_gain_db(cmd.get('db'))
         self._save_settings()
         return {"ok": True, "rx_gain_db": self._rx_gain_db}
 
     def _cmd_tx_gain(self, cmd):
         """Set gateway-side TX gain: {db}, clamped to +/-20. Saved to the settings file."""
-        self._tx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+        self._tx_gain_db = clamp_gain_db(cmd.get('db'))
         self._save_settings()
         return {"ok": True, "tx_gain_db": self._tx_gain_db}
 
@@ -3080,32 +3109,18 @@ class IC7100Plugin(EndpointPlugin):
     def _save_settings(self):
         """Save RX/TX gains and TX interlocks to the settings file."""
         try:
-            d = os.path.dirname(self._settings_file)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            # Write then rename: a power cut mid-write used to leave an empty
-            # file, and the TX interlocks with it.
-            _tmp = self._settings_file + '.tmp'
-            with open(_tmp, 'w') as f:
-                json.dump({
-                    "rx_gain_db":   self._rx_gain_db,
-                    "tx_gain_db":   self._tx_gain_db,
-                    "tx_allow_hf":  self._tx_allow.get('hf', False),
-                    "tx_allow_vu":  self._tx_allow.get('vu', False),
-                }, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(_tmp, self._settings_file)
+            save_settings_json(self._settings_file, {
+                "rx_gain_db":   self._rx_gain_db,
+                "tx_gain_db":   self._tx_gain_db,
+                "tx_allow_hf":  self._tx_allow.get('hf', False),
+                "tx_allow_vu":  self._tx_allow.get('vu', False),
+            })
         except Exception as e:
             print(f"[IC7100] Failed to save settings: {e}", flush=True)
 
     def _load_settings(self):
         """Load the settings file. Returns the dict, or None if missing or bad."""
-        try:
-            with open(self._settings_file) as f:
-                return json.load(f)
-        except (FileNotFoundError, ValueError, OSError):
-            return None
+        return load_settings_json(self._settings_file)
 
 
 # ---------------------------------------------------------------------------
@@ -3129,7 +3144,3 @@ def _apply_volume(pcm: bytes, gain: float) -> bytes:
     samples = struct.unpack(f'<{n}h', pcm)
     return struct.pack(f'<{n}h', *(max(-32768, min(32767, int(v * gain))) for v in samples))
 
-
-def _db_to_linear(db: float) -> float:
-    """Convert a gain in dB to a linear factor."""
-    return 10 ** (db / 20.0)

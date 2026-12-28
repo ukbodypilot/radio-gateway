@@ -53,6 +53,36 @@ except Exception:
     def log_exc(*_a, **_k):
         pass
 
+# Gains and the settings file, shared with the IC-7100 plugin. An older
+# gateway_link.py lacks them: the same helpers, here, until every endpoint
+# runs a gateway_link that has them.
+try:
+    from gateway_link import clamp_gain_db, db_to_linear, save_settings_json, load_settings_json
+except ImportError:
+    def clamp_gain_db(value):
+        return max(-20.0, min(20.0, float(value or 0)))
+
+    def db_to_linear(db):
+        return 10 ** (db / 20.0)
+
+    def save_settings_json(path, data):
+        import json
+        if os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w') as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + '.tmp', path)
+
+    def load_settings_json(path):
+        import json
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
 def _upsample_np(data_8k, prev_last=0.0):
     """Upsample 8kHz 16-bit PCM to 48kHz using numpy interpolation.
 
@@ -166,8 +196,8 @@ class D75Plugin(EndpointPlugin):
 
         saved = self._load_settings()
         if saved:
-            self._rx_gain_db = max(-20, min(20, float(saved.get('rx_gain_db', 0))))
-            self._tx_gain_db = max(-20, min(20, float(saved.get('tx_gain_db', 0))))
+            self._rx_gain_db = clamp_gain_db(saved.get('rx_gain_db'))
+            self._tx_gain_db = clamp_gain_db(saved.get('tx_gain_db'))
             print(f"[D75] Restored gains RX={self._rx_gain_db:+.1f} dB TX={self._tx_gain_db:+.1f} dB")
 
         self._running = True
@@ -370,7 +400,7 @@ class D75Plugin(EndpointPlugin):
         try:
             data = self._rx_queue.get_nowait()
             if self._rx_gain_db != 0.0:
-                data = self._apply_volume(data, self._db_to_linear(self._rx_gain_db))
+                data = self._apply_volume(data, db_to_linear(self._rx_gain_db))
             return data, False
         except _queue_mod.Empty:
             return None, False
@@ -386,7 +416,7 @@ class D75Plugin(EndpointPlugin):
                     if len(self._audio._tx_buf) > 1600:
                         return  # drop — buffer full
             if self._tx_gain_db != 0.0:
-                pcm = self._apply_volume(pcm, self._db_to_linear(self._tx_gain_db))
+                pcm = self._apply_volume(pcm, db_to_linear(self._tx_gain_db))
             data_8k = (self._tx_decim.process(pcm) if self._tx_decim is not None
                        else _downsample(pcm))
             self._audio.write_sco(data_8k)
@@ -469,13 +499,13 @@ class D75Plugin(EndpointPlugin):
             return self._memscan()
 
         elif action == 'rx_gain':
-            self._rx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+            self._rx_gain_db = clamp_gain_db(cmd.get('db'))
             self._save_settings()
             print(f"[D75] RX gain set to {self._rx_gain_db:+.1f} dB")
             return {"ok": True, "rx_gain_db": self._rx_gain_db}
 
         elif action == 'tx_gain':
-            self._tx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+            self._tx_gain_db = clamp_gain_db(cmd.get('db'))
             self._save_settings()
             print(f"[D75] TX gain set to {self._tx_gain_db:+.1f} dB")
             return {"ok": True, "tx_gain_db": self._tx_gain_db}
@@ -526,34 +556,15 @@ class D75Plugin(EndpointPlugin):
         from gateway_link import pcm_apply_gain
         return pcm_apply_gain(pcm, gain)
 
-    @staticmethod
-    def _db_to_linear(db):
-        return 10 ** (db / 20.0)
-
     def _save_settings(self):
         try:
-            import json
-            d = os.path.dirname(self._settings_file)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            # Write then rename (atomic_json isn't in the endpoint bundle): a
-            # power cut mid-write used to leave an empty settings file.
-            _tmp = self._settings_file + '.tmp'
-            with open(_tmp, 'w') as f:
-                json.dump({"rx_gain_db": self._rx_gain_db, "tx_gain_db": self._tx_gain_db}, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(_tmp, self._settings_file)
+            save_settings_json(self._settings_file,
+                               {"rx_gain_db": self._rx_gain_db, "tx_gain_db": self._tx_gain_db})
         except Exception as e:
             print(f"[D75] Failed to save settings: {e}")
 
     def _load_settings(self):
-        try:
-            import json
-            with open(self._settings_file, 'r') as f:
-                return json.load(f)
-        except (FileNotFoundError, ValueError, OSError):
-            return None
+        return load_settings_json(self._settings_file)
 
     @classmethod
     def _get_system_stats(cls):

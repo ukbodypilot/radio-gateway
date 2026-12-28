@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **D75 and IC-7100 endpoints share their gain and settings-file code** (`gateway_link.clamp_gain_db`, `db_to_linear`,
+  `save_settings_json`, `load_settings_json`). Each plugin keeps its own copy for an endpoint whose `gateway_link.py` is
+  older (the MX gets the IC-7100 plugin by hand).
 - **One lookup for every source and radio by routing id** (`audio_registry.py`), used by the bus manager, the routing
   page's gain and mute controls and the mixer. The routing page can now reach EchoLink's gain and mute, and the mixer
   resolves any routing id. The `gw.kv4p_plugin` stand-in for the old in-core KV4P is gone: the `y` key, the mixer's

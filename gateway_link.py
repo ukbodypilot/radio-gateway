@@ -232,6 +232,47 @@ def pcm_db(data):
     return 20.0 * math.log10(rms / 32767.0) if rms > 0 else -100.0
 
 
+# ── Endpoint plugin helpers: gains and the settings file ──────────────────
+# Shared by the D75 and IC-7100 plugins. They keep a fallback for an older
+# gateway_link.py (the MX copies the IC-7100 plugin by hand).
+
+GAIN_DB_LIMIT = 20.0
+
+
+def clamp_gain_db(value):
+    """A gain in dB from a command or the settings file, held to +/-20 dB."""
+    return max(-GAIN_DB_LIMIT, min(GAIN_DB_LIMIT, float(value or 0)))
+
+
+def db_to_linear(db):
+    return 10 ** (db / 20.0)
+
+
+def save_settings_json(path, data):
+    """Write the endpoint's settings file: write, fsync, then rename, so a
+    power cut mid-write leaves the old file rather than an empty one.
+    Raises OSError; the caller reports it."""
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def load_settings_json(path):
+    """The endpoint's settings dict, or None if the file is missing or bad."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def pcm_apply_gain(pcm, gain):
     """Multiply int16 PCM by *gain*.
 
