@@ -498,6 +498,11 @@ def _is_display(capabilities):
         capabilities.get(k) for k in ('audio_rx', 'audio_tx', 'ptt'))
 
 
+# After the saved settings are sent to a KV4P, how long until its reports are
+# saved again: time for it to apply them and report back.
+_RESTORE_SETTLE_S = 2.0
+
+
 def _make_link_callbacks(gw):
     """Build the four endpoint callbacks for GatewayLinkServer.
 
@@ -509,31 +514,43 @@ def _make_link_callbacks(gw):
                                  extract_state_from_status,
                                  get_endpoint as _get_saved)
     _state_saver = StateSaver()
+    _restoring = {}      # name -> token of the restore still under way
 
     def _is_kv4p(name):
         return isinstance(name, str) and name.startswith('kv4p-')
 
     def _push_restore(name):
-        """Send last-known freq/CTCSS/power to a kv4p endpoint after it connects."""
+        """Send last-known freq/CTCSS/power to a kv4p endpoint after it connects.
+
+        Until they are applied the endpoint reports its config defaults. Those
+        are not saved: if it drops and reconnects before the restore (it does
+        after updating itself), they would replace the settings for good.
+        """
         saved = _get_saved(name)
         cmds = build_restore_commands(saved)
         if not cmds:
+            _restoring.pop(name, None)
             return
+        token = _restoring[name] = object()
         # Brief delay so the endpoint-side plugin has finished setup()
         # before commands start arriving.
         def _send():
             time.sleep(1.5)
             srv = gw.link_server
-            if not srv:
-                return
-            for c in cmds:
+            for c in cmds if srv else ():
+                if _restoring.get(name) is not token:
+                    return      # it reconnected: the newer restore takes over
                 try:
                     srv.send_command_to(name, c)
                     time.sleep(0.2)
                 except Exception as e:
                     print(f"  [Link] restore '{c.get('cmd')}' "
                           f"to {name} failed: {e}")
-            print(f"  [Link] Restored {len(cmds)} settings on {name}")
+            if srv:
+                print(f"  [Link] Restored {len(cmds)} settings on {name}")
+            time.sleep(_RESTORE_SETTLE_S)
+            if _restoring.get(name) is token:
+                del _restoring[name]
         threading.Thread(target=_send, daemon=True,
                          name=f'restore-{name}').start()
 
@@ -672,6 +689,8 @@ def _make_link_callbacks(gw):
 
         Runs on the link reader thread, which also takes in the audio.
         """
+        if name in _restoring:
+            return
         try:
             fields = extract_state_from_status(status)
             if fields:

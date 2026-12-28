@@ -107,5 +107,44 @@ saver.note('kv4p-v', {'squelch': 1})
 wait(lambda: disk().get('squelch') == 1)
 check("another endpoint's settings survive", es.load_state(path).get('kv4p-u') == {'frequency': 446.0})
 
+print("6. a KV4P that reconnects before its restore keeps its settings")
+gateway_setup._RESTORE_SETTLE_S = 0.3
+mine = {'frequency': 146.52, 'tx_frequency': 146.52, 'squelch': 4, 'ctcss_tx': 13, 'ctcss_rx': 13,
+        'bandwidth': 1, 'high_power': True, 'audio_boost': 500}
+defaults = dict(mine, ctcss_tx=0, ctcss_rx=0, audio_boost=100)
+real_save({'kv4p-v': dict(mine)}, path)
+es.get_endpoint.__defaults__ = (path,)
+sent = []
+
+
+class FakeSource:
+    def __init__(self, *a, **k):
+        pass
+
+    def setup_audio(self):
+        pass
+
+
+import audio_sources  # noqa: E402
+audio_sources.LinkAudioSource = FakeSource
+gw = types.SimpleNamespace(
+    config=None, _link_last_status={}, _link_ptt_active={}, _link_tx_levels={}, link_endpoints={},
+    link_displays={}, link_endpoint_settings={}, _stream_trace=None, bus_manager=None, packet_plugin=None,
+    link_server=types.SimpleNamespace(send_command_to=lambda name, c: sent.append(c)))
+on_register, on_disconnect, _, on_status = gateway_setup._make_link_callbacks(gw)
+info = {'name': 'kv4p-v', 'plugin': 'kv4p', 'capabilities': {'audio_rx': True}}
+on_register(info)
+on_status('kv4p-v', dict(defaults))
+time.sleep(0.2)
+on_disconnect('kv4p-v')
+on_register(info)
+on_status('kv4p-v', dict(defaults))
+check("the restore goes out", wait(lambda: any(c['cmd'] == 'boost' for c in sent)), str(sent))
+tones = [c for c in sent if c['cmd'] == 'ctcss']
+check("once, with the saved tones", len(tones) == 1 and tones[0]['tx'] == 13 and tones[0]['rx'] == 13, str(tones))
+check("the defaults were not saved", disk().get('ctcss_tx') == 13 and disk().get('audio_boost') == 500, str(disk()))
+check("changes are saved again afterwards", wait(
+    lambda: on_status('kv4p-v', dict(mine, ctcss_tx=5)) or disk().get('ctcss_tx') == 5), str(disk()))
+
 print(f"\n{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
 sys.exit(1 if FAIL else 0)

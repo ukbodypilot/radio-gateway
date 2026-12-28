@@ -25,7 +25,10 @@ not known.
 
     tools/soapysdrplay3/build.sh            # build + install, then restart sdrplay.service and rtl_airband
     tools/soapysdrplay3/build.sh --check    # is a bulk-mode driver installed?
-    journalctl -t rtl_airband | grep -E 'cbmon.*jump|resync'    # should stay empty
+    journalctl -t rtl_airband | grep -E 'cbmon.*jump [+-]|resync' | grep -v 'jump -143165576'    # should stay empty
+
+A `jump -1431655765` (or `...766`) line about every 12 minutes is normal at 2 MS/s: the API's sample counter starting over,
+which it does at 2^32 / 3. No samples are lost. The last-minute and last-hour summaries count these too.
 
 A system update can replace it with the plain driver. To prevent that, add `IgnorePkg = soapysdrplay3-git` to
 `/etc/pacman.conf`; after a new SoapySDR version, build again.

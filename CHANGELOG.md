@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **KV4P settings survive a quick reconnect**: a KV4P reports its config defaults until the gateway has sent the saved
+  settings back. If it dropped and reconnected within that time, as after an update, the defaults were saved and the
+  tones and boost were lost. Its reports are now saved only once the restore is done.
 - **Packet and automation tests, and three fixes they found**:
   - Compressed APRS positions between about 40.5 and 60.3 degrees north were dropped. The parser took a digit in
     the second byte to mean "not compressed", but base 91 latitude bytes include digits. Overlay symbol tables
