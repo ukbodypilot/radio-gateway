@@ -21,7 +21,12 @@ def check(name, cond, detail=''):
 
 
 def new_gw(backend='kokoro'):
-    gw = types.SimpleNamespace()
+    from core.services import install_aliases
+
+    @install_aliases
+    class _GW:          # takes the gateway's old TTS names, like RadioGateway
+        pass
+    gw = _GW()
     gw.config = stub_config(TTS_ENGINE=backend, ENABLE_TTS=True)
     gw._tts_lock = threading.Lock()
     gw.tts_engine = None

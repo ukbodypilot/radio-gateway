@@ -6,7 +6,7 @@ _link_ptt_active, _link_last_status ...) written from gateway_setup's link
 callbacks, core/audio_proc and web routes. It now lives here, with the
 callbacks' bookkeeping as methods.
 
-RadioGateway keeps the old attribute names as aliases (see LinkAttr), so the
+RadioGateway keeps the old attribute names as aliases (core/services.py), so the
 ~100 existing `gw.link_endpoints` / `gw._link_last_status` readers work
 unchanged; new code should use `gw.link.<name>`.
 """
@@ -93,29 +93,6 @@ class LinkState:
         self.last_status.setdefault(name, {}).update(status)
         if 'ptt_active' in status:
             self.ptt_active[name] = status['ptt_active']
-
-
-class LinkAttr:
-    """The gateway's old attribute name for a LinkState field, read and
-    written through gw.link. Creates gw.link on first use, so objects built
-    with __new__ (tests) work too."""
-
-    def __init__(self, field):
-        self.field = field
-
-    def _state(self, obj):
-        st = obj.__dict__.get('link')
-        if st is None:
-            st = obj.__dict__['link'] = LinkState()
-        return st
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        return getattr(self._state(obj), self.field)
-
-    def __set__(self, obj, value):
-        setattr(self._state(obj), self.field, value)
 
 
 # old gateway attribute -> LinkState field

@@ -218,9 +218,7 @@ def apply_tts_engine(gw, backend):
     except Exception as e:
         return False, f"could not initialise {backend}: {e}"
 
-    with gw._tts_lock:
-        gw.tts_engine = engine
-        gw._tts_backend = backend
+    gw.tts.publish(engine, backend)
     return True, TTS_ENGINE_LABELS.get(backend, backend)
 
 

@@ -62,11 +62,12 @@ def _value(node):
         return collections.deque(maxlen=200)
     if s.endswith('Lock()'):
         return threading.Lock()
-    if s == 'LinkState()':
+    if s in ('LinkState()', 'TtsState()', 'MuteState()'):
         import sys
         sys.path.insert(0, _ROOT)
         from core.link_state import LinkState
-        return LinkState()
+        from core.services import MuteState, TtsState
+        return {'LinkState()': LinkState, 'TtsState()': TtsState, 'MuteState()': MuteState}[s]()
     return None
 
 
@@ -76,15 +77,20 @@ _NODES = _defaults()
 def stub_gateway(**overrides):
     """A SimpleNamespace with every declared gateway attribute, then overrides."""
     attrs = {k: _value(v) for k, v in _NODES.items()}
-    # The stand-in's old link names share their objects with its LinkState,
-    # as RadioGateway's LinkAttr aliases do.
+    # The stand-in's old names share their values with its service objects,
+    # as RadioGateway's aliases do (core/services.py). A plain namespace can't
+    # keep later assignments in step; tests that reassign one should use the
+    # service (gw.link.endpoints = ...).
     from core.link_state import LINK_ALIASES
-    link = attrs.get('link')
-    if link is not None:
-        for old, field in LINK_ALIASES.items():
+    from core.services import MUTE_ALIASES, TTS_ALIASES
+    for service, table in (('link', LINK_ALIASES), ('tts', TTS_ALIASES), ('mutes', MUTE_ALIASES)):
+        svc = overrides.get(service, attrs.get(service))
+        if svc is None:
+            continue
+        for old, field in table.items():
             if old in overrides:
-                setattr(link, field, overrides[old])
-            attrs[old] = getattr(link, field)
+                setattr(svc, field, overrides[old])
+            attrs[old] = getattr(svc, field)
     attrs.update(overrides)
     return types.SimpleNamespace(**attrs)
 

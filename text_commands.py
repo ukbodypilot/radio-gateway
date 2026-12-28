@@ -64,7 +64,10 @@ def tts_snapshot(gw):
     unit under _tts_lock; reading them apart mid-swap could pair 'kokoro' with
     the edge module. A snapshot, not a held lock, so a hot-swap never waits
     for a long synthesis."""
-    lock = getattr(gw, '_tts_lock', None)
+    tts = getattr(gw, 'tts', None)
+    if tts is not None:
+        return tts.snapshot()
+    lock = getattr(gw, '_tts_lock', None)     # hand-made test stand-ins
     if lock is not None:
         with lock:
             return gw._tts_backend, gw.tts_engine

@@ -228,7 +228,8 @@ class LogWriter:
         return getattr(self._orig, name)
 
 
-from core.link_state import LinkAttr, LinkState
+from core.link_state import LinkState
+from core.services import MuteState, TtsState, install_aliases
 from core.audio_proc import _AudioProcMixin
 from core.ptt import _PTTMixin
 from core.usb_audio import _USBAudioMixin
@@ -241,22 +242,12 @@ from core.lifecycle import _LifecycleMixin
 from core.status import _StatusMixin
 
 
+# Old attribute names for fields of gw.link / gw.tts / gw.mutes (core/services.py).
+@install_aliases
 class RadioGateway(_LifecycleMixin, _MonitorMixin,
                    _TransmitMixin, _StreamMixin,
                    _MumbleIOMixin, _SetupAudioMumbleMixin, _USBAudioMixin,
                    _PTTMixin, _AudioProcMixin, _StatusMixin):
-    # Link endpoint state lives in self.link (core/link_state.py). These are
-    # its old names, kept as read/write aliases for existing callers.
-    link_server = LinkAttr('server')
-    link_endpoints = LinkAttr('endpoints')
-    link_displays = LinkAttr('displays')
-    link_endpoint_settings = LinkAttr('settings')
-    _link_ptt_active = LinkAttr('ptt_active')
-    _link_last_status = LinkAttr('last_status')
-    _link_tx_levels = LinkAttr('tx_levels')
-    _link_settings_path = LinkAttr('settings_path')
-    _link_scan_ack = LinkAttr('scan_ack')
-
     def __init__(self, config):
         self.config = config
         self.start_time = time.time()  # Track gateway start time for uptime
@@ -281,6 +272,9 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.vad_close_time = 0  # When VAD closed
 
         # Mute controls (keyboard toggle)
+        # Mute switches: one MuteState (core/services.py); the *_muted names
+        # below are aliases of its fields, declared here for tests/_gw.py.
+        self.mutes = MuteState()
         self.tx_muted = False  # Mute Mumble → Radio (press 't')
         self.rx_muted = False  # Mute Radio → Mumble (press 'r')
         self.tx_talkback = self.config.TX_TALKBACK  # TX audio to local outputs
@@ -349,7 +343,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.web_monitor_source = None    # WebMonitorSource (room monitor, no PTT)
         self.endpoint_log_store = None    # EndpointLogStore — per-endpoint log files
         # Link endpoints: one LinkState (core/link_state.py). The assignments
-        # after it go through the LinkAttr aliases above into self.link; they
+        # after it go through the aliases (core/services.py) into self.link; they
         # are here so tests/_gw.py's stand-in gateway knows the names.
         self.link = LinkState()
         self.link_server = None
@@ -478,8 +472,9 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.mumble_source = None
         self.stream_output = None         # Broadcastify
         self.gdrive = None
+        self.tts = TtsState()             # TTS backend; the next lines are its aliases
         self.tts_engine = None
-        self._tts_lock = threading.Lock()
+        self._tts_lock = self.tts.lock
         self._tts_backend = str(config.TTS_ENGINE).lower().strip()
         self._kokoro_instance = None      # built on first use
         self._startup_steps = []          # [{phase, name, seconds, ok, error}]
@@ -511,7 +506,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self._srh_max_ms = 0.0
         self._srh_total_ms = 0.0
         self._last_published_tunnel_url = None
-        self._link_scan_ack = None        # LinkAttr alias of link.scan_ack
+        self._link_scan_ack = None        # alias of link.scan_ack
 
     def _get_tts_voices(self):
         """Return voice list for the active TTS backend as [{value, label}]."""

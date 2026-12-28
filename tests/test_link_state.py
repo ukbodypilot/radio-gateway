@@ -36,6 +36,21 @@ for old, field in LINK_ALIASES.items():
 gw.link_endpoints = {'a': 1}
 check("assigning the old name sets the LinkState field", gw.link.endpoints == {'a': 1})
 
+from core.services import MUTE_ALIASES, TTS_ALIASES, MuteState, TtsState  # noqa: E402
+gw.tx_muted = True
+check("mute names write gw.mutes", isinstance(gw.mutes, MuteState) and gw.mutes.tx is True)
+check("every mute alias maps to a MuteState field",
+      all(getattr(gw, old) == getattr(gw.mutes, f) for old, f in MUTE_ALIASES.items()))
+check("mutes.as_dict", gw.mutes.as_dict()['tx'] is True and set(gw.mutes.as_dict()) == set(MuteState.FIELDS))
+gw.tts_engine = None     # first use of a TTS name creates gw.tts
+check("tts names read gw.tts", isinstance(gw.tts, TtsState)
+      and all(getattr(gw, old) is getattr(gw.tts, f) for old, f in TTS_ALIASES.items()))
+gw.tts.publish('ENGINE', 'edge')
+check("publish swaps engine and backend together",
+      gw.tts_engine == 'ENGINE' and gw._tts_backend == 'edge' and gw.tts.snapshot() == ('edge', 'ENGINE'))
+import text_commands  # noqa: E402
+check("speak_text's snapshot reads gw.tts", text_commands.tts_snapshot(gw) == ('edge', 'ENGINE'))
+
 ls = LinkState(settings_path=os.path.join(tempfile.mkdtemp(prefix='rg_link_'), 'x', 'link.json'))
 ls.endpoint_registered('d75', 'SRC')
 check("register sets endpoint, ptt, status, tx level",
