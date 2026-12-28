@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Ids in data-* attributes**: the routing, recorder, recordings and denoise pages no longer splice bus ids or file
+  names into `onclick="fn('...')"` strings. Each control carries its id in an escaped `data-*` attribute and its
+  handler reads `this.dataset`, so a name with a quote in it can't break the button. The events and handlers are the
+  same as before. `tests/test_page_escaping.py` fails if one comes back.
 - **Two taps to transmit on a phone**: on a touch screen the Operate page's soundboard slots and the TTS, CW and Sample
   send buttons arm on the first tap ("Tap again to send") and send on the second. Waiting 3 seconds or tapping
   anywhere else disarms. A mouse still sends on one click. A scroll that ended on one of these buttons used to put it

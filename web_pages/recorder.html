@@ -102,6 +102,12 @@
 </div>
 
 <script>
+// Ids go into data-* attributes, escaped, never inside an onclick="" string.
+function esc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g, function(c) {
+    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+  });
+}
 var buses = [];
 var busState = {};  // busId → {wfmData, player, playStart, playEnd, selStart, selEnd, lastClickTime, canvas, ctx}
 var viewStart = 0, viewEnd = 0;
@@ -160,21 +166,21 @@ function buildUI() {
       + '</div>'
       + '<div class="bus-canvas"><canvas id="cv-'+b.id+'" height="120" data-bus="'+b.id+'"></canvas></div>'
       + '<div class="bus-controls">'
-      + '<button class="rb rb-sm" onclick="busPlay(\''+b.id+'\')"><span class="icon icon-play"></span></button>'
-      + '<button class="rb rb-sm" onclick="busStop(\''+b.id+'\')"><span class="icon icon-stop"></span></button>'
+      + '<button class="rb rb-sm" data-id="'+esc(b.id)+'" onclick="busPlay(this.dataset.id)"><span class="icon icon-play"></span></button>'
+      + '<button class="rb rb-sm" data-id="'+esc(b.id)+'" onclick="busStop(this.dataset.id)"><span class="icon icon-stop"></span></button>'
       + '<span class="time-display" id="td-'+b.id+'">--:--:--</span>'
       + '<span class="play-clock" id="pc-'+b.id+'"></span>'
-      + '<input type="range" min="0" max="1000" value="0" id="seek-'+b.id+'" oninput="busSeek(\''+b.id+'\',this.value)">'
+      + '<input type="range" min="0" max="1000" value="0" id="seek-'+b.id+'" data-id="'+esc(b.id)+'" oninput="busSeek(this.dataset.id,this.value)">'
       + '<span class="vol-label">Vol</span>'
-      + '<input type="range" min="0" max="100" value="50" id="vol-'+b.id+'" oninput="busVol(\''+b.id+'\',this.value)">'
+      + '<input type="range" min="0" max="100" value="50" id="vol-'+b.id+'" data-id="'+esc(b.id)+'" oninput="busVol(this.dataset.id,this.value)">'
       + '</div>'
       + '<div class="export-row">'
-      + '<button class="rb rb-sm ex-btn" id="exbtn-'+b.id+'" onclick="toggleExportMode(\''+b.id+'\')">Export</button>'
+      + '<button class="rb rb-sm ex-btn" id="exbtn-'+b.id+'" data-id="'+esc(b.id)+'" onclick="toggleExportMode(this.dataset.id)">Export</button>'
       + '<input type="text" id="es-'+b.id+'" size="8" placeholder="HH:MM:SS">'
       + '<label>to</label>'
       + '<input type="text" id="ee-'+b.id+'" size="8" placeholder="HH:MM:SS">'
       + '<select id="ef-'+b.id+'"><option value="mp3">MP3</option><option value="wav">WAV</option></select>'
-      + '<button class="rb rb-sm" onclick="busExport(\''+b.id+'\')">Download</button>'
+      + '<button class="rb rb-sm" data-id="'+esc(b.id)+'" onclick="busExport(this.dataset.id)">Download</button>'
       + '<span class="export-status" id="ex-'+b.id+'"></span>'
       + '</div>'
       + '</div>';

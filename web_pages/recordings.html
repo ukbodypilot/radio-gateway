@@ -218,7 +218,7 @@ function render() {
       if (isPlaying) {
         h += '<button onclick="stopPlay()" class="rb rb-sm rb-danger">Stop</button>';
       } else {
-        h += '<button onclick="playFile(\'' + f.name + '\')" class="rb rb-sm">Play</button>';
+        h += '<button data-name="' + esc(f.name) + '" onclick="playFile(this.dataset.name)" class="rb rb-sm">Play</button>';
       }
     }
     h += '</td></tr>';

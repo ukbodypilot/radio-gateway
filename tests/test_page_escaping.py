@@ -41,5 +41,13 @@ check('dash_endpoints.html: no endpoint name inside an inline handler',
       not re.search(r"on(click|input)=\"[^\"]*(&quot;|\\\\')'\s*\+\s*esc\(ename\)", ep))
 check('shell.html: meter label escaped', "'<span class=\"sb-label\">'+esc(label)" in read('shell.html'))
 
+
+# Ids and names built into a handler: they go in data-* and the handler reads
+# this.dataset, so a quote in a bus or file name can't break (or become) code.
+_IN_HANDLER = re.compile(r"""on[a-z]+="[^"]*\\'' *\+""")
+for page in ('routing.html', 'recorder.html', 'recordings.html', 'denoise.html'):
+    hits = _IN_HANDLER.findall(read(page))
+    check(f'{page}: no id or name spliced into an inline handler', not hits, str(hits[:2]))
+
 print(f"\n{'FAIL' if FAIL else 'PASS'}: {len(FAIL)} failure(s)")
 sys.exit(1 if FAIL else 0)

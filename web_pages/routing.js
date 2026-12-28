@@ -561,8 +561,8 @@ function rebuildEditor() {
     var muted = s.muted ? ' muted' : '';
     var html = '<div class="box">'
       + '<div class="node-controls">'
-      + '<button class="mute-btn' + muted + '" onclick="toggleMute(\'' + s.id + '\')" id="mute-' + s.id + '">M</button>'
-      + '<input type="range" class="gain-slider" min="0" max="500" value="' + (s.gain || 100) + '" oninput="setGain(\'' + s.id + '\',this.value)" ondblclick="this.value=100;setGain(\'' + s.id + '\',100)" title="Gain (double-click to reset)">'
+      + '<button class="mute-btn' + muted + '" onclick="toggleMute(this.dataset.id)" data-id="' + esc(s.id) + '" id="mute-' + s.id + '">M</button>'
+      + '<input type="range" class="gain-slider" min="0" max="500" value="' + (s.gain || 100) + '" data-id="' + esc(s.id) + '" oninput="setGain(this.dataset.id,this.value)" ondblclick="this.value=100;setGain(this.dataset.id,100)" title="Gain (double-click to reset)">'
       + '<span class="gain-val" id="gain-val-' + s.id + '">' + (s.gain || 100) + '%</span>'
       + '</div>'
       + '<div class="level-bar" id="level-' + s.id + '"><div class="level-fill"></div></div>'
@@ -581,17 +581,17 @@ function rebuildEditor() {
     var proc = b.processing || {};
     var busMuted = b.muted ? ' muted' : '';
     var html = '<div class="box"><div class="proc-buttons">'
-      + '<button class="proc-btn' + (proc.hpf ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'hpf\')" id="proc-' + b.id + '-hpf" title="High Pass Filter">H</button>'
-      + '<button class="proc-btn' + (proc.lpf ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'lpf\')" id="proc-' + b.id + '-lpf" title="Low Pass Filter">L</button>'
-      + '<button class="proc-btn' + (proc.dfn ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'dfn\')" id="proc-' + b.id + '-dfn" title="Neural Denoise (DPDFNet 8 kHz)">D</button>'
-      + '<button class="proc-btn' + (proc.agc ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'agc\')" id="proc-' + b.id + '-agc" title="Automatic Gain Control: levels quiet and loud stations, after denoise">A</button>'
-      + '<button class="proc-btn' + (proc.comp ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'comp\')" id="proc-' + b.id + '-comp" title="Compressor: evens out loud and quiet syllables within an over, after the AGC">C</button>'
+      + '<button class="proc-btn' + (proc.hpf ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'hpf\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-hpf" title="High Pass Filter">H</button>'
+      + '<button class="proc-btn' + (proc.lpf ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'lpf\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-lpf" title="Low Pass Filter">L</button>'
+      + '<button class="proc-btn' + (proc.dfn ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'dfn\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-dfn" title="Neural Denoise (DPDFNet 8 kHz)">D</button>'
+      + '<button class="proc-btn' + (proc.agc ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'agc\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-agc" title="Automatic Gain Control: levels quiet and loud stations, after denoise">A</button>'
+      + '<button class="proc-btn' + (proc.comp ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'comp\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-comp" title="Compressor: evens out loud and quiet syllables within an over, after the AGC">C</button>'
       + '<span class="proc-sep"></span>'
-      + '<button class="proc-btn out-btn' + (proc.pcm === true ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'pcm\')" id="proc-' + b.id + '-pcm" title="Feed PCM stream">P</button>'
-      + '<button class="proc-btn out-btn' + (proc.mp3 === true ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'mp3\')" id="proc-' + b.id + '-mp3" title="Feed MP3 stream">M</button>'
-      + '<button class="proc-btn out-btn' + (proc.loop ? ' on' : '') + '" onclick="toggleProc(\'' + b.id + '\',\'loop\')" id="proc-' + b.id + '-loop" title="Loop record">R</button>'
+      + '<button class="proc-btn out-btn' + (proc.pcm === true ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'pcm\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-pcm" title="Feed PCM stream">P</button>'
+      + '<button class="proc-btn out-btn' + (proc.mp3 === true ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'mp3\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-mp3" title="Feed MP3 stream">M</button>'
+      + '<button class="proc-btn out-btn' + (proc.loop ? ' on' : '') + '" onclick="toggleProc(this.dataset.id,\'loop\')" data-id="' + esc(b.id) + '" id="proc-' + b.id + '-loop" title="Loop record">R</button>'
       + '<span class="flex-spacer"></span>'
-      + '<button class="mute-btn' + busMuted + '" onclick="toggleBusMute(\'' + b.id + '\')" id="bus-mute-' + b.id + '" title="Mute bus">M</button>'
+      + '<button class="mute-btn' + busMuted + '" onclick="toggleBusMute(this.dataset.id)" data-id="' + esc(b.id) + '" id="bus-mute-' + b.id + '" title="Mute bus">M</button>'
       + '</div>'
       + (function() {
           var mix = (proc.dfn_mix !== undefined) ? proc.dfn_mix : 0.5;
@@ -601,14 +601,15 @@ function rebuildEditor() {
             + '<span class="dfn-mix-label">mix</span>'
             + '<input type="range" class="dfn-mix-slider" min="0" max="1" step="0.05" value="' + mix + '" '
             +   'id="dfn-mix-' + b.id + '" '
-            +   'oninput="setDfnMix(\'' + b.id + '\', this.value, true)" '
-            +   'onchange="setDfnMix(\'' + b.id + '\', this.value, false)" '
-            +   'ondblclick="this.value=0.5;setDfnMix(\'' + b.id + '\', 0.5, false)">'
+            +   'data-id="' + esc(b.id) + '" '
+            +   'oninput="setDfnMix(this.dataset.id, this.value, true)" '
+            +   'onchange="setDfnMix(this.dataset.id, this.value, false)" '
+            +   'ondblclick="this.value=0.5;setDfnMix(this.dataset.id, 0.5, false)">'
             + '<span class="dfn-mix-val" id="dfn-mix-val-' + b.id + '">' + pct + '%</span>'
             + (function() {
                 var rem = proc.dfn_engine === 'dpdfnet_remote';
                 return '<button class="dfn-where' + (rem ? ' remote' : '') + '" id="dfn-where-' + b.id + '" '
-                  + 'onclick="toggleDfnWhere(\'' + b.id + '\')" '
+                  + 'data-id="' + esc(b.id) + '" onclick="toggleDfnWhere(this.dataset.id)" '
                   + 'title="Where denoise runs: local = this box, remote = the offload worker (a miss plays dry, never local)">'
                   + (rem ? 'remote' : 'local') + '</button>';
               })()
@@ -621,7 +622,7 @@ function rebuildEditor() {
       + '</div>';
     var pos = savedPositions['bus-' + b.id] || placeNew('bus-');
     var busCls = cls + (b.muted ? ' node-muted' : '') + (proc.loop ? ' recording' : '');
-    var nodeId = editor.addNode(b.id, 1, 1, pos.x, pos.y, busCls, {id: b.id, type: b.type}, '<span class="rec-dot" title="Loop recording"></span><span class="bus-name" data-bus="' + b.id + '" ondblclick="renameBus(this,\'' + b.id + '\')">' + b.name + '</span> <span class="bus-type-tag">(' + b.type + ')</span>\n' + html);
+    var nodeId = editor.addNode(b.id, 1, 1, pos.x, pos.y, busCls, {id: b.id, type: b.type}, '<span class="rec-dot" title="Loop recording"></span><span class="bus-name" data-bus="' + esc(b.id) + '" ondblclick="renameBus(this, this.dataset.bus)">' + b.name + '</span> <span class="bus-type-tag">(' + b.type + ')</span>\n' + html);
     _nodeMap['bus-' + b.id] = nodeId;
   }
 
@@ -631,8 +632,8 @@ function rebuildEditor() {
     var muted = s.muted ? ' muted' : '';
     var html = '<div class="box">'
       + '<div class="node-controls">'
-      + '<button class="mute-btn' + muted + '" onclick="toggleMute(\'' + s.id + '\')" id="mute-' + s.id + '">M</button>'
-      + '<input type="range" class="gain-slider" min="0" max="500" value="' + (s.gain || 100) + '" oninput="setGain(\'' + s.id + '\',this.value)" ondblclick="this.value=100;setGain(\'' + s.id + '\',100)" title="Gain (double-click to reset)">'
+      + '<button class="mute-btn' + muted + '" onclick="toggleMute(this.dataset.id)" data-id="' + esc(s.id) + '" id="mute-' + s.id + '">M</button>'
+      + '<input type="range" class="gain-slider" min="0" max="500" value="' + (s.gain || 100) + '" data-id="' + esc(s.id) + '" oninput="setGain(this.dataset.id,this.value)" ondblclick="this.value=100;setGain(this.dataset.id,100)" title="Gain (double-click to reset)">'
       + '<span class="gain-val" id="gain-val-' + s.id + '">' + (s.gain || 100) + '%</span>'
       + '</div>'
       + '<div class="level-bar" id="level-' + s.id + '"><div class="level-fill"></div></div>';
