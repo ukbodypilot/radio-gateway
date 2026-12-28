@@ -10,6 +10,8 @@ the browser decodes entities before the script runs.
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web_pages')
 FAIL = []
@@ -22,8 +24,7 @@ def check(name, cond, detail=''):
 
 
 def read(name):
-    with open(os.path.join(PAGES, name)) as f:
-        return f.read()
+    return page_text(name) if name.endswith('.html') else open(os.path.join(PAGES, name)).read()
 
 
 common = read('common.js')

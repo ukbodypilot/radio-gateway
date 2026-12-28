@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Page scripts in files**: the shell, routing, SDR and IC-7100 pages' scripts (4,100 lines between them) moved out
+  of the HTML into `web_pages/shell.js`, `routing.js`, `sdr.js` and `ic7100.js`, unchanged. Editors and linters now
+  see them as JavaScript, and the browser revalidates them like the other page files. A page whose `/pages/` script is
+  missing fails `tests/test_page_script_deps.py`; the boot test fetches each one.
 - **Gateway link split**: the gateway's half of `gateway_link.py` (`GatewayLinkServer`, key enrollment,
   `PttTimeOutTimer`, `PttHolds`, about 900 lines) is now `link_server.py`. `gateway_link.py`, the file every endpoint
   downloads, keeps only what endpoints use, so endpoint updates are smaller. The update bundle's file list is

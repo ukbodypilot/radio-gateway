@@ -1939,7 +1939,7 @@ fi
 # rather than an error, so claim the files explicitly.
 _missing_pages=""
 for _pg in dashboard.html dash.css dash.js dash_endpoints.html \
-           dash_services.html dash_operate.html routing.html; do
+           dash_services.html dash_operate.html routing.html routing.js; do
     [ -f "$GATEWAY_DIR/web_pages/$_pg" ] || _missing_pages="$_missing_pages $_pg"
 done
 if [ -z "$_missing_pages" ]; then

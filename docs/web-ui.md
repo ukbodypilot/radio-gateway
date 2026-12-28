@@ -202,6 +202,7 @@ connect to `/ws_monitor` any more.
 | `web_pages/dash_operate.html` | Playback / Transmit / Automation |
 | `web_pages/dash.css`, `dash.js` | Dashboard-family shared styles + helpers |
 | `web_pages/common.css`, `common.js` | Theme tokens, VU engine, st* builders |
+| `web_pages/shell.js`, `routing.js`, `sdr.js`, `ic7100.js` | Each page's own script, beside its page (a page loads its script with `<script src="/pages/<page>.js">`; tests read the two together with `tests/_pages.page_text()`) |
 | `web_server.py` | Server start-up, HTTPS, MP3 stream encoder |
 | `web/config_form.py` | The config page and `_save_config` |
 | `web/routing_status.py` | The routing page's source and sink list |

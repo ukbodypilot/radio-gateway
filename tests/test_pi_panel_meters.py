@@ -11,6 +11,8 @@ tk.Canvas = object
 tk.font = types.ModuleType('tkinter.font')
 sys.modules.update({'tkinter': tk, 'tkinter.font': tk.font})
 import rgpanel  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 failed = 0
 
@@ -40,7 +42,7 @@ class Canvas:
         return [(i['xy'][0], i['xy'][2], i['fill']) for i in self.items.values() if i['state'] == 'normal']
 
 
-shell = open(os.path.join(ROOT, 'web_pages', 'shell.html')).read()
+shell = page_text('shell.html')
 attack, decay = map(float, re.search(r'ATTACK = ([\d.]+), DECAY = ([\d.]+)', shell).groups())
 for name, start, target, k in (('rise', 0, 80, attack), ('fall', 80, 0, decay)):
     web = panel = start

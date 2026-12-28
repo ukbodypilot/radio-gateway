@@ -18,6 +18,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from routing_rules import (find_sink_conflicts, describe_conflicts, MULTI_BUS_SINKS,  # noqa: E402
                            strip_retired_sinks, RETIRED_SINKS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 FAIL = []
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,7 +73,7 @@ check("an exempt sink does not hide a real conflict beside it",
       find_sink_conflicts([bs('a', 'transcription'), bs('b', 'transcription'),
                            bs('a', 'mumble'), bs('b', 'mumble')])
       == [{'sink': 'mumble', 'busses': ['a', 'b']}])
-_rh = open(os.path.join(ROOT, 'web_pages', 'routing.html')).read()
+_rh = page_text('routing.html')
 _js = _rh.split('var MULTI_BUS_SINKS = {', 1)[1].split('}', 1)[0]
 check("routing.html carries the same exempt list",
       sorted(k.strip(" '\"") for k in (p.split(':')[0] for p in _js.split(',')) if k.strip())
@@ -149,8 +151,7 @@ check("BusManager migration strips retired sinks on load",
       'strip_retired_sinks(connections)' in bm and 'RETIRED_SINKS' in bm)
 with open(os.path.join(ROOT, 'web', 'routing_status.py')) as f:
     check("the routing status no longer lists a 'nul' sink", "'id': 'nul'" not in f.read())
-with open(os.path.join(ROOT, 'web_pages', 'routing.html')) as f:
-    _html = f.read()
+_html = page_text('routing.html')
 check("the routing page drops retired sinks an older gateway still lists",
       "RETIRED_SINKS = ['nul', 'recording']" in _html and 'RETIRED_SINKS.indexOf(s.id) < 0' in _html)
 check("the routing page has no nul special cases left", 'isNul' not in _html and "!== 'nul'" not in _html)

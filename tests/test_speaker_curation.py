@@ -305,6 +305,8 @@ check("...nor does the label with a letter DROPPED (KX7QZA heard as KX7QZ)",
       not [i for i in review.build(st, idf2, 'fake') if i['type'] == 'conflict' and i['profiles'] == [E2]],
       str([i['prompt'] for i in review.build(st, idf2, 'fake') if i['profiles'] == [E2]]))
 from speaker_id.callsign import misheard  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 check("dropped or swapped letter is a mishearing; two dropped, or a different call, is not",
       misheard('KX7QZA', 'KX7QZ') and misheard('KX7QZ', 'KX7QZA') and misheard('KX7QZA', 'KX7ZA')
       and misheard('KX7QZA', 'KX7QZB') and not misheard('KX7QZA', 'KX7Q') and not misheard('KX7QZA', 'KW4RTJ'))
@@ -443,7 +445,7 @@ print("\n8. the page")
 html = open(os.path.join(ROOT, 'web_pages', 'speakers.html')).read()
 check("the page is served at /speakers and in the nav",
       "'/speakers': 'speakers.html'" in open(os.path.join(ROOT, 'web', 'handler.py')).read()
-      and 'href="/speakers"' in open(os.path.join(ROOT, 'web_pages', 'shell.html')).read())
+      and 'href="/speakers"' in page_text('shell.html'))
 node = shutil.which('node')
 if node:
     js = html.split('<script>', 1)[1].rsplit('</script>', 1)[0]

@@ -27,6 +27,11 @@ FAIL = []
 # Never link these: they are the live box's own state or would be written to.
 _SKIP = {'logs', 'gateway_config.txt', 'routing_config.json', '__pycache__', '.git', 'bak'}
 
+# Kept in step with the loop inside _PROBE.
+_PATHS = ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js',
+          '/routing', '/sdr', '/ic7100', '/pages/shell.js', '/pages/routing.js', '/pages/sdr.js',
+          '/pages/ic7100.js')
+
 _PROBE = r'''
 import base64, json, os, socket, sys, threading, time, urllib.request
 scratch = sys.argv[1]
@@ -73,7 +78,8 @@ else:
         j = json.loads(body); say('STATUS OK', len(j))
     except Exception as e:
         say('STATUS BADJSON', e, body[:200])
-for path in ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js'):
+for path in ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js', '/routing', '/sdr', '/ic7100',
+             '/pages/shell.js', '/pages/routing.js', '/pages/sdr.js', '/pages/ic7100.js'):
     try:
         st, b = get(path); say('PAGE', path, st, len(b))
     except Exception as e:
@@ -112,7 +118,7 @@ print("1. the gateway starts and /status answers")
 check('/status is JSON', any(ln.startswith('STATUS OK') for ln in lines), log[-1500:])
 
 print("\n2. main pages load")
-for path in ('/', '/dashboard', '/routing/status', '/config', '/pages/common.js'):
+for path in _PATHS:
     row = next((ln for ln in lines if ln.startswith(f'PAGE {path} ')), '')
     check(f'{path} answers 200', row.split()[2:3] == ['200'], row or 'no answer')
 

@@ -6,6 +6,8 @@ import glob
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web_pages')
 FAIL = []
@@ -27,8 +29,7 @@ for lib in ('common.js', 'dash.js', 'operate.js'):
         PROVIDERS[lib] = defined_in(f.read())
 
 for path in sorted(glob.glob(os.path.join(PAGES, '*.html'))):
-    with open(path) as f:
-        html = f.read()
+    html = page_text(os.path.basename(path))
     loaded = set(re.findall(r'<script[^>]+src=["\'][^"\']*/([\w.-]+\.js)', html))
     inline = '\n'.join(re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', html, re.S))
     own = defined_in(inline)
@@ -40,6 +41,14 @@ for path in sorted(glob.glob(os.path.join(PAGES, '*.html'))):
                          and not re.search(r'typeof\s+' + re.escape(n), inline))
         check(f'{os.path.basename(path)}: no {lib} helper used without loading it',
               not missing, ', '.join(missing))
+
+# A page's <script src="/pages/..."> must name a file that exists (a moved
+# script with a typo in its name is a blank page, not an error).
+for path in sorted(glob.glob(os.path.join(PAGES, '*.html'))):
+    with open(path) as f:
+        srcs = re.findall(r'<script[^>]+src=["\']/pages/([^"\'?]+)', f.read())
+    gone = [s for s in srcs if not os.path.isfile(os.path.join(PAGES, s))]
+    check(f'{os.path.basename(path)}: every /pages/ script exists', not gone, ', '.join(gone))
 
 print(f"\n{'FAIL' if FAIL else 'PASS'}: {len(FAIL)} failure(s)")
 sys.exit(1 if FAIL else 0)

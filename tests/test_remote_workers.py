@@ -262,6 +262,8 @@ httpd.shutdown()
 
 # ── /denoise status payload + page wiring ──────────────────────────────────
 import web_routes_workers as wrw
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 
 class _Proc:
@@ -296,7 +298,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _src = open(os.path.join(_REPO, 'web', 'handler.py')).read()
 check('/denoise page + /denoise/status route registered',
       "'/denoise': 'denoise.html'" in _src and "'/denoise/status'" in _src)
-check('denoise nav link', 'href="/denoise"' in open(os.path.join(_REPO, 'web_pages', 'shell.html')).read())
+check('denoise nav link', 'href="/denoise"' in page_text('shell.html'))
 check('offload panel on endpoints page',
       "createPoller('/workers'" in open(os.path.join(_REPO, 'web_pages', 'dash_endpoints.html')).read())
 
