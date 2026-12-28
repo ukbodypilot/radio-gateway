@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **The second AllStar node is a config section.** The AllStar plugin reads its node from `USRP_*` or, for the second
+  node, `USRP2_*`, and names its routes and state files after its id. `plugins/usrp2.py` is now three declarations
+  instead of a subclass that copied every config value into a stand-in object to rename eight of them.
 - **One resampler for chunked audio**: `gateway_link.StreamResampler` (numpy only, resample_poly's filter by default,
   state carried across chunks). The transcriber's 48 to 16 kHz and the AllStar link's 8 to 48 and 48 to 8 kHz use it;
   AllStar loses about 7 ms of latency (it used to hold back filter context instead). The D75's RX upsampling was linear

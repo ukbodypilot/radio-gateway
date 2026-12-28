@@ -47,16 +47,6 @@ check("usrp picks UsrpPlugin",
       pl._plugin_class(importlib.import_module('plugins.usrp')).__name__ == 'UsrpPlugin')
 check("one copy of usrp", 'usrp' not in sys.modules, [m for m in sys.modules if 'usrp' in m])
 
-# setup() past the base class: it used `_here`, which only existed when the
-# plugins.usrp import had failed, so the second AllStar link never started.
-usrp2.UsrpPlugin.setup = lambda self, config, gateway=None: True
-usrp2.UsrpPlugin._load_recent = usrp2.UsrpPlugin._load_desired = lambda self: []
-second = usrp2.Usrp2Plugin()
-check("usrp2 setup runs to the end", second.setup(cfg, gateway=gw) is True)
-check("usrp2 keeps its own node files in the repo folder",
-      second._recent_path == os.path.join(os.path.dirname(_here), 'usrp2_recent.json')
-      and second._desired_path == os.path.join(os.path.dirname(_here), 'usrp2_desired.json'))
-
 # Endpoint plugins must load beside an older gateway_link.py (before the
 # EndpointPlugin name): a stray copy in tools/ stopped the KV4P endpoint.
 old = types.ModuleType('gateway_link')
@@ -73,6 +63,43 @@ finally:
     sys.modules.pop('gateway_link')
     if real:
         sys.modules['gateway_link'] = real
+
+# The second AllStar node is its own config section. (Its setup() once used
+# a name that only existed on a fallback path, and the node never started.)
+sys.path.insert(0, _here)
+from _cfg import stub_config  # noqa: E402
+usrp_mod = importlib.import_module('plugins.usrp')
+
+
+class _NoSocket:
+    def __init__(self, *a, **k):
+        raise OSError('test: no sockets')
+
+
+_real_socket = usrp_mod.socket.socket
+usrp_mod.socket.socket = _NoSocket
+try:
+    cfg = stub_config(USRP_NODE='11111', USRP_LISTEN_PORT=34001, USRP_AMI_USER='one',
+                      USRP2_NODE='683971', USRP2_LISTEN_PORT=34002, USRP2_AMI_USER='two',
+                      USRP2_REMOTE_HOST='10.0.0.2', USRP2_AMI_HOST='')
+    p2 = usrp2.Usrp2Plugin()
+    p2.setup(cfg, gateway=None)
+    check("usrp2 reads USRP2_* keys", (p2.node, p2.listen_port, p2.ami_user) == ('683971', 34002, 'two'),
+          (p2.node, p2.listen_port, p2.ami_user))
+    check("usrp2's AMI host defaults to its own remote host", p2.ami_host == '10.0.0.2')
+    check("usrp2 keeps its own state files in the repo folder",
+          p2._recent_path == os.path.join(os.path.dirname(_here), 'usrp2_recent.json')
+          and p2._desired_path == os.path.join(os.path.dirname(_here), 'usrp2_desired.json'))
+    p1 = usrp_mod.UsrpPlugin()
+    p1.setup(cfg, gateway=None)
+    check("usrp still reads USRP_* keys", (p1.node, p1.ami_user) == ('11111', 'one'))
+    check("routes: /usrp with the node list, /usrp2 without",
+          [r[0] for r in p1.web_routes()] == ['/usrp', '/usrp/status', '/usrp/control', '/usrp/nodes']
+          and [r[0] for r in p2.web_routes()] == ['/usrp2', '/usrp2/status', '/usrp2/control'])
+    html = p2._render_panel()
+    check("usrp2's panel fetches /usrp2", "'/usrp2/status'" in html and "'/usrp/status'" not in html)
+finally:
+    usrp_mod.socket.socket = _real_socket
 
 print("\nALL PASS" if not failed else f"\n{failed} FAILED")
 sys.exit(1 if failed else 0)

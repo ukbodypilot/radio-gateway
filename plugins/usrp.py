@@ -635,6 +635,11 @@ TX_HANG_S = 0.20                       # auto-unkey if no put_audio for this lon
 
 class UsrpPlugin:
     PLUGIN_ID = 'usrp'
+    # Each AllStar node is a config section: USRP_* for this one, USRP2_* for
+    # the second (plugins/usrp2.py only declares these three names). The id
+    # also names the web routes (/usrp, /usrp2) and the state files
+    # (usrp_recent.json, usrp2_desired.json, ...).
+    CONFIG_PREFIX = 'USRP'
     PLUGIN_NAME = 'AllStar 1 (USRP)'   # numbered to match /routing and the nav
     CAPABILITIES = {
         CAPABILITY_AUDIO_RX,
@@ -767,18 +772,22 @@ class UsrpPlugin:
             return False
         self._config = config
         self._gateway = gateway
-        self.remote_host = str(config.USRP_REMOTE_HOST)
-        self.remote_port = int(config.USRP_REMOTE_PORT)
-        self.listen_port = int(config.USRP_LISTEN_PORT)
+        def opt(key):
+            return getattr(config, f'{self.CONFIG_PREFIX}_{key}')
+        self.remote_host = str(opt('REMOTE_HOST'))
+        self.remote_port = int(opt('REMOTE_PORT'))
+        self.listen_port = int(opt('LISTEN_PORT'))
         # AMI control surface (defaults: AMI on the same host as the USRP socket)
-        self.node = str(config.USRP_NODE)
-        self.ami_host = str(config.USRP_AMI_HOST) or self.remote_host
-        self.ami_port = int(config.USRP_AMI_PORT)
-        self.ami_user = str(config.USRP_AMI_USER)
-        self.ami_secret = str(config.USRP_AMI_SECRET)
-        self._recent_path = os.path.join(_gw_root(), 'usrp_recent.json')
+        self.node = str(opt('NODE'))
+        self.ami_host = str(opt('AMI_HOST')) or self.remote_host
+        self.ami_port = int(opt('AMI_PORT'))
+        self.ami_user = str(opt('AMI_USER'))
+        self.ami_secret = str(opt('AMI_SECRET'))
+        # Recent nodes and desired links are per node; the node address book
+        # (names) is shared, see NODE_BOOK.
+        self._recent_path = os.path.join(_gw_root(), f'{self.PLUGIN_ID}_recent.json')
         self._recent = self._load_recent()
-        self._desired_path = os.path.join(_gw_root(), 'usrp_desired.json')
+        self._desired_path = os.path.join(_gw_root(), f'{self.PLUGIN_ID}_desired.json')
         self._desired = self._load_desired()
 
         try:
@@ -1016,7 +1025,7 @@ class UsrpPlugin:
     def _ami_command(self, command, timeout=3.0):
         """Run one Asterisk CLI command over AMI. Returns (ok, output_text)."""
         if not self.ami_user:
-            return False, 'AMI not configured (set USRP_AMI_USER/SECRET)'
+            return False, f'AMI not configured (set {self.CONFIG_PREFIX}_AMI_USER/SECRET)'
         sock = None
         try:
             sock = socket.create_connection((self.ami_host, self.ami_port), timeout)
@@ -1602,12 +1611,15 @@ class UsrpPlugin:
     def web_routes(self):
         """Routes registered on the gateway HTTP server. Handler signature is
         ``handler(request_handler, parent)``; closures keep the plugin ref."""
-        return [
-            ('/usrp', self._http_panel),
-            ('/usrp/status', self._http_status),
-            ('/usrp/control', self._http_control),
-            ('/usrp/nodes', self._http_nodes),
+        base = f'/{self.PLUGIN_ID}'
+        routes = [
+            (base, self._http_panel),
+            (f'{base}/status', self._http_status),
+            (f'{base}/control', self._http_control),
         ]
+        if self.PLUGIN_ID == 'usrp':     # one instance list, served by the first node
+            routes.append(('/usrp/nodes', self._http_nodes))
+        return routes
 
     def _http_nodes(self, req, parent):
         """GET /usrp/nodes — list all loaded USRP plugin instances.
@@ -1714,10 +1726,12 @@ class UsrpPlugin:
         self._send_json(req, res)
 
     def _panel_rewrites(self):
-        """Extra (find, replace) pairs applied to the panel. Subclasses that
-        serve the template on a different path override THIS, not the whole
-        handler."""
-        return ()
+        """Extra (find, replace) pairs applied to the panel: a node on
+        another path (/usrp2) points the panel's fetches there."""
+        if self.PLUGIN_ID == 'usrp':
+            return ()
+        return (("'/usrp/control'", f"'/{self.PLUGIN_ID}/control'"),
+                ("'/usrp/status'", f"'/{self.PLUGIN_ID}/status'"))
 
     def _render_panel(self):
         """Panel HTML with every placeholder substituted.
