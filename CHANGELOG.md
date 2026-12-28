@@ -4,6 +4,42 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
+  and then drive the dashboard from a browser on your Wi-Fi, because Origin and Host both carry its name. Requests
+  naming a host the gateway doesn't know now get 421. IP addresses, localhost, this machine's hostname (also as
+  .local / .lan / .home / .ts.net), `DDNS_HOSTNAME` and the tunnel need no setting; `WEB_ALLOWED_HOSTS` adds more,
+  `*` turns it off. Docker/Podman bridges on this machine no longer count as the home network for `WEB_LAN_NO_LOGIN`.
+- **Security headers, limits and timeouts**: the gateway's own pages carry nosniff, `X-Frame-Options: SAMEORIGIN` and
+  a loose CSP (`WEB_CSP` to change or switch off; proxied apps keep their own). POST bodies are capped at 1 MB
+  (uploads and proxies higher) and a bad `Content-Length` is refused. A client that goes quiet is dropped after 60 s,
+  and with HTTPS on the TLS handshake runs on the request's own thread, so one stalled client no longer blocks new
+  connections. `/manager/view` and `/manager/edit` answer only for the three manager documents (reflected XSS).
+- **Remote MCP connector**: wrong passphrases are throttled per IP, so a stranger can't lock you out; a full client
+  table refuses new clients instead of evicting yours; `close-registration` / `open-registration` commands; the
+  login page lists the writes instead of saying "read-only"; a loopback caller counts as local only with a local
+  Host. `manager_run` is no longer served remotely. `MANAGER_ALLOWED_TOOLS` (optional) runs the Fleet Manager's
+  `claude -p` with an allowed-tools list instead of skipped permissions.
+- **Fleet MCP tools use SSH keys**: `endpoint_ssh` / `endpoint_reboot` log in with keys (host keys remembered on first
+  contact) instead of `sshpass -p user`, and refuse tunnel endpoints, whose address is the gateway itself.
+  `config_read` hides `WEB_EXTRA_USERS` hashes. `install.sh` grants `sudo tee` only on the three SDR config files.
+- **SDR watchdog**: nothing restarted rtl_airband or a tuner's parec if one died while running. Now a dead parec is
+  restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
+  5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold
+  `_restart_lock` and the watchdog stays out of their way.
+- **Processes page shows more**: besides ProcessSupervisor's own processes, the gateway's other child processes, the
+  related systemd services and the offload workers, each with state, uptime and who looks after it. View only.
+- **Broadcastify recovery rebuilt around one owner thread**: every detector used to start its own reconnect worker,
+  held apart by four locks, an epoch and a watchdog. Now detectors only report and one thread reconnects, so two
+  recoveries can't overlap. Waiting for the mount after a drop or a 403, confirming bytes move, and the encoder
+  write deadline are unchanged. The stream status now shows the recovery state.
+- **Logging off the realtime tick**: the log file is written by its own thread.
+- **One way to do common audio things**: one meter fall-off helper; source boosts above 100% now round off like sink
+  gain instead of clipping hard; Kokoro/Edge/gTTS are driven from one place for both speech and the announcer.
+- **Names**: `ptt.py` is `relays.py`; code reads only `ENABLE_TH9800` (`ENABLE_CAT_CONTROL` still works in the file);
+  the TH-9800's routing ids are named once in `audio_registry`.
+- **Gateway services**: link endpoint state, TTS and mute switches are objects of their own (`gw.link`, `gw.tts`,
+  `gw.mutes`); the old attribute names still work.
+
 - **Dead code removed** (about 500 lines): functions, methods and attributes nothing in the repo calls or reads,
   found by checking every name against code, pages, scripts, route tables and string dispatch. Among them
   `BusManager.update_radio_reference` (buses read the live endpoint list now), seven unused `GDriveClient`
