@@ -173,7 +173,8 @@ connect to `/ws_monitor` any more.
   ordered prefix list, then plugin-contributed routes (`web_routes()` hook),
   then 404. Only `POST /config` saves the config file; before 5.0.0 any
   unmatched POST fell through to the config save.
-- The **config page** (`/config`) is generated from `config_schema.LAYOUT`;
+- The **config page** (`/config`, no longer in the menu: settings are changed in
+  `gateway_config.txt` or by Claude; open the address directly if you want it) is generated from `config_schema.LAYOUT`;
   the grey text beside each field is its hint (`_FIELD_HINTS` in
   `web/config_form.py`) and its default. Saving edits `gateway_config.txt` in
   place and keeps everything the form doesn't show; see

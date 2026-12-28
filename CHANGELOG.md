@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Config page off the menu**: System → Config is gone from the menu, since settings are changed in
+  `gateway_config.txt`. The page still works at `/config`.
 - **Ids in data-* attributes**: the routing, recorder, recordings and denoise pages no longer splice bus ids or file
   names into `onclick="fn('...')"` strings. Each control carries its id in an escaped `data-*` attribute and its
   handler reads `this.dataset`, so a name with a quote in it can't break the button. The events and handlers are the
