@@ -1,8 +1,6 @@
 {
  "PLR0915": {
-  "audio_trace.py": 1,
   "bus_manager.py": 1,
-  "core/lifecycle.py": 1,
   "email_notifier.py": 1,
   "gateway_link.py": 1,
   "text_commands.py": 1,

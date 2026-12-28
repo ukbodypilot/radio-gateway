@@ -9,6 +9,8 @@ threading attribute references through arguments.
 import collections
 import time
 
+from audio_trace import TraceRow
+
 
 
 class _TransmitMixin:
@@ -215,68 +217,61 @@ class _TransmitMixin:
                     # stay zero — keep the slot to preserve the CSV layout.
                     _kv4p_snap = {}
 
-                    _trace.append((
-                        _tick_start - self._audio_trace_t0,  # 0: time (s)
-                        _tick_dt,                             # 1: tick interval (ms)
-                        _tr_sdr_q,                            # 2: SDR1 queue depth before
-                        _tr_sdr_sb,                           # 3: SDR1 sub-buffer bytes before
-                        _tr_aioc_q,                           # 4: AIOC queue depth before
-                        _tr_aioc_sb,                          # 5: AIOC sub-buffer bytes before
-                        _tr_mixer_got,                        # 6: mixer returned audio?
-                        ','.join(active_sources) if active_sources else '',  # 7: active sources
-                        _tr_mixer_ms,                         # 8: mixer call duration (ms)
-                        0.0,  # 9: SDR blocked (ms)
-                        0.0,  # 10: AIOC blocked (ms) — legacy field, always 0
-                        _tr_outcome,                          # 11: outcome (sent/no_mumble/no_sndout/no_codec/ptt/exception)
-                        _tr_mumble_ms,                        # 12: Mumble add_sound time (ms)
-                        _tr_spk_ok,                           # 13: speaker enqueue attempted?
-                        _tr_spk_qd,                           # 14: speaker queue depth before enqueue
-                        _tr_data_rms,                         # 15: RMS of data sent
-                        len(data) if data else 0,              # 16: data length (bytes)
-                        _tr_mixer_state,                       # 17: mixer internal state dict
-                        _tr_sdr2_q,                           # 18: SDR2 queue depth before
-                        _tr_sdr2_sb,                          # 19: SDR2 sub-buffer bytes before
-                        _tr_sdr_prebuf,                       # 20: SDR1 _prebuffering flag
-                        _tr_sdr2_prebuf,                      # 21: SDR2 _prebuffering flag
-                        _tr_rebro,                            # 22: retired (legacy rebroadcast); always ''
-                        _tr_sv_ms,                            # 23: RemoteAudioServer send_audio time (ms)
-                        _tr_sv_sent,                          # 24: number of SV send_audio calls this tick
-                        # === Enhanced instrumentation (25+) ===
-                        _sdr1_disc,                           # 25: SDR1 sample discontinuity (abs delta)
-                        _sdr1_sb_after,                       # 26: SDR1 sub-buffer bytes AFTER serve
-                        _sdr1_cb_ovf,                         # 27: SDR1 cumulative callback overflow count
-                        _sdr1_cb_drop,                        # 28: SDR1 cumulative callback queue drops
-                        _aioc_disc,                           # 29: AIOC sample discontinuity (abs delta)
-                        _aioc_sb_after,                       # 30: AIOC sub-buffer bytes AFTER serve
-                        _aioc_cb_ovf,                         # 31: AIOC cumulative callback overflow count
-                        _aioc_cb_drop,                        # 32: AIOC cumulative callback queue drops
-                        _out_disc,                            # 33: output-side sample discontinuity (mixer output)
-                        # === KV4P trace fields (34+) ===
-                        _kv4p_snap.get('rx_frames', 0),       # 34: KV4P Opus frames received this tick
-                        _kv4p_snap.get('rx_bytes', 0),        # 35: KV4P Opus bytes received this tick
-                        _kv4p_snap.get('queue_drops', 0),     # 36: KV4P queue overflow drops this tick
-                        _kv4p_snap.get('sub_buf_before', 0),  # 37: KV4P sub_buffer bytes before get_audio
-                        _kv4p_snap.get('sub_buf_after', 0),   # 38: KV4P sub_buffer bytes after get_audio
-                        _kv4p_snap.get('returned_data', False),  # 39: KV4P returned audio this tick?
-                        _kv4p_snap.get('pcm_rms', 0.0),      # 40: KV4P output PCM RMS
-                        _kv4p_snap.get('queue_len', 0),       # 41: KV4P queue length at snapshot
-                        _kv4p_snap.get('decode_errors', 0),   # 42: KV4P Opus decode errors this tick
-                        # === KV4P TX trace fields (43+) ===
-                        _kv4p_snap.get('tx_frames', 0),       # 43: Opus frames encoded+sent to radio
-                        _kv4p_snap.get('tx_dropped', 0),      # 44: PCM bytes dropped (partial-frame remainder)
-                        _kv4p_snap.get('tx_input_rms', 0.0),  # 45: RMS of PCM fed to encoder
-                        _kv4p_snap.get('tx_errors', 0),       # 46: encoder exceptions
-                        self.announcement_delay_active and not (
-                            (str(self.config.TX_RADIO).lower() == 'kv4p'
-                             or str(self.config.TX_RADIO).lower().startswith('kv4p-'))
-                            and bool(__import__('kv4p_endpoints').first_endpoint(self))),  # 47: TX to KV4P silenced by PTT settle delay (False when TX_RADIO=kv4p*, fix in place)
-                        0.0,  # 48: SDR2 sample discontinuity (abs delta)
-                        -1,  # 49: SDR2 sub-buffer bytes after serve
-                        # === Audio quality diagnostics (50+) ===
-                        self._spk_drop_count,        # 50: speaker queue drops this tick
-                        self._last_pcm_drain_n,      # 51: PCM drain chunk count (1=good, 2+=drift)
-                        self._get_cross_clock_drift_ms(),            # 52: BusManager cross-clock drift (ms)
-                        len(self._gc_events_main),                   # 53: cumulative GC events (main loop)
+                    _trace.append(TraceRow(
+                        t=_tick_start - self._audio_trace_t0,
+                        dt=_tick_dt,
+                        sdr_q=_tr_sdr_q,
+                        sdr_sb=_tr_sdr_sb,
+                        aioc_q=_tr_aioc_q,
+                        aioc_sb=_tr_aioc_sb,
+                        mixer_got=_tr_mixer_got,
+                        mixer_sources=','.join(active_sources) if active_sources else '',
+                        mixer_ms=_tr_mixer_ms,
+                        sdr_blocked_ms=0.0,
+                        aioc_blocked_ms=0.0,
+                        outcome=_tr_outcome,
+                        mumble_ms=_tr_mumble_ms,
+                        spk_ok=_tr_spk_ok,
+                        spk_qd=_tr_spk_qd,
+                        data_rms=_tr_data_rms,
+                        data_len=len(data) if data else 0,
+                        mixer_state=_tr_mixer_state,
+                        sdr2_q=_tr_sdr2_q,
+                        sdr2_sb=_tr_sdr2_sb,
+                        sdr_prebuf=_tr_sdr_prebuf,
+                        sdr2_prebuf=_tr_sdr2_prebuf,
+                        rebro=_tr_rebro,
+                        sv_ms=_tr_sv_ms,
+                        sv_sent=_tr_sv_sent,
+                        sdr1_disc=_sdr1_disc,
+                        sdr1_sb_after=_sdr1_sb_after,
+                        sdr1_cb_ovf=_sdr1_cb_ovf,
+                        sdr1_cb_drop=_sdr1_cb_drop,
+                        aioc_disc=_aioc_disc,
+                        aioc_sb_after=_aioc_sb_after,
+                        aioc_cb_ovf=_aioc_cb_ovf,
+                        aioc_cb_drop=_aioc_cb_drop,
+                        out_disc=_out_disc,
+                        kv4p_rx_frames=_kv4p_snap.get('rx_frames', 0),
+                        kv4p_rx_bytes=_kv4p_snap.get('rx_bytes', 0),
+                        kv4p_queue_drops=_kv4p_snap.get('queue_drops', 0),
+                        kv4p_sub_buf_before=_kv4p_snap.get('sub_buf_before', 0),
+                        kv4p_sub_buf_after=_kv4p_snap.get('sub_buf_after', 0),
+                        kv4p_returned_data=_kv4p_snap.get('returned_data', False),
+                        kv4p_pcm_rms=_kv4p_snap.get('pcm_rms', 0.0),
+                        kv4p_queue_len=_kv4p_snap.get('queue_len', 0),
+                        kv4p_decode_errors=_kv4p_snap.get('decode_errors', 0),
+                        kv4p_tx_frames=_kv4p_snap.get('tx_frames', 0),
+                        kv4p_tx_dropped=_kv4p_snap.get('tx_dropped', 0),
+                        kv4p_tx_input_rms=_kv4p_snap.get('tx_input_rms', 0.0),
+                        kv4p_tx_errors=_kv4p_snap.get('tx_errors', 0),
+                        kv4p_tx_ann_silenced=self.announcement_delay_active and not ( (str(self.config.TX_RADIO).lower() == 'kv4p' or str(self.config.TX_RADIO).lower().startswith('kv4p-')) and bool(__import__('kv4p_endpoints').first_endpoint(self))),
+                        sdr2_disc=0.0,
+                        sdr2_sb_after=-1,
+                        spk_drops=self._spk_drop_count,
+                        pcm_drain_n=self._last_pcm_drain_n,
+                        clock_drift_ms=self._get_cross_clock_drift_ms(),
+                        gc_events=len(self._gc_events_main),
                     ))
                 # Reset per-tick counters
                 self._spk_drop_count = 0

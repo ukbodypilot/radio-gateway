@@ -4,6 +4,9 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Audio trace**: each row is a `TraceRow` built by field name from one list (`audio_trace.TRACE_FIELDS`), which the
+  dump's columns follow, so the writer and the reader can no longer drift apart. The 755-line dump is eleven section
+  functions; its output is unchanged.
 - **The second AllStar node is a config section.** The AllStar plugin reads its node from `USRP_*` or, for the second
   node, `USRP2_*`, and names its routes and state files after its id. `plugins/usrp2.py` is now three declarations
   instead of a subclass that copied every config value into a stand-in object to rename eight of them.
