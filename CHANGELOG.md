@@ -33,6 +33,9 @@ All notable changes to Radio Gateway.
   `gateway_link.py`. The two start-up faults of 2026-12-27 fail it.
 - **Lint**: Python 3.11 syntax for the whole repo (the endpoints are on Debian 12), unused variables and the bugbear
   checks are errors; except/pass and very long functions are held at today's count by `tests/test_lint_ratchet.py`.
+- **SDRplay driver in USB bulk mode** (`tools/soapysdrplay3/`, Arch): the installer now builds SoapySDRPlay3 with its bulk
+  option and three small patches. In the default mode an RSPduo lost samples and the audio got choppy every few hours; a
+  4-hour bulk run lost none. An installed stock driver is replaced; the AUR package is the fallback.
 - **Endpoints page: one card per device**, with a raised title bar and a gap between cards; an offline endpoint's card
   has a red edge. Displays and workers look the same.
 - **KV4P tones are sent when you pick them**, like power and bandwidth. They needed a separate "Set CTCSS pair" press,

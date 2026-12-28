@@ -1,0 +1,92 @@
+--- a/Streaming.cpp
++++ b/Streaming.cpp
+@@ -26,6 +26,7 @@
+ 
+ #include "SoapySDRPlay.hpp"
+ #include <iostream>
++#include "cb_monitor.h"
+ 
+ std::vector<std::string> SoapySDRPlay::getStreamFormats(const int direction, const size_t channel) const
+ {
+@@ -54,10 +55,13 @@
+  * Async thread work
+  ******************************************************************/
+ 
++static CbMonitor cbMonitorA("A"), cbMonitorB("B");
++
+ static void _rx_callback_A(short *xi, short *xq, sdrplay_api_StreamCbParamsT *params,
+                            unsigned int numSamples, unsigned int reset, void *cbContext)
+ {
+     SoapySDRPlay *self = (SoapySDRPlay *)cbContext;
++    cbMonitorA.packet(params->firstSampleNum, numSamples, reset, params->grChanged, params->rfChanged, params->fsChanged, CbMonitor::clock());
+     return self->rx_callback(xi, xq, params, numSamples, 0);
+ }
+ 
+@@ -65,6 +69,7 @@
+                            unsigned int numSamples, unsigned int reset, void *cbContext)
+ {
+     SoapySDRPlay *self = (SoapySDRPlay *)cbContext;
++    cbMonitorB.packet(params->firstSampleNum, numSamples, reset, params->grChanged, params->rfChanged, params->fsChanged, CbMonitor::clock());
+     return self->rx_callback(xi, xq, params, numSamples, 1);
+ }
+ 
+--- /dev/null
++++ b/cb_monitor.h
+@@ -0,0 +1,57 @@
++// Watches the sample numbers the SDRplay API gives with every packet and logs
++// where they do not follow on. Read-only: it never touches the samples.
++#pragma once
++#include <syslog.h>
++#include <time.h>
++#include <cstdio>
++class CbMonitor {
++public:
++    typedef void (*Out)(const char *);
++    explicit CbMonitor(const char *name, Out out = &toSyslog) : name(name), out(out) {}
++    void packet(unsigned first, unsigned n, unsigned reset, int gr, int rf, int fs, double now) {
++        char s[320];
++        if (!started || reset) {
++            snprintf(s, sizeof s, "cbmon %s: %s first=%u n=%u", name, started ? "reset" : "watching", first, n);
++            out(s);
++            if (!started) { started = true; minuteAt = hourAt = now; }
++        } else {
++            const int jump = (int)(first - next);   // wraps correctly every 2^32 samples
++            const double wait = now - lastAt;
++            if (wait > maxWait) maxWait = wait;
++            if (jump != 0) {
++                jumps++; hourJumps++; jumpSum += jump;
++                if (jump < 0) back++;
++                if (jump < minJump) minJump = jump;
++                if (jump > maxJump) maxJump = jump;
++                if (jumps <= 40) {
++                    snprintf(s, sizeof s, "cbmon %s: jump %+d first=%u expected=%u n=%u run=%llu wait=%.1fms gr=%d rf=%d fs=%d",
++                             name, jump, first, next, n, run, wait * 1e3, gr, rf, fs);
++                    out(s);
++                }
++                run = 0;
++            }
++        }
++        next = first + n; run += n; packets++; if (gr) grCount++; lastAt = now;
++        if (now - minuteAt >= 60) {
++            if (jumps) {
++                snprintf(s, sizeof s, "cbmon %s: last minute %u jumps (%u backwards) net %+lld smallest %+d largest %+d",
++                         name, jumps, back, jumpSum, minJump, maxJump);
++                out(s);
++            }
++            jumps = back = 0; jumpSum = 0; minJump = maxJump = 0; minuteAt = now;
++        }
++        if (now - hourAt >= 3600) {
++            snprintf(s, sizeof s, "cbmon %s: last hour %llu packets, %llu jumps, %llu gain changes, longest wait %.1fms",
++                     name, packets, hourJumps, grCount, maxWait * 1e3);
++            out(s);
++            packets = hourJumps = grCount = 0; maxWait = 0; hourAt = now;
++        }
++    }
++    static double clock() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
++private:
++    static void toSyslog(const char *s) { syslog(LOG_WARNING, "%s", s); }
++    const char *name; Out out;
++    bool started = false; unsigned next = 0, jumps = 0, back = 0; int minJump = 0, maxJump = 0;
++    long long jumpSum = 0; unsigned long long run = 0, packets = 0, hourJumps = 0, grCount = 0;
++    double lastAt = 0, maxWait = 0, minuteAt = 0, hourAt = 0;
++};
