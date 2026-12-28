@@ -239,45 +239,18 @@ def _resample_48k_to_16k(audio_48k_f32):
     Stateless — fine for a whole buffer. Do NOT call it per bus chunk: each
     call zero-pads both ends, so a 50 ms chunk stream gets a filter transient
     at every boundary (measured 37.6 dB SNR vs a whole-file resample). The
-    live feed uses _StreamDecimator instead.
+    live feed uses _StreamDecimator() instead.
     """
     from scipy.signal import resample_poly
     return resample_poly(audio_48k_f32, 1, 3).astype(np.float32)
 
 
-class _StreamDecimator:
-    """Stateful 48 kHz → 16 kHz decimator for a chunked stream.
-
-    Same anti-alias FIR as resample_poly(…, 1, 3) uses, but the filter state
-    and the decimation phase carry across calls, so chunk boundaries are
-    seamless. Output equals filtering the concatenated stream (delayed by the
-    FIR's group delay, ~1 ms), regardless of how it was chunked.
-    """
-    __slots__ = ('_h', '_zi', '_phase')
-    _TAPS = None
-
-    def __init__(self):
-        if _StreamDecimator._TAPS is None:
-            from scipy.signal import firwin
-            # resample_poly's default design: Kaiser β=5, half-length 10*max(up,down).
-            _StreamDecimator._TAPS = firwin(
-                2 * 10 * 3 + 1, 1.0 / 3, window=('kaiser', 5.0)).astype(np.float32)
-        self._h = _StreamDecimator._TAPS
-        self.reset()
-
-    def reset(self):
-        self._zi = np.zeros(len(self._h) - 1, dtype=np.float32)
-        self._phase = 0
-
-    def process(self, x_48k):
-        from scipy.signal import lfilter
-        if len(x_48k) == 0:
-            return np.zeros(0, dtype=np.float32)
-        y, self._zi = lfilter(self._h, 1.0, x_48k.astype(np.float32), zi=self._zi)
-        out = y[self._phase::3]
-        # Index of the next kept sample, relative to the start of the next chunk.
-        self._phase = (self._phase - len(x_48k)) % 3
-        return out.astype(np.float32)
+def _StreamDecimator():
+    """Stateful 48 kHz -> 16 kHz for the chunked live feed:
+    gateway_link.StreamResampler, with resample_poly(..., 1, 3)'s filter, so
+    chunk boundaries are seamless (~1 ms of delay)."""
+    from gateway_link import StreamResampler
+    return StreamResampler(1, 3)
 
 
 class _SileroVAD:

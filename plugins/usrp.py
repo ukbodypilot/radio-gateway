@@ -25,7 +25,8 @@ Wire format (verified against DVSwitch/USRP_Client pyUC.py):
 
 Rate bridging: bus is 48 kHz s16 mono (2400 samples / 50 ms chunk); USRP is
 8 kHz (160 samples / 20 ms frame). We resample x6 on RX and /6 on TX with
-scipy.signal.resample_poly.
+gateway_link.StreamResampler (resample_poly's filter, its state carried from
+frame to frame so no boundary clicks).
 
 Audio format on the bus everywhere: 48000 Hz, signed 16-bit LE, mono.
 One chunk = 2400 samples = 4800 bytes = 50 ms.
@@ -48,10 +49,7 @@ from struct import Struct
 
 import numpy as np
 
-try:
-    from scipy.signal import resample_poly
-except ImportError:  # pragma: no cover - scipy is a hard dep of the gateway
-    resample_poly = None
+from gateway_link import StreamResampler
 
 from audio_util import apply_gain, pcm_level
 
@@ -631,10 +629,6 @@ BUS_CHUNK_BYTES = BUS_CHUNK_SAMPLES * 2
 
 # Tuning
 RX_QUEUE_MAX = 6                       # ~300 ms of 48 kHz chunks before dropping oldest
-RX_RESAMPLE_PAD = 32                   # 8 kHz input samples of filter context carried
-TX_RESAMPLE_PAD = 32 * RATE_RATIO      # same context, expressed in 48 kHz input samples
-                                       # across frames so the upsampler doesn't click
-                                       # at every 20 ms boundary (~8 ms added latency)
 TX_BUF_MAX_8K = USRP_RATE             # cap TX backlog at ~1 s of 8 kHz audio
 TX_HANG_S = 0.20                       # auto-unkey if no put_audio for this long
 
@@ -738,12 +732,11 @@ class UsrpPlugin:
 
         # RX: 48 kHz accumulator feeding a bounded chunk queue
         self._rx48k = np.zeros(0, dtype=np.int16)
-        # 8 kHz input buffer for the continuous resampler, primed with PAD zeros
-        # that act as "already-emitted history" so the bookkeeping is uniform
-        # from the first frame.
-        self._rx_in8k = np.zeros(RX_RESAMPLE_PAD, dtype=np.float32)
-        # Same trick on the way out — see put_audio.
-        self._tx_in48k = np.zeros(TX_RESAMPLE_PAD, dtype=np.float32)
+        # Stateful resamplers: a stateless resample per 20 ms frame or 50 ms
+        # chunk left the anti-alias filter's edge transient at every boundary,
+        # heard as crackle on RX and "sparkles" on the AllStar side on TX.
+        self._rx_rs = StreamResampler(RATE_RATIO, 1)
+        self._tx_rs = StreamResampler(1, RATE_RATIO)
         self._rx_queue = collections.deque(maxlen=RX_QUEUE_MAX)
         self._rx_queue_primed = False
 
@@ -772,10 +765,6 @@ class UsrpPlugin:
         # the other in-tree plugins, which bail on a dict).
         if isinstance(config, dict):
             return False
-        if resample_poly is None:
-            print("  [USRP] scipy.signal.resample_poly unavailable — cannot start")
-            return False
-
         self._config = config
         self._gateway = gateway
         self.remote_host = str(config.USRP_REMOTE_HOST)
@@ -872,26 +861,8 @@ class UsrpPlugin:
             self._feed_rx(s8k)
 
     def _feed_rx(self, s8k):
-        """Continuous (click-free) upsample 8 kHz -> 48 kHz, emitting bus chunks.
-
-        resample_poly is stateless, so resampling each 20 ms UDP frame on its own
-        leaves the anti-alias FIR's edge transients at every frame boundary —
-        audible crackle. Instead we keep PAD input samples of context on each
-        side: the leading PAD is already-emitted history, and we hold back the
-        trailing PAD (which has no look-ahead yet) until the next frame. Both
-        edges of every emitted block then sit on real filter context.
-        """
-        PAD = RX_RESAMPLE_PAD
-        self._rx_in8k = np.concatenate((self._rx_in8k, s8k.astype(np.float32)))
-        n = len(self._rx_in8k)
-        if n < 3 * PAD:
-            return                              # not enough context yet
-        y = resample_poly(self._rx_in8k, RATE_RATIO, 1)
-        # Skip the leading PAD (history, already emitted) and trailing PAD
-        # (held back for next call's look-ahead). Steady state: 160 in -> 960 out.
-        out = y[PAD * RATE_RATIO:(n - PAD) * RATE_RATIO]
-        self._rx_in8k = self._rx_in8k[-2 * PAD:]    # PAD history + PAD held-back
-        up = np.clip(out, -32768, 32767).astype(np.int16)
+        """Upsample one 8 kHz frame to 48 kHz and emit whole bus chunks."""
+        up = np.clip(self._rx_rs.process(s8k), -32768, 32767).astype(np.int16)
         self._rx48k = np.concatenate((self._rx48k, up))
         while len(self._rx48k) >= BUS_CHUNK_SAMPLES:
             chunk = self._rx48k[:BUS_CHUNK_SAMPLES]
@@ -950,30 +921,15 @@ class UsrpPlugin:
         if self.tx_audio_boost != 1.0:
             f48 = f48 * self.tx_audio_boost
 
-        # Continuous (click-free) downsample, mirroring _feed_rx. resample_poly
-        # is stateless, so downsampling each 50 ms bus chunk on its own left the
-        # anti-alias FIR's edge transients at every chunk boundary — 20 clicks a
-        # second, heard as "sparkles" on the AllStar side while the same audio
-        # was clean at the PCM sink. RX was written this way from the start; TX
-        # was not. Keep PAD input samples of context each side: the leading PAD
-        # is already-emitted history, the trailing PAD is held back until the
-        # next chunk supplies its look-ahead.
-        PAD = TX_RESAMPLE_PAD
-        self._tx_in48k = np.concatenate((self._tx_in48k, f48))
-        n = len(self._tx_in48k)
+        # Stateful downsample (see __init__): a stateless one per chunk gave
+        # 20 clicks a second on the AllStar side.
         self._tx_keyed = True
         self._last_tx_mono = time.monotonic()
         try:
             self.tx_audio_level = pcm_level(pcm, self.tx_audio_level)
         except Exception:
             log_exc()
-        if n < 3 * PAD:
-            return                              # not enough context yet
-        y = resample_poly(self._tx_in48k, 1, RATE_RATIO)
-        edge = PAD // RATE_RATIO                # PAD in OUTPUT (8 kHz) samples
-        out = y[edge:len(y) - edge]
-        self._tx_in48k = self._tx_in48k[-2 * PAD:]   # PAD history + PAD held back
-        down = np.clip(out, -32768, 32767).astype(np.int16)
+        down = np.clip(self._tx_rs.process(f48), -32768, 32767).astype(np.int16)
         with self._tx_lock:
             self._tx8k.append(down)
             # Bound backlog so a stalled link can't build unbounded latency.
@@ -1035,7 +991,7 @@ class UsrpPlugin:
                         self._tx8k.clear()
                     # Drop stale filter context, otherwise the next key-up
                     # starts by emitting the tail of the previous transmission.
-                    self._tx_in48k = np.zeros(TX_RESAMPLE_PAD, dtype=np.float32)
+                    self._tx_rs.reset()
                     self._send_frame(np.zeros(USRP_VOICE_SAMPLES, dtype=np.int16),
                                      keyup=False)
                 # Decay the TX meter when idle. put_audio sets tx_audio_level on

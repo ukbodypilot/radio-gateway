@@ -232,6 +232,66 @@ def pcm_db(data):
     return 20.0 * math.log10(rms / 32767.0) if rms > 0 else -100.0
 
 
+# ── Streaming resampler ───────────────────────────────────────────────────
+# The one integer-ratio resampler for chunked audio, gateway and endpoints
+# (the transcriber's 48->16 kHz, the AllStar link's 8<->48 kHz, the D75's
+# 8<->48 kHz). numpy only, since scipy may not be on an endpoint.
+
+class StreamResampler:
+    """Resample a chunked stream by up/down with a polyphase FIR whose state
+    carries across chunks, so the output is the same however the stream is
+    cut (no edge transient at each chunk; a stateless resample_poly per
+    chunk clicks 20 times a second on 50 ms chunks).
+
+    The default filter is resample_poly's own: a Kaiser (beta 5) windowed
+    sinc, cut off at the lower rate's Nyquist, half-length 10 * max(up, down)
+    input samples. Pass taps (designed at the up-sampled rate) to use your
+    own. The filter is causal: output is delayed by (len(taps) - 1) / 2
+    samples at the up-sampled rate (1.25 ms for 8<->48 kHz)."""
+
+    def __init__(self, up, down, taps=None):
+        if _np is None:
+            raise RuntimeError('StreamResampler needs numpy')
+        self.up, self.down = int(up), int(down)
+        if taps is None:
+            taps = self.design(self.up, self.down)
+        self._h = _np.asarray(taps, dtype=_np.float32) * self.up   # unity gain after zero-stuffing
+        self.reset()
+
+    @staticmethod
+    def design(up, down, half_len=10, beta=5.0):
+        m = max(up, down)
+        n_taps = 2 * half_len * m + 1
+        n = _np.arange(n_taps) - (n_taps - 1) / 2.0
+        h = _np.sinc(n / m) * _np.kaiser(n_taps, beta)
+        return (h / h.sum()).astype(_np.float32)
+
+    def reset(self):
+        self._hist = _np.zeros(len(self._h) - 1, dtype=_np.float32)
+        self._phase = 0          # up-sampled samples to skip before the next output
+
+    def process(self, x):
+        """float32 samples in, float32 samples out (about len(x) * up / down)."""
+        x = _np.asarray(x, dtype=_np.float32)
+        if x.size == 0:
+            return _np.zeros(0, dtype=_np.float32)
+        if self.up > 1:
+            z = _np.zeros(x.size * self.up, dtype=_np.float32)
+            z[::self.up] = x
+            x = z
+        buf = _np.concatenate((self._hist, x))
+        y = _np.convolve(buf, self._h, mode='valid')     # one output per (up-sampled) input
+        self._hist = buf[-(len(self._h) - 1):]
+        out = y[self._phase::self.down]
+        self._phase = (self._phase - x.size) % self.down
+        return out.astype(_np.float32)
+
+    def process_pcm(self, pcm):
+        """S16_LE bytes in and out, clipped."""
+        y = self.process(_np.frombuffer(pcm, dtype='<i2'))
+        return _np.clip(_np.round(y), -32768, 32767).astype('<i2').tobytes()
+
+
 # ── Endpoint plugin helpers: gains and the settings file ──────────────────
 # Shared by the D75 and IC-7100 plugins. They keep a fallback for an older
 # gateway_link.py (the MX copies the IC-7100 plugin by hand).

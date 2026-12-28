@@ -37,7 +37,7 @@ def tone(f, n=48000, amp=10000):
 
 
 def through(dec, x, chunk=960):
-    return np.frombuffer(b''.join(dec.process(x[i:i + chunk].tobytes())
+    return np.frombuffer(b''.join(dec.process_pcm(x[i:i + chunk].tobytes())
                                   for i in range(0, len(x), chunk)), '<i2').astype(float)
 
 
@@ -57,7 +57,7 @@ dec, x, n, i = d75._Decimator(), tone(1000), 0, 0
 random.seed(1)
 while i < len(x):
     k = random.randint(1, 700)
-    n += len(dec.process(x[i:i + k].tobytes())) // 2
+    n += len(dec.process_pcm(x[i:i + k].tobytes())) // 2
     i += k
 check("odd chunk sizes give exactly one output per six inputs", n == 8000, n)
 check("the plugin uses it", d75.D75Plugin()._tx_decim is not None)

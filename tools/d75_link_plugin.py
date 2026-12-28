@@ -83,12 +83,47 @@ except ImportError:
         except (OSError, ValueError):
             return None
 
-def _upsample_np(data_8k, prev_last=0.0):
-    """Upsample 8kHz 16-bit PCM to 48kHz using numpy interpolation.
+# 8 <-> 48 kHz with gateway_link.StreamResampler. An endpoint whose
+# gateway_link.py predates it (a partial update) falls back to the old
+# linear interpolation and plain decimation until the next update.
+try:
+    from gateway_link import StreamResampler
+except ImportError:
+    StreamResampler = None
 
-    Prepends prev_last from the previous chunk to smooth the boundary.
-    Returns (pcm_48k_bytes, new_prev_last).
-    """
+
+def _Decimator():
+    """48 kHz -> 8 kHz for TX. A low-pass first: plain decimation folded
+    everything above 4 kHz (TTS sibilants, soundboard, music) back into the
+    SCO band. Sharper than StreamResampler's default filter, which is only
+    -6 dB at 4 kHz: a 127-tap Blackman-windowed sinc at 3.6 kHz (-0.4 dB at
+    3 kHz, -53 dB at 4.5 kHz), about 1.3 ms of delay. Raises ImportError
+    without numpy or StreamResampler."""
+    if StreamResampler is None:
+        raise ImportError('gateway_link.py has no StreamResampler')
+    import numpy as np
+    taps, cutoff_hz = 127, 3600.0
+    n = np.arange(taps) - (taps - 1) / 2.0
+    fc = cutoff_hz / LINK_RATE
+    h = 2 * fc * np.sinc(2 * fc * n) * np.blackman(taps)
+    return StreamResampler(1, RESAMPLE_RATIO, taps=h / h.sum())
+
+
+def _Upsampler():
+    """8 kHz -> 48 kHz for RX, with a real anti-imaging filter (it used to
+    be linear interpolation, which leaves images of the SCO audio above
+    4 kHz). Raises ImportError without numpy or StreamResampler."""
+    if StreamResampler is None:
+        raise ImportError('gateway_link.py has no StreamResampler')
+    try:
+        return StreamResampler(RESAMPLE_RATIO, 1)
+    except RuntimeError as e:          # no numpy
+        raise ImportError(str(e))
+
+
+def _upsample_np(data_8k, prev_last=0.0):
+    """Fallback 8 -> 48 kHz by linear interpolation, carrying the last sample.
+    Returns (pcm_48k_bytes, new_prev_last)."""
     import numpy as np
     arr_8k = np.frombuffer(data_8k, dtype=np.int16).astype(np.float32)
     if len(arr_8k) == 0:
@@ -102,45 +137,10 @@ def _upsample_np(data_8k, prev_last=0.0):
 
 
 def _downsample(data_48k):
-    """Downsample 48kHz 16-bit PCM to 8kHz by plain decimation (no filter).
-    Only the fallback when numpy is missing; _Decimator filters first."""
+    """Fallback 48 -> 8 kHz by plain decimation (no filter)."""
     samples = struct.unpack(f'<{len(data_48k) // 2}h', data_48k)
     out = [samples[i] for i in range(0, len(samples), RESAMPLE_RATIO)]
     return struct.pack(f'<{len(out)}h', *out)
-
-
-class _Decimator:
-    """48 kHz -> 8 kHz with a low-pass first, carrying filter state across
-    chunks. Plain decimation folded everything above 4 kHz (TTS sibilants,
-    soundboard, music) back into the SCO band as aliasing. numpy only, since
-    scipy may not be on the endpoint: a 127-tap Blackman-windowed sinc at
-    3.6 kHz (-0.4 dB at 3 kHz, -53 dB at 4.5 kHz), about 1.3 ms of delay."""
-
-    TAPS = 127
-    CUTOFF_HZ = 3600.0
-
-    def __init__(self, ratio=RESAMPLE_RATIO, rate=LINK_RATE):
-        import numpy as np
-        self._np = np
-        self.ratio = ratio
-        n = np.arange(self.TAPS) - (self.TAPS - 1) / 2.0
-        fc = self.CUTOFF_HZ / rate
-        h = 2 * fc * np.sinc(2 * fc * n) * np.blackman(self.TAPS)
-        self._h = (h / h.sum()).astype(np.float32)
-        self._hist = np.zeros(self.TAPS - 1, dtype=np.float32)
-        self._phase = 0               # samples to skip before the next output
-
-    def process(self, data_48k):
-        np = self._np
-        x = np.frombuffer(data_48k, dtype='<i2').astype(np.float32)
-        if x.size == 0:
-            return b''
-        buf = np.concatenate((self._hist, x))
-        y = np.convolve(buf, self._h, mode='valid')   # one output per input sample
-        self._hist = buf[-(self.TAPS - 1):]
-        out = y[self._phase::self.ratio]
-        self._phase = (self._phase - x.size) % self.ratio
-        return np.clip(np.round(out), -32768, 32767).astype('<i2').tobytes()
 
 
 class D75Plugin(EndpointPlugin):
@@ -182,7 +182,7 @@ class D75Plugin(EndpointPlugin):
         self._tx_gain_db = 0.0
         try:
             self._tx_decim = _Decimator()
-        except ImportError:            # no numpy on this endpoint
+        except (ImportError, RuntimeError):   # no numpy, or an older gateway_link
             self._tx_decim = None
         self._settings_file = os.path.expanduser('~/.config/link-endpoint/d75-settings.json')
 
@@ -417,7 +417,7 @@ class D75Plugin(EndpointPlugin):
                         return  # drop — buffer full
             if self._tx_gain_db != 0.0:
                 pcm = self._apply_volume(pcm, db_to_linear(self._tx_gain_db))
-            data_8k = (self._tx_decim.process(pcm) if self._tx_decim is not None
+            data_8k = (self._tx_decim.process_pcm(pcm) if self._tx_decim is not None
                        else _downsample(pcm))
             self._audio.write_sco(data_8k)
         except Exception as e:
@@ -870,7 +870,11 @@ class D75Plugin(EndpointPlugin):
         _rx_bytes = 0
         _rx_chunks = 0
         _rx_diag = time.time()
-        _prev_last = 0.0  # carry-over sample for smooth chunk boundaries
+        _prev_last = 0.0  # fallback upsampler's carry-over sample
+        try:
+            _rx_up = _Upsampler()      # fresh filter state for each connection
+        except ImportError:
+            _rx_up = None
         try:
             while self._running:
                 try:
@@ -885,8 +889,11 @@ class D75Plugin(EndpointPlugin):
                         chunk_8k = self._rx_buf[:chunk_8k_size]
                         self._rx_buf = self._rx_buf[chunk_8k_size:]
 
-                        # Upsample 8kHz → 48kHz (with cross-chunk interpolation)
-                        chunk_48k, _prev_last = _upsample_np(chunk_8k, _prev_last)
+                        # Upsample 8kHz → 48kHz, filter state carried across chunks
+                        if _rx_up is not None:
+                            chunk_48k = _rx_up.process_pcm(chunk_8k)
+                        else:
+                            chunk_48k, _prev_last = _upsample_np(chunk_8k, _prev_last)
 
                         _rx_chunks += 1
                         # DIAG with level
