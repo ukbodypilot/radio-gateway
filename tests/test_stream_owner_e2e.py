@@ -118,7 +118,7 @@ while time.monotonic() < deadline:
     with srv.lock:
         kinds = [k for k, _, _ in srv.conns]
         third = len(srv.conns) >= 3 and srv.conns[2][1] > 4000
-    if third and so.connected:
+    if third and so.connected and so.state == 'streaming':
         break
     time.sleep(0.2)
 with srv.lock:
