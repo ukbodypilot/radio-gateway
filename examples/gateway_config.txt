@@ -558,6 +558,11 @@ KOKORO_DEFAULT_VOICE = af_heart
 # Override per-message: !speak 2 Hello (uses British)
 TTS_DEFAULT_VOICE = 1
 
+# Edge only: when Microsoft's service drops the connection or is slow to
+# start (edge-tts retries quietly), speak the message with Kokoro instead.
+# TTS_EDGE_FALLBACK = true
+# TTS_EDGE_WAIT_SECS = 3.0   # seconds to wait for Edge's first audio
+
 # Silence padding before TTS audio (seconds) — prevents first words being cut off
 
 

@@ -99,31 +99,31 @@ def handle_cw(handler, parent):
     return
 
 def handle_tts(handler, parent):
-    """POST /tts"""
+    """POST /tts -- synthesise and queue, then answer with the real result:
+    {ok, error, engine, seconds, fallback}. Synthesis runs in this request's
+    thread (the server is threaded), so the page hears whether Edge failed
+    or Kokoro stood in rather than a blanket ok."""
     length = int(handler.headers.get('Content-Length', 0))
     body = handler.rfile.read(length).decode('utf-8')
-    ok = False
-    error = None
+    result = {'ok': False, 'error': None}
     try:
         data = json_mod.loads(body)
         text = data.get('text', '').strip()
         voice = data.get('voice', None)
         if not text:
-            error = 'no text provided'
+            result['error'] = 'no text provided'
         elif not parent.gateway:
-            error = 'gateway not ready'
+            result['error'] = 'gateway not ready'
         elif not parent.gateway.tts_engine:
-            error = 'TTS not available'
+            result['error'] = 'TTS not available'
         else:
-            def _do_tts():
-                parent.gateway.speak_text(text, voice=voice)
-            _thr.Thread(target=_do_tts, daemon=True, name="WebTTS").start()
-            ok = True
+            result = parent.gateway.speak_text_report(text, voice=voice)
     except Exception as e:
-        error = str(e)
+        result = {'ok': False, 'error': str(e)}
+    if result.get('ok'):
+        result.pop('error', None)
     handler.send_response(200)
     handler.send_header('Content-Type', 'application/json')
     handler.end_headers()
-    resp = '{"ok":true}' if ok else '{"ok":false,"error":' + json_mod.dumps(error) + '}'
-    handler.wfile.write(resp.encode())
+    handler.wfile.write(json_mod.dumps(result).encode())
     return

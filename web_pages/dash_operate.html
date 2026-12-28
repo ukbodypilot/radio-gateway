@@ -152,12 +152,20 @@ function setTxStatus(text, cls) {
   el.className = 'st-line' + (cls ? ' ' + cls : '');
   el.textContent = text;
 }
+// The /tts answer says which engine spoke and how long it took; when Edge
+// failed or was slow, Kokoro spoke instead and `fallback` says why.
+function ttsResultText(d) {
+  if (!d || !d.ok) return 'Error: ' + ((d && d.error) || 'failed');
+  var how = (d.engine || 'TTS') + ', ' + (d.seconds || 0).toFixed(1) + ' s';
+  if (d.fallback) return 'Playing with Kokoro (Edge ' + d.fallback + ')';
+  return 'Sent — playing (' + how + ')';
+}
 function sendTTS() {
   var text = document.getElementById('tts-text').value.trim(); if (!text) return;
   var btn = document.getElementById('btn-tts-send'); btn.disabled = true;
   setTxStatus('Generating...', 'working');
   postJson('/tts', {text:text, voice:document.getElementById('tts-voice').value})
-    .then(function(d){ setTxStatus(d.ok?'Sent — playing':'Error: '+(d.error||'failed'), d.ok?'ok':'err'); btn.disabled=false; setTimeout(function(){setTxStatus('Ready');},5000); })
+    .then(function(d){ setTxStatus(ttsResultText(d), d.ok ? (d.fallback ? 'working' : 'ok') : 'err'); btn.disabled=false; setTimeout(function(){setTxStatus('Ready');},8000); })
     .catch(function(){ setTxStatus('Network error','err'); btn.disabled=false; });
   if(document.activeElement) document.activeElement.blur();
 }

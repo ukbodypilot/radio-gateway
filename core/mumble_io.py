@@ -52,6 +52,12 @@ class _MumbleIOMixin:
     def speak_text(self, text, voice=None):
         from text_commands import speak_text as _speak_text
         return _speak_text(self, text, voice=voice)
+
+    def speak_text_report(self, text, voice=None):
+        """speak_text, with the engine used, its time and any error."""
+        from text_commands import speak_text_report as _report
+        return _report(self, text, voice=voice)
+
     def send_text_message(self, message):
         """
         Send text message to current Mumble channel

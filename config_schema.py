@@ -102,6 +102,8 @@ DEFAULTS = {
     'TTS_TARGET_RMS_DB': -16.0,  # Loudness-normalise synthesised TTS to this RMS (all 3 engines land quieter); tanh soft-clip, one-way
     'TTS_SPEED': 1.0,   # Speech speed (1.0 = normal, 1.3 = 30% faster, 0.8 = slower, requires ffmpeg)
     'TTS_DEFAULT_VOICE': 1, # gTTS/Edge voice (1=US, 2=British, 3=Australian, 4=Indian, 5=SA, 6=Canadian, 7=Irish, 8=French, 9=German)
+    'TTS_EDGE_FALLBACK': True,  # Edge only: speak with Kokoro instead when Edge fails or is slow to start
+    'TTS_EDGE_WAIT_SECS': 3.0,  # Edge only: seconds to wait for the first audio before falling back
     # SDR Integration
     'SDR_MODE': 'dual',             # 'dual' (master+slave) or 'single' (one tuner, multi-channel)
     'ENABLE_SDR': True,
@@ -888,6 +890,8 @@ NOT_IN_FORM = {
     'SDR_MODE': 'file only; the SDR page persists its own mode',
     'SUPERVISE_MUMBLE': 'file only',
     'TTS_TARGET_RMS_DB': 'file only',
+    'TTS_EDGE_FALLBACK': 'file only',
+    'TTS_EDGE_WAIT_SECS': 'file only',
     'WEB_EXTRA_USERS': 'password hashes: tools/web_user.py edits it',
 }
 NOT_IN_FORM.update({k: 'file only' for k in _FILE_ONLY_DOCUMENTED})
