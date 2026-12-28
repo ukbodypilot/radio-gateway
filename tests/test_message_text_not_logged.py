@@ -80,7 +80,7 @@ Kokoro.fail = False
 
 for cmd in ('!speak ', '!cw ', ''):
     msg = types.SimpleNamespace(actor=7, message=cmd + SECRET)
-    out = logged(lambda: text_commands.on_text_message(gw, msg))
+    out = logged(lambda m=msg: text_commands.on_text_message(gw, m))
     check(f'Mumble {cmd.strip() or "chat"!r}: logged without its text',
           '[Mumble Text] someone: ' in out and SECRET not in out and 'Error' not in out, out)
 check('the !speak reply still went to the channel', any(SECRET in str(m) for m in said), str(said))

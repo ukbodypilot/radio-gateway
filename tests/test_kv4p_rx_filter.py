@@ -5,7 +5,6 @@ passed the audio through; the exception was swallowed until errors got logged.
 """
 import os
 import sys
-import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'tests'), ROOT, os.path.join(ROOT, 'tools')]
