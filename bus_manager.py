@@ -21,7 +21,7 @@ import audio_registry
 from routing_rules import find_sink_conflicts, strip_retired_sinks, RETIRED_SINKS
 from pcm_taps import tap_sources, take_chunk as take_tap_chunk
 from audio_bus import SoloBus, DuplexRepeaterBus, SimplexRepeaterBus, ListenBus, additive_mix
-from audio_util import AudioProcessor, pcm_level, update_level, apply_gain
+from audio_util import AudioProcessor, pcm_level, update_level, apply_gain, decay_level
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -1674,7 +1674,7 @@ class BusManager:
                 for _src in (gw.link_endpoints or {}).values():
                     _cur = getattr(_src, 'tx_audio_level', 0)
                     if _cur:
-                        _src.tx_audio_level = max(0, int(_cur * 0.8))
+                        _src.tx_audio_level = decay_level(_cur, 0.8)
                 if gw.th9800_plugin:
                     gw.th9800_plugin.tx_audio_level = max(
                         0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))

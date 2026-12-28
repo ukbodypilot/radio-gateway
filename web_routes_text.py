@@ -5,7 +5,7 @@
 import json as json_mod
 import threading as _thr
 
-from audio_util import generate_cw_pcm
+from audio_util import apply_gain, generate_cw_pcm
 
 
 def handle_aitext(handler, parent):
@@ -77,8 +77,7 @@ def handle_cw(handler, parent):
                 pcm = generate_cw_pcm(text, _wpm, _freq, 48000)
                 if _vol != 1.0:
                     import numpy as _np
-                    pcm = _np.clip(pcm.astype(_np.float32) * _vol,
-                                   -32768, 32767).astype(_np.int16)
+                    pcm = apply_gain(pcm.astype(_np.float32), _vol)
                 import wave as _wave, tempfile as _tmp
                 tf = _tmp.NamedTemporaryFile(suffix='.wav', delete=False, prefix='cw_')
                 tf.close()

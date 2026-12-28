@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from audio_util import pcm_level
+from audio_util import apply_gain, decay_level, pcm_level
 
 
 class ExampleRadioPlugin:
@@ -112,19 +112,19 @@ class ExampleRadioPlugin:
               sources like announcements). Usually False for radio RX.
         """
         if not self.enabled or self.muted:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         try:
             chunk = self._rx_queue.get_nowait()
         except queue.Empty:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         # Apply RX gain boost (set from routing UI per-source gain slider)
         if self.audio_boost != 1.0:
             arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
-            chunk = np.clip(arr * self.audio_boost, -32768, 32767).astype(np.int16).tobytes()
+            chunk = apply_gain(arr, self.audio_boost).tobytes()
 
         # Update level meter
         self.audio_level = pcm_level(chunk, current=self.audio_level)
@@ -146,7 +146,7 @@ class ExampleRadioPlugin:
         # Apply TX gain boost
         if self.tx_audio_boost != 1.0:
             arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-            pcm = np.clip(arr * self.tx_audio_boost, -32768, 32767).astype(np.int16).tobytes()
+            pcm = apply_gain(arr, self.tx_audio_boost).tobytes()
 
         # Update TX level meter
         self.tx_audio_level = pcm_level(pcm, current=self.tx_audio_level)

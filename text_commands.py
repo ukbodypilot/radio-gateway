@@ -17,7 +17,7 @@ from html import unescape
 
 import numpy as np
 
-from audio_util import generate_cw_pcm
+from audio_util import apply_gain, generate_cw_pcm
 
 
 # ---------------------------------------------------------------------------
@@ -53,6 +53,77 @@ def _resolve_voice_index(gw, voice, table):
     return n if n in table else 1
 
 
+# Kokoro voice ids start with a letter naming the language (af_heart = US
+# English, bf_emma = UK English, jf_alpha = Japanese ...).
+KOKORO_LANGS = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es',
+                'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
+
+
+def tts_snapshot(gw):
+    """(backend, engine), read together. apply_tts_engine() swaps them as a
+    unit under _tts_lock; reading them apart mid-swap could pair 'kokoro' with
+    the edge module. A snapshot, not a held lock, so a hot-swap never waits
+    for a long synthesis."""
+    lock = getattr(gw, '_tts_lock', None)
+    if lock is not None:
+        with lock:
+            return gw._tts_backend, gw.tts_engine
+    return gw._tts_backend, gw.tts_engine
+
+
+def render_tts_file(gw, text, voice, backend, engine, prefix='tts_'):
+    """Synthesise `text` to a temp file with the given backend.
+
+    Returns (path, None) or (None, error). The caller owns the file. The one
+    place each backend is driven; speak_text (queues for playback) and the
+    announcer (keeps the PCM to replay) both use it.
+    voice: a Kokoro voice id on Kokoro, a voice number (int or digit string)
+    on edge/gTTS; anything else means the configured default.
+    """
+    suffix = '.wav' if backend == 'kokoro' else '.mp3'
+    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False, prefix=prefix)
+    tmp.close()
+    path = tmp.name
+    try:
+        if backend == 'kokoro':
+            import soundfile as sf
+            voice_id = voice if isinstance(voice, str) and voice else str(gw.config.KOKORO_DEFAULT_VOICE)
+            lang = KOKORO_LANGS.get(voice_id[0], 'en-us') if voice_id else 'en-us'
+            if gw.config.VERBOSE_LOGGING:
+                print(f"[TTS] Kokoro voice={voice_id} lang={lang}")
+            samples, sample_rate = engine.create(text, voice=voice_id, speed=1.0, lang=lang)
+            sf.write(path, samples, sample_rate)
+            if gw.config.VERBOSE_LOGGING:
+                print(f"[TTS] ✓ Kokoro WAV saved ({len(samples)/sample_rate:.1f}s)")
+        elif backend == 'edge':
+            # Edge TTS — Microsoft Neural voices (natural sounding)
+            n = _resolve_voice_index(gw, voice, gw.EDGE_TTS_VOICES)
+            edge_voice, voice_desc = gw.EDGE_TTS_VOICES.get(n, gw.EDGE_TTS_VOICES[1])
+            if gw.config.VERBOSE_LOGGING:
+                print(f"[TTS] Calling Edge TTS (voice {n}: {voice_desc})...")
+            import asyncio
+            try:
+                asyncio.run(engine.Communicate(text, edge_voice).save(path))
+            except Exception as e:
+                raise RuntimeError(f"Edge TTS generation failed (voice {n}: {edge_voice}, "
+                                   f"{len(text)} chars): {e}") from e
+        else:
+            # gTTS — Google Translate voices (robotic but reliable)
+            n = _resolve_voice_index(gw, voice, gw.TTS_VOICES)
+            lang, tld, voice_desc = gw.TTS_VOICES.get(n, gw.TTS_VOICES[1])
+            if gw.config.VERBOSE_LOGGING:
+                print(f"[TTS] Calling gTTS (voice {n}: {voice_desc})...")
+            engine(text, lang=lang, tld=tld, slow=False).save(path)
+        return path, None
+    except Exception as e:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        msg = str(e) if isinstance(e, RuntimeError) else f"{backend} generation failed: {e}"
+        return None, msg
+
+
 def speak_text(gw, text, voice=None):
     """
     Generate TTS audio from text and play it on radio
@@ -64,16 +135,7 @@ def speak_text(gw, text, voice=None):
     Returns:
         bool: True if successful, False otherwise
     """
-    # Snapshot the (backend, engine) pair together. They are swapped as a unit
-    # under _tts_lock by apply_tts_engine(), so reading them separately mid-swap
-    # could pair 'kokoro' with the edge module. Snapshotting rather than holding
-    # the lock means a hot-swap never has to wait for a long synthesis to end.
-    _lock = gw._tts_lock
-    if _lock is not None:
-        with _lock:
-            _backend, _engine = gw._tts_backend, gw.tts_engine
-    else:
-        _backend, _engine = gw._tts_backend, gw.tts_engine
+    _backend, _engine = tts_snapshot(gw)
     if not _engine:
         gw.notify("TTS not available (install edge-tts or gtts)")
         return False
@@ -86,80 +148,12 @@ def speak_text(gw, text, voice=None):
         if gw.config.VERBOSE_LOGGING:
             print(f"\n[TTS] Generating speech: {text[:50]}...")
 
-        temp_path = None
-
-        if _backend == 'kokoro':
-            # Kokoro ONNX — offline, high quality
-            voice_id = voice if isinstance(voice, str) else str(gw.config.KOKORO_DEFAULT_VOICE)
-            lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es', 'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
-            lang = lang_map.get(voice_id[0], 'en-us') if voice_id else 'en-us'
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Kokoro voice={voice_id} lang={lang}")
-            try:
-                import soundfile as sf
-                samples, sample_rate = _engine.create(text, voice=voice_id, speed=1.0, lang=lang)
-                tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False, prefix='tts_')
-                tmp.close()
-                temp_path = tmp.name
-                sf.write(temp_path, samples, sample_rate)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Kokoro WAV saved ({len(samples)/sample_rate:.1f}s)")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ Kokoro generation failed: {tts_error}")
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.unlink(temp_path)
-                    except Exception:
-                        pass
-                return False
-
-        elif _backend == 'edge':
-            # Edge TTS — Microsoft Neural voices (natural sounding)
-            voice_num = _resolve_voice_index(gw, voice, gw.EDGE_TTS_VOICES)
-            edge_voice, voice_desc = gw.EDGE_TTS_VOICES.get(voice_num, gw.EDGE_TTS_VOICES[1])
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Calling Edge TTS (voice {voice_num}: {voice_desc})...")
-            tmp = tempfile.NamedTemporaryFile(suffix='.mp3', delete=False, prefix='tts_')
-            tmp.close()
-            temp_path = tmp.name
-            try:
-                import asyncio
-                communicate = _engine.Communicate(text, edge_voice)
-                asyncio.run(communicate.save(temp_path))
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Audio file saved")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ Edge TTS generation failed (voice {voice_num}: {edge_voice}, {len(text)} chars): {tts_error}")
-                try:
-                    os.unlink(temp_path)
-                except Exception:
-                    pass
-                return False
-
-        else:
-            # gTTS — Google Translate voices (robotic but reliable)
-            voice_num = _resolve_voice_index(gw, voice, gw.TTS_VOICES)
-            lang, tld, voice_desc = gw.TTS_VOICES.get(voice_num, gw.TTS_VOICES[1])
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Calling gTTS (voice {voice_num}: {voice_desc})...")
-            tmp = tempfile.NamedTemporaryFile(suffix='.mp3', delete=False, prefix='tts_')
-            tmp.close()
-            temp_path = tmp.name
-            try:
-                tts = _engine(text, lang=lang, tld=tld, slow=False)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] Saving to {temp_path}...")
-                tts.save(temp_path)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Audio file saved")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ gTTS generation failed: {tts_error}")
+        temp_path, tts_error = render_tts_file(gw, text, voice, _backend, _engine, prefix='tts_')
+        if temp_path is None:
+            print(f"[TTS] ✗ {tts_error}")
+            if _backend == 'gtts':
                 print(f"[TTS] Check internet connection (gTTS requires internet)")
-                try:
-                    os.unlink(temp_path)
-                except Exception:
-                    pass
-                return False
+            return False
 
         # Apply speed adjustment if configured
         tts_speed = float(gw.config.TTS_SPEED)
@@ -371,8 +365,7 @@ def _cmd_cw(gw, args):
         pcm = generate_cw_pcm(args, gw.config.CW_WPM,
                               gw.config.CW_FREQUENCY, 48000)
         if gw.config.CW_VOLUME != 1.0:
-            pcm = np.clip(pcm.astype(np.float32) * gw.config.CW_VOLUME,
-                          -32768, 32767).astype(np.int16)
+            pcm = apply_gain(pcm.astype(np.float32), gw.config.CW_VOLUME)
         import wave
         tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False, prefix='cw_')
         tmp.close()

@@ -10,6 +10,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
+    apply_gain, decay_level,
     HeardAudio, pcm_level, pcm_db,
 )
 
@@ -107,7 +108,7 @@ class EchoLinkSource(AudioSource):
             # Apply volume
             if self.volume != 1.0:
                 arr = np.frombuffer(out, dtype=np.int16).astype(np.float32)
-                out = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+                out = apply_gain(arr, self.volume).tobytes()
 
             return out, False  # No PTT control
 
@@ -649,7 +650,7 @@ class RemoteAudioSource(AudioSource):
                     and not self._chunk_queue.empty()):
                 self._jitter_primed = True
             else:
-                self.audio_level = int(self.audio_level * 0.7)
+                self.audio_level = decay_level(self.audio_level, 0.7)
                 return None, False
 
         cb = self._chunk_bytes
@@ -661,7 +662,7 @@ class RemoteAudioSource(AudioSource):
                 self._sub_buffer += blob
             except _queue_mod.Empty:
                 # Starved. Sender stopped (silence suppression) or underrun.
-                self.audio_level = int(self.audio_level * 0.7)  # no frames to decay it
+                self.audio_level = decay_level(self.audio_level, 0.7)  # no frames to decay it
                 if idle > self.BURST_FLUSH_S and self._sub_buffer:
                     # End of a burst: pad the partial tail so the last
                     # syllable isn't left stranded in the sub-buffer.
@@ -682,7 +683,7 @@ class RemoteAudioSource(AudioSource):
         should_discard = (self.muted or bool(self._talk_stop)
                           or (self.gateway.tx_muted and self.gateway.rx_muted))
         if should_discard:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         # Level metering and audio boost
@@ -694,7 +695,7 @@ class RemoteAudioSource(AudioSource):
             audio_boost = float(self.config.REMOTE_AUDIO_AUDIO_BOOST)
             if audio_boost != 1.0:
                 farr = arr.astype(np.float32)
-                arr = np.clip(farr * audio_boost, -32768, 32767).astype(np.int16)
+                arr = apply_gain(farr, audio_boost)
                 raw = arr.tobytes()
 
         return raw, talking
@@ -869,10 +870,10 @@ class LinkAudioSource(AudioSource):
         _st = getattr(self, '_stream_trace', None)
         if not self.enabled or self.muted:
             self._gap_ticks = 0
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
         if not self.server_connected:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             self._jitter_primed = False
             self._gap_ticks = 0
             return None, False
@@ -887,7 +888,7 @@ class LinkAudioSource(AudioSource):
                 blob = self._chunk_queue.popleft()
                 self._sub_buffer += blob
             except IndexError:
-                self.audio_level = max(0, int(self.audio_level * 0.7))
+                self.audio_level = decay_level(self.audio_level, 0.7)
                 # If no audio has arrived for >2s, the source went legitimately
                 # quiet (e.g. squelch gating). Drop the primed flag so audio
                 # re-primes when it resumes, and forget the gap: the end of
@@ -936,7 +937,7 @@ class LinkAudioSource(AudioSource):
         # Audio boost
         if self.audio_boost != 1.0:
             arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-            arr = np.clip(arr * self.audio_boost, -32768, 32767).astype(np.int16)
+            arr = apply_gain(arr, self.audio_boost)
             raw = arr.tobytes()
 
         return raw, False
@@ -957,7 +958,7 @@ class LinkAudioSource(AudioSource):
             try:
                 if self.tx_audio_boost != 1.0:
                     _arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-                    pcm = np.clip(_arr * self.tx_audio_boost, -32768, 32767).astype(np.int16).tobytes()
+                    pcm = apply_gain(_arr, self.tx_audio_boost).tobytes()
                 self.gateway.link_server.send_audio_to(self.endpoint_name, pcm)
                 self.tx_audio_level = pcm_level(pcm, self.tx_audio_level)
                 _st = getattr(self, '_stream_trace', None)
@@ -1257,7 +1258,7 @@ class MumbleSource(AudioSource):
         # Apply volume
         if self.audio_boost != 1.0:
             arr = np.frombuffer(data, dtype=np.int16).astype(np.float32)
-            data = np.clip(arr * self.audio_boost, -32768, 32767).astype(np.int16).tobytes()
+            data = apply_gain(arr, self.audio_boost).tobytes()
 
         # Level metering + VAD
         try:

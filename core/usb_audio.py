@@ -14,7 +14,7 @@ try:
     import pyaudio
 except ImportError:   # off the box; hw_deps.require() stops the service
     pyaudio = None
-from audio_util import pcm_level
+from audio_util import apply_gain, pcm_level
 
 
 class _USBAudioMixin:
@@ -58,7 +58,7 @@ class _USBAudioMixin:
             spk = data
             if self.config.SPEAKER_VOLUME != 1.0:
                 arr = np.frombuffer(spk, dtype=np.int16).astype(np.float32)
-                spk = np.clip(arr * self.config.SPEAKER_VOLUME, -32768, 32767).astype(np.int16).tobytes()
+                spk = apply_gain(arr, self.config.SPEAKER_VOLUME).tobytes()
             self.speaker_audio_level = pcm_level(spk, self.speaker_audio_level)
         except Exception:
             return

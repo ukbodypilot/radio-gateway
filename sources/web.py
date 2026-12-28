@@ -8,6 +8,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
+    decay_level,
     pcm_level, pcm_db, apply_gain,
 )
 
@@ -168,7 +169,7 @@ class WebMicSource(AudioSource):
         # watchdog having just dropped the key. Contribute nothing and ask
         # for no PTT; the bus unkeys after its own release delay.
         if not self._key_active():
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         cb = self._chunk_bytes
@@ -264,7 +265,7 @@ class WebMonitorSource(AudioSource):
 
     def get_audio(self, chunk_size):
         if not self.enabled or self.muted or not self.client_connected:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         cb = self._chunk_bytes

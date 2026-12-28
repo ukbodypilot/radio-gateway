@@ -22,6 +22,8 @@ except ImportError:   # file used on its own (worker copy, self-test run)
 import threading
 import time
 
+from audio_util import decay_level
+
 
 class _MonitorMixin:
     def _charger_should_be_on(self):
@@ -90,14 +92,14 @@ class _MonitorMixin:
                 # Decay RX level if no audio received recently
                 time_since_rx_audio = current_time - self.last_rx_audio_time
                 if time_since_rx_audio > 1.0:  # 1 second timeout
-                    self.rx_audio_level = int(self.rx_audio_level * 0.5)  # Fast decay
+                    self.rx_audio_level = decay_level(self.rx_audio_level, 0.5)  # Fast decay
                     if self.rx_audio_level < 5:
                         self.rx_audio_level = 0
 
                 # Decay TX level (Radio → Mumble) — AIOC noise floor can
                 # keep the bar stuck at a low level via 0.7/0.3 smoothing
                 if self.tx_audio_level > 0:
-                    self.tx_audio_level = int(self.tx_audio_level * 0.5)
+                    self.tx_audio_level = decay_level(self.tx_audio_level, 0.5)
                     if self.tx_audio_level < 3:
                         self.tx_audio_level = 0
                 

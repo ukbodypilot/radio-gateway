@@ -24,7 +24,7 @@ import queue as _queue_mod
 
 import numpy as np
 
-from audio_util import AudioProcessor, HeardAudio, pcm_level
+from audio_util import AudioProcessor, HeardAudio, decay_level, pcm_level
 from cat_client import RadioCATClient
 from ptt import RelayController, GPIORelayController
 from plugins._base import (
@@ -355,7 +355,7 @@ class TH9800Plugin:
         try:
             data = self._rx_queue.get_nowait()
         except _queue_mod.Empty:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             _st = self._stream_trace
             if _st:
                 _st.record('aioc_rx', 'queue_get', None, _qd, 'empty')

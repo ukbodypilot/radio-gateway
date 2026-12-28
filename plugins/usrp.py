@@ -51,7 +51,7 @@ import numpy as np
 
 from gateway_link import StreamResampler
 
-from audio_util import apply_gain, pcm_level
+from audio_util import apply_gain, decay_level, pcm_level
 
 # Plugin contract capability flags
 try:
@@ -459,7 +459,7 @@ class UsrpPlugin:
                 if self.rx_keyed and (time.monotonic() - self._last_rx_mono) > 0.5:
                     self.rx_keyed = False
                     self._end_rx()      # the unkey packet was lost
-                self.audio_level = max(0, int(self.audio_level * 0.7))
+                self.audio_level = decay_level(self.audio_level, 0.7)
                 continue
             except OSError:
                 break
@@ -657,7 +657,7 @@ class UsrpPlugin:
                 # panel/shell TX bar freezes at the last level. Mirrors the RX
                 # decay in get_audio.
                 if self.tx_audio_level:
-                    self.tx_audio_level = max(0, int(self.tx_audio_level * 0.8))
+                    self.tx_audio_level = decay_level(self.tx_audio_level, 0.8)
 
             next_t += USRP_FRAME_MS
             sleep = next_t - time.monotonic()

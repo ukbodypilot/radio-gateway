@@ -447,6 +447,14 @@ def update_level(current, new_level, attack=1.0, decay=0.5):
     return int(current * (1 - decay) + new_level * decay)
 
 
+def decay_level(level, factor=0.7):
+    """One step of meter fall-off when no new audio arrived: level * factor,
+    as a non-negative int. The canonical decay; don't hand-roll
+    `max(0, int(x * 0.7))` (it had been copied to some 25 places, with
+    factors drifting between 0.5 and 0.9)."""
+    return max(0, int(level * factor))
+
+
 def pcm_level(pcm_bytes, current=0, gain=1.0):
     """One-call convenience: pcm → rms → level → smoothed.
 
@@ -497,12 +505,15 @@ def apply_gain(audio, gain):
     instead of flat-topping. Small-signal region stays near-linear so quiet
     passages are still boosted; only the loudest samples round off.
 
-    Accepts `bytes` (int16 little-endian PCM) or a numpy int16 array; returns
-    the same type. No-op when gain == 1.0 (caller shouldn't need to check).
+    Accepts `bytes` (int16 little-endian PCM) or a numpy array (int16, or a
+    float array already in int16 scale); returns bytes for bytes, an int16
+    array otherwise. No-op for bytes/int16 when gain == 1.0 (callers needn't
+    check). Sources and sinks both boost through here, so a source pushed past
+    100% rounds off the same way a sink does (sources used to hard-clip).
     """
-    if gain == 1.0:
-        return audio
     _from_bytes = isinstance(audio, (bytes, bytearray, memoryview))
+    if gain == 1.0 and (_from_bytes or audio.dtype == np.int16):
+        return audio
     arr_f32 = (np.frombuffer(audio, dtype=np.int16).astype(np.float32)
                if _from_bytes else audio.astype(np.float32))
     if gain > 1.0:

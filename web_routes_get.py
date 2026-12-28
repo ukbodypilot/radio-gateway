@@ -4,6 +4,7 @@ from log_util import log_exc
 import json as json_mod
 import os
 import time
+from audio_util import decay_level
 from web.reply import send_json
 # Moved out, imported here so the 'g:' routes in web/handler.py still find them.
 from web_routes_proxy import (handle_prometheus_proxy, handle_grafana_proxy,  # noqa: F401
@@ -876,7 +877,7 @@ def handle_routing_levels(handler, parent):
             _ep_id = getattr(_ls, 'source_id', None)
             _sink_id = getattr(_ls, 'sink_id', None)
             if _ep_id:
-                _ls.audio_level = max(0, int(getattr(_ls, 'audio_level', 0) * 0.8))
+                _ls.audio_level = decay_level(getattr(_ls, 'audio_level', 0), 0.8)
                 data[_ep_id] = _ls.audio_level
             if _sink_id:
                 data[_sink_id] = gw._link_tx_levels.get(_ln, 0)
@@ -896,20 +897,20 @@ def handle_routing_levels(handler, parent):
         for _sinks in _all_sinks.values():
             _all_connected.update(_sinks)
         # Decay all sink/source levels on each poll (200ms interval)
-        gw.speaker_audio_level = max(0, int(gw.speaker_audio_level * 0.8))
-        gw.stream_audio_level = max(0, int(gw.stream_audio_level * 0.8))
-        gw.stream_audio_l_level = max(0, int(gw.stream_audio_l_level * 0.8))
-        gw.stream_audio_r_level = max(0, int(gw.stream_audio_r_level * 0.8))
-        gw.mumble_tx_level = max(0, int(gw.mumble_tx_level * 0.8))
+        gw.speaker_audio_level = decay_level(gw.speaker_audio_level, 0.8)
+        gw.stream_audio_level = decay_level(gw.stream_audio_level, 0.8)
+        gw.stream_audio_l_level = decay_level(gw.stream_audio_l_level, 0.8)
+        gw.stream_audio_r_level = decay_level(gw.stream_audio_r_level, 0.8)
+        gw.mumble_tx_level = decay_level(gw.mumble_tx_level, 0.8)
         if gw.mumble_source:
-            gw.mumble_source.audio_level = max(0, int(gw.mumble_source.audio_level * 0.8))
+            gw.mumble_source.audio_level = decay_level(gw.mumble_source.audio_level, 0.8)
         # Decay link endpoint TX levels
         for _ln, _ls in list(gw.link_endpoints.items()):
-            _ls.tx_audio_level = max(0, int(getattr(_ls, 'tx_audio_level', 0) * 0.8))
+            _ls.tx_audio_level = decay_level(getattr(_ls, 'tx_audio_level', 0), 0.8)
             if _ln in gw._link_tx_levels:
                 gw._link_tx_levels[_ln] = max(0, int(gw._link_tx_levels[_ln] * 0.8))
         if gw.th9800_plugin:
-            gw.th9800_plugin.tx_audio_level = max(0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
+            gw.th9800_plugin.tx_audio_level = decay_level(getattr(gw.th9800_plugin, 'tx_audio_level', 0), 0.8)
         # Report sink levels — 0 when disconnected so bars clear
         data['speaker'] = gw.speaker_audio_level if 'speaker' in _all_connected else 0
         data['broadcastify'] = gw.stream_audio_level if 'broadcastify' in _all_connected else 0
@@ -920,8 +921,8 @@ def handle_routing_levels(handler, parent):
         data['broadcastify_r'] = gw.stream_audio_r_level if 'broadcastify_r' in _all_connected else 0
         data['mumble'] = gw.mumble_tx_level if 'mumble' in _all_connected else 0
         data['transcription'] = gw.transcription_audio_level if 'transcription' in _all_connected else 0
-        gw.transcription_audio_level = max(0, int(gw.transcription_audio_level * 0.8))
-        gw.remote_audio_tx_level = max(0, int(gw.remote_audio_tx_level * 0.8))
+        gw.transcription_audio_level = decay_level(gw.transcription_audio_level, 0.8)
+        gw.remote_audio_tx_level = decay_level(gw.remote_audio_tx_level, 0.8)
         data['remote_audio_tx'] = gw.remote_audio_tx_level if 'remote_audio_tx' in _all_connected else 0
         # Bus output levels
         _bm = gw.bus_manager

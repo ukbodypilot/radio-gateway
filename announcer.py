@@ -14,7 +14,6 @@ not re-render text that has not changed.
 from log_util import log_exc
 import json
 import os
-import tempfile
 import threading
 
 _PATH = os.path.expanduser('~/.config/radio-gateway/announcer.json')
@@ -94,39 +93,18 @@ def synthesize(gw, text, voice=''):
     text = (text or '').strip()
     if not text:
         return None, 'no message text'
-    engine = gw.tts_engine
-    backend = gw._tts_backend
+    from text_commands import render_tts_file, tts_snapshot
+    backend, engine = tts_snapshot(gw)
     if not engine:
         return None, 'TTS not available'
     ps = gw.playback_source
     if ps is None:
         return None, 'playback source not available'
 
-    suffix = '.wav' if backend == 'kokoro' else '.mp3'
-    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False, prefix='announcer_')
-    tmp.close()
-    path = tmp.name
+    path, err = render_tts_file(gw, text, voice or None, backend, engine, prefix='announcer_')
+    if path is None:
+        return None, err
     try:
-        if backend == 'kokoro':
-            import soundfile as sf
-            vid = str(voice or gw.config.KOKORO_DEFAULT_VOICE)
-            lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es',
-                        'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
-            samples, rate = engine.create(
-                text, voice=vid, speed=1.0,
-                lang=lang_map.get(vid[0], 'en-us') if vid else 'en-us')
-            sf.write(path, samples, rate)
-        elif backend == 'edge':
-            import asyncio
-            from text_commands import _resolve_voice_index
-            n = _resolve_voice_index(gw, voice or None, gw.EDGE_TTS_VOICES)
-            asyncio.run(engine.Communicate(text, gw.EDGE_TTS_VOICES[n][0]).save(path))
-        else:
-            from text_commands import _resolve_voice_index
-            n = _resolve_voice_index(gw, voice or None, gw.TTS_VOICES)
-            lang, tld, _ = gw.TTS_VOICES[n]
-            engine(text, lang=lang, tld=tld, slow=False).save(path)
-
         pcm = ps._decode_file(path, target_rms_db=gw.config.TTS_TARGET_RMS_DB)
         if not pcm:
             return None, 'could not decode the synthesised audio'

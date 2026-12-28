@@ -8,7 +8,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
-    pcm_level,
+    apply_gain, pcm_level,
 )
 
 from sources.base import AudioSource, bgm_files, bgm_path
@@ -245,7 +245,7 @@ class BGMSource(AudioSource):
                     # Per-sample ramp across the chunk — a single step per
                     # chunk is audible as zipper noise on sustained music.
                     arr = arr * np.linspace(g0, g1, num=frames, dtype=np.float32)
-                out = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+                out = apply_gain(arr, self.volume).tobytes()
             self.audio_level = pcm_level(out, self.audio_level)
         if self._auto_stopped:
             self._auto_stopped = False
@@ -343,7 +343,7 @@ class AnnouncerSource(AudioSource):
                 out = out.ljust(want, b'\x00')
             if self.volume != 1.0:
                 arr = np.frombuffer(out, dtype=np.int16).astype(np.float32)
-                out = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+                out = apply_gain(arr, self.volume).tobytes()
             self.audio_level = pcm_level(out, self.audio_level)
         return out, True
 

@@ -10,6 +10,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
+    decay_level,
     pcm_rms, pcm_level, apply_gain,
 )
 
@@ -1021,7 +1022,7 @@ class FilePlaybackSource(AudioSource):
         
         # No file playing
         if not self.file_data:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         # Calculate chunk size in bytes (16-bit = 2 bytes per sample)
@@ -1450,7 +1451,7 @@ class LoopPlaybackSource(AudioSource):
         # Volume
         if self.volume != 1.0:
             arr = np.frombuffer(data, dtype=np.int16).astype(np.float32)
-            data = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+            data = apply_gain(arr, self.volume).tobytes()
 
         # Periodic diagnostic dump
         if _now - self._diag_time >= self._DIAG_INTERVAL:
