@@ -1,10 +1,4 @@
 // Script for denoise.html (moved out of the page, 2026-12).
-function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
-function toast(msg, level){
-  var c=document.getElementById('toast-container'); if(!c) return;
-  var d=document.createElement('div'); d.className='toast '+(level||'info'); d.textContent=msg;
-  c.appendChild(d); setTimeout(function(){ d.remove(); }, 3500);
-}
 function cmd(body){
   return postJson('/routing/cmd', body).then(function(d){
     if(!d || !d.ok) toast((d && d.error) || 'Command failed', 'error');

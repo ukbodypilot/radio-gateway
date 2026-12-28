@@ -44,7 +44,6 @@ function applyStatus(d) {
   if (d.last_run_ts) last.textContent = (d.last_run_type || '') + ' · ' + d.last_run_ts;
 }
 
-function _esc(s) { return esc(s); }   // common.js; this one missed quotes, and is used in title=""
 
 function _renderFindings(f) {
   // Older reports use a flat list of strings; newer ones nest a dict.
@@ -52,15 +51,15 @@ function _renderFindings(f) {
   if (f == null) return '';
   if (Array.isArray(f)) {
     if (!f.length) return '';
-    return '<ul>' + f.map(function(x){ return '<li>' + _esc(x) + '</li>'; }).join('') + '</ul>';
+    return '<ul>' + f.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
   }
   if (typeof f === 'object') {
     var s;
     try { s = JSON.stringify(f, null, 2); }
     catch (e) { s = String(f); }
-    return '<pre style="font-size:var(--f-xs);color:var(--t-text-dim);white-space:pre-wrap;margin:0;">' + _esc(s) + '</pre>';
+    return '<pre style="font-size:var(--f-xs);color:var(--t-text-dim);white-space:pre-wrap;margin:0;">' + esc(s) + '</pre>';
   }
-  return '<div>' + _esc(f) + '</div>';
+  return '<div>' + esc(f) + '</div>';
 }
 
 function loadReports() {
@@ -75,13 +74,13 @@ function loadReports() {
       var cls = sev === 'elevated' ? 'err' : sev === 'warning' ? 'warn' : 'ok';
       var findingsHtml = '';
       try { findingsHtml = _renderFindings(r.findings); }
-      catch (e) { findingsHtml = '<div class="err">Render error: ' + _esc(e.message) + '</div>'; }
+      catch (e) { findingsHtml = '<div class="err">Render error: ' + esc(e.message) + '</div>'; }
       html += '<div class="rpt-entry" id="rpt-' + i + '">'
             + '<div class="rpt-header" role="button" tabindex="0" onclick="toggleRpt(this)">'
             + '<span class="dot ' + cls + '">&#x25cf;</span>'
-            + '<span class="rpt-task">' + _esc(r.task || '') + '</span>'
-            + '<span class="rpt-ts" title="' + _esc(r.ts || '') + '">' + _esc(_fmtTs(r.ts)) + '</span>'
-            + '<span class="' + cls + '" style="font-size:var(--f-xs)">' + _esc(r.summary || '') + '</span>'
+            + '<span class="rpt-task">' + esc(r.task || '') + '</span>'
+            + '<span class="rpt-ts" title="' + esc(r.ts || '') + '">' + esc(_fmtTs(r.ts)) + '</span>'
+            + '<span class="' + cls + '" style="font-size:var(--f-xs)">' + esc(r.summary || '') + '</span>'
             + '</div>'
             + (findingsHtml ? '<div class="rpt-body">' + findingsHtml + '</div>' : '')
             + '</div>';
@@ -90,7 +89,7 @@ function loadReports() {
   }).catch(function(e){
     console.error('loadReports failed:', e);
     var box = document.getElementById('report-box');
-    if (box) box.innerHTML = '<span class="err">Failed to load reports: ' + _esc(e.message || e) + '</span>';
+    if (box) box.innerHTML = '<span class="err">Failed to load reports: ' + esc(e.message || e) + '</span>';
   });
 }
 

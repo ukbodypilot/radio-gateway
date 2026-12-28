@@ -1,17 +1,17 @@
 // Script for gps.html (moved out of the page, 2026-12).
-var _map = L.map('gps-map').setView([33.7455, -117.8677], 14);
+var _map = L.map('gps-map').setView(MAP_START, 14);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap', maxZoom: 19
 }).addTo(_map);
 
-var ACCENT = getComputedStyle(document.documentElement).getPropertyValue('--t-accent').trim() || '#4fd6e6';
-var OK     = getComputedStyle(document.documentElement).getPropertyValue('--t-ok').trim()     || '#5dc47a';
-var WARN   = getComputedStyle(document.documentElement).getPropertyValue('--t-warn').trim()   || '#e89d3c';
-var ERR    = getComputedStyle(document.documentElement).getPropertyValue('--t-err').trim()    || '#e04848';
+var ACCENT = themeColor('--t-accent', '#4fd6e6');
+var OK     = themeColor('--t-ok', '#5dc47a');
+var WARN   = themeColor('--t-warn', '#e89d3c');
+var ERR    = themeColor('--t-err', '#e04848');
 
 var _dotIcon = L.divIcon({className: '', html: '<div class="gps-dot"></div>', iconSize: [14, 14], iconAnchor: [7, 7]});
-var _marker = L.marker([33.7455, -117.8677], {icon: _dotIcon, zIndexOffset: 1000}).addTo(_map);
-var _dopRing = L.circle([33.7455, -117.8677], {radius: 10, color: ACCENT, fillColor: ACCENT, fillOpacity: 0.08, weight: 1.5, dashArray: '6,4'}).addTo(_map);
+var _marker = L.marker(MAP_START, {icon: _dotIcon, zIndexOffset: 1000}).addTo(_map);
+var _dopRing = L.circle(MAP_START, {radius: 10, color: ACCENT, fillColor: ACCENT, fillOpacity: 0.08, weight: 1.5, dashArray: '6,4'}).addTo(_map);
 var _trail = L.polyline([], {color: OK, weight: 2, opacity: 0.6}).addTo(_map);
 var _trailPoints = [];
 var _lastLat = 0, _lastLon = 0;

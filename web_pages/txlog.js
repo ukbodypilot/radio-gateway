@@ -23,7 +23,7 @@ function chQuery() {
 }
 function chAttrs(r) {
   var k = chKey(r);
-  return ' data-ch="' + _escA(k) + '" style="--ch:' + chColor(k) + '"';
+  return ' data-ch="' + esc(k) + '" style="--ch:' + chColor(k) + '"';
 }
 function chLoad() {
   fetch('/transcription/channels?days=' + ACT_DAYS)
@@ -46,9 +46,9 @@ function chRender() {
           '<button class="chan' + (_chSel.length ? '' : ' on') + '" data-k="">All</button>';
   _chans.forEach(function(c) {
     var k = chKey(c);
-    h += '<button class="chan' + (_chSel.indexOf(k) >= 0 ? ' on' : '') + '" data-k="' + _escA(k) +
-         '" style="--ch:' + chColor(k) + '" title="' + _escA(c.n + ' transmissions, last ' + _fmtFullTime(c.last)) + '">' +
-         '<span class="dot"></span>' + _esc(chLabel(c)) + '<span class="n">' + c.n + '</span></button>';
+    h += '<button class="chan' + (_chSel.indexOf(k) >= 0 ? ' on' : '') + '" data-k="' + esc(k) +
+         '" style="--ch:' + chColor(k) + '" title="' + esc(c.n + ' transmissions, last ' + _fmtFullTime(c.last)) + '">' +
+         '<span class="dot"></span>' + esc(chLabel(c)) + '<span class="n">' + c.n + '</span></button>';
   });
   h += '<span class="chan-hint">click = only that channel · shift-click = add/remove</span>';
   bar.innerHTML = h;
@@ -76,12 +76,6 @@ var _offset   = 0;
 var _limit    = 100;
 var _newestTs = 0;   // ts of most recent row seen; used to skip no-op reloads
 
-function _esc(s) {
-  var d = document.createElement('div');
-  d.textContent = String(s == null ? '' : s);
-  return d.innerHTML;
-}
-function _escA(s) { return _esc(s).replace(/"/g, '&quot;'); }   // inside an attribute
 
 // Who spoke, most certain first: the voice's name (named by you or by its
 // callsign evidence), else the callsign said in this over (not yet confirmed
@@ -95,12 +89,12 @@ function callCell(sp) {
   var link = sp.profile_id ? ' href="/speakers#voice-' + sp.profile_id + '"' : '';
   if (sp.callsign || sp.name) {
     var by = (sp.label_source || '').indexOf('human') === 0 ? 'named by you' : 'named from its callsign evidence';
-    return '<a class="call-named"' + link + ' title="' + _escA((sp.name ? sp.name + ' · ' : '') + 'voice #' + sp.profile_id + ', ' + by) + '">' +
-           _esc(sp.callsign || sp.name) + '</a>';
+    return '<a class="call-named"' + link + ' title="' + esc((sp.name ? sp.name + ' · ' : '') + 'voice #' + sp.profile_id + ', ' + by) + '">' +
+           esc(sp.callsign || sp.name) + '</a>';
   }
   if (sp.said) {
-    return '<a class="call-said"' + link + ' title="' + _escA('said in this over; not confirmed for the voice yet' +
-           (sp.profile_id ? ' (voice #' + sp.profile_id + ')' : '')) + '">' + _esc(sp.said) + '?</a>';
+    return '<a class="call-said"' + link + ' title="' + esc('said in this over; not confirmed for the voice yet' +
+           (sp.profile_id ? ' (voice #' + sp.profile_id + ')' : '')) + '">' + esc(sp.said) + '?</a>';
   }
   return '<a class="call-voice"' + link + ' title="unnamed voice">voice #' + sp.profile_id + '</a>';
 }
@@ -216,12 +210,12 @@ function loadPage(offset) {
       } else {
         tbody.innerHTML = rows.map(function(r) {
           return '<tr' + chAttrs(r) + '>' +
-            '<td class="col-time">' + _esc(_fmtTime(r.ts)) + '</td>' +
+            '<td class="col-time">' + esc(_fmtTime(r.ts)) + '</td>' +
             '<td class="col-call">' + callCell(r.speaker) + '</td>' +
-            '<td class="col-src">'  + _esc(r.source || '—') + '</td>' +
-            '<td class="col-freq">' + _esc(r.freq   || '—') + '</td>' +
-            '<td class="col-dur">'  + (r.duration ? _esc(r.duration.toFixed(1)) + 's' : '—') + '</td>' +
-            '<td class="col-text">' + _esc(r.text)  + '</td>' +
+            '<td class="col-src">'  + esc(r.source || '—') + '</td>' +
+            '<td class="col-freq">' + esc(r.freq   || '—') + '</td>' +
+            '<td class="col-dur">'  + (r.duration ? esc(r.duration.toFixed(1)) + 's' : '—') + '</td>' +
+            '<td class="col-text">' + esc(r.text)  + '</td>' +
             '</tr>';
         }).join('');
       }

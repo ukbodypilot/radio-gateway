@@ -90,7 +90,7 @@ createPoller('/sysinfo',2000,function(s){
   if(s.cpu_iowait_pct!==undefined&&s.cpu_iowait_pct>5) h+=stItem('Waiting on disk', stVal(s.cpu_iowait_pct+'%', s.cpu_iowait_pct>15?'red':'yellow'));
   if(s.swap_total_mb>0){var swPct=Math.round(100*s.swap_used_mb/s.swap_total_mb);h+=stItem('Swap', sysBar(swPct));}
   h+=stItem('Disk', sysBar(s.disk_pct));
-  h+=stItem('Disk read / write', stVal(fmtBytes(s.disk_read_bps),'white st-fixed')+' <span class="dim">/</span> '+stVal(fmtBytes(s.disk_write_bps),'white st-fixed'));
+  h+=stItem('Disk read / write', stVal(fmtRate(s.disk_read_bps),'white st-fixed')+' <span class="dim">/</span> '+stVal(fmtRate(s.disk_write_bps),'white st-fixed'));
   if(s.temps&&s.temps.length){for(var i=0;i<s.temps.length;i++){var t=s.temps[i];if(!/acpitz/i.test(t.label))continue;var tc=t.temp>80?'red':t.temp>60?'yellow':'white';h+=stItem('Board temp', stVal(t.temp+'&deg;C',tc));break;}}
   if(s.uptime)h+=stItem('Up for', stVal(s.uptime,'white'));
   if(s.ips&&s.ips.length){for(var i=0;i<s.ips.length;i++){var ifaceLabel=s.ips[i].iface==='tailscale0'?'Tailscale':'LAN ('+s.ips[i].iface+')';h+=stItem(ifaceLabel, stVal(s.ips[i].addr,'white'));}
@@ -106,7 +106,7 @@ createPoller('/sysinfo',2000,function(s){
 // Each tile shows the last hour. History comes from Prometheus where the
 // gateway records the metric; where it does not (yet), the tile draws what
 // this page has seen since it was opened and says so in its tooltip.
-function _kb(v){ return fmtBytes(v); }
+function _kb(v){ return fmtRate(v); }
 var TRENDS = [
   {id:'temp', name:'CPU temp',  q:'rg_cpu_temp_c',
    live:function(s){var t=s.temps||[];for(var i=0;i<t.length;i++)if(/core/i.test(t[i].label))return t[i].temp;return NaN;},

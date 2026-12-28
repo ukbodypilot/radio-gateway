@@ -34,6 +34,18 @@ function loadTheme() {
 loadTheme();
 
 
+// A colour from common.css (e.g. themeColor('--t-accent')), for code that
+// needs the value itself: map markers, canvas drawing. The fallback is only
+// for a page that loaded without common.css.
+function themeColor(name, fallback) {
+  var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback || '';
+}
+
+// Where the maps (GPS, Repeaters) open before the first GPS fix arrives.
+var MAP_START = [33.7455, -117.8677];
+
+
 // ── Escaping ───────────────────────────────────────────────────────────────
 // Escape any text that did not come from this file before it goes into
 // innerHTML or an attribute: APRS packets, transcripts, endpoint and speaker
@@ -339,10 +351,19 @@ function fmtDuration(s) {
   return m + ':' + (sec < 10 ? '0' : '') + sec;
 }
 
+// A transfer rate in bytes per second ("1.2 MB/s").
+function fmtRate(bps) {
+  if (bps >= 1048576) return (bps / 1048576).toFixed(1) + ' MB/s';
+  if (bps >= 1024) return (bps / 1024).toFixed(1) + ' KB/s';
+  return bps + ' B/s';
+}
+
+// A size in bytes ("3.4 GB").
 function fmtBytes(b) {
-  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB/s';
-  if (b >= 1024) return (b / 1024).toFixed(1) + ' KB/s';
-  return b + ' B/s';
+  if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
 }
 
 

@@ -1,16 +1,15 @@
 // Script for repeaters.html (moved out of the page, 2026-12).
-var _map = L.map('rpt-map').setView([33.7455, -117.8677], 11);
+var _map = L.map('rpt-map').setView(MAP_START, 11);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap', maxZoom: 19
 }).addTo(_map);
 
-var _css = getComputedStyle(document.documentElement);
-var _cAccent = _css.getPropertyValue('--t-accent').trim() || '#4fd6e6';
-var _cOk     = _css.getPropertyValue('--t-ok').trim()     || '#5dc47a';
-var _cErr    = _css.getPropertyValue('--t-err').trim()    || '#e04848';
-var _cWarn   = _css.getPropertyValue('--t-warn').trim()   || '#e89d3c';
+var _cAccent = themeColor('--t-accent', '#4fd6e6');
+var _cOk     = themeColor('--t-ok', '#5dc47a');
+var _cErr    = themeColor('--t-err', '#e04848');
+var _cWarn   = themeColor('--t-warn', '#e89d3c');
 
-var _gpsMarker = L.circleMarker([33.7455, -117.8677], {radius:8, color:_cAccent, fillColor:_cAccent, fillOpacity:0.8, weight:2}).addTo(_map);
+var _gpsMarker = L.circleMarker(MAP_START, {radius:8, color:_cAccent, fillColor:_cAccent, fillOpacity:0.8, weight:2}).addTo(_map);
 var _markers = L.layerGroup().addTo(_map);
 var _repeaters = [];
 var _sdr1 = null;  // {idx, freq, callsign}

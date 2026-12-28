@@ -157,7 +157,7 @@ function renderChannelList(channels) {
          +    '<input type="number" min="-60" max="0" value="' + (ch.squelch_threshold !== undefined ? ch.squelch_threshold : (ch.squelch !== undefined ? ch.squelch : -26)) + '" class="si ch-sq">'
          +    '<span class="ch-tag">dBFS</span>'
          +  '</label>';
-    html += '<input type="text" value="' + _escAttr(ch.label || '') + '" class="si ch-label" placeholder="Label" title="Channel label">';
+    html += '<input type="text" value="' + esc(ch.label || '') + '" class="si ch-label" placeholder="Label" title="Channel label">';
     var nf = _chFilterChangedCount(ch);
     html += '<button class="rb rb-sm ch-filt-btn' + (nf ? ' changed' : '') + '" onclick="toggleChFilters(' + i + ')" title="Per-channel audio filters">Filters' + (nf ? ' (' + nf + ')' : '') + '</button>';
     html += '<button class="rb rb-sm rb-danger" onclick="removeChannel(' + i + ')" title="Remove this channel">Remove</button>';
@@ -174,11 +174,6 @@ function renderChannelList(channels) {
 var CH_FILTER_DEFAULTS = {ampfactor: 1.0, highpass: 100, lowpass: 2500,
                           channel_bw: 0, continuous: true};
 var _chFiltersOpen = new Set();
-
-function _escAttr(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-                  .replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 function _chVal(ch, key) {
   return (ch[key] !== undefined && ch[key] !== null) ? ch[key] : CH_FILTER_DEFAULTS[key];

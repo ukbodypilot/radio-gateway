@@ -4,9 +4,6 @@ var _mix = localStorage.getItem('rg.desk.mix') === '1';
 var FILTERS = {hpf: 'High-pass', lpf: 'Low-pass', dfn: 'Denoise', agc: 'Auto level', comp: 'Compressor'};
 var PRESETS = ['Raw', 'Light', 'Clean'];
 function $(id) { return document.getElementById(id); }
-function esc(t) {
-  return String(t === null || t === undefined ? '' : t).replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
-}
 
 // ── server ───────────────────────────────────────────────────────────────
 function load() {
