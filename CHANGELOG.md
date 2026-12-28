@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **AllStar panel in web_pages**: the `/usrp` and `/usrp2` control panel moved from a 380-line Python string in
+  `plugins/usrp.py` to `web_pages/usrp.html`. It renders byte-for-byte the same, and editing it no longer means
+  doubling every backslash (the cause of the 2026-08-03 dead-panel bug). The node number and label are now
+  HTML-escaped when filled in.
 - **Page scripts in files**: the shell, routing, SDR and IC-7100 pages' scripts (4,100 lines between them) moved out
   of the HTML into `web_pages/shell.js`, `routing.js`, `sdr.js` and `ic7100.js`, unchanged. Editors and linters now
   see them as JavaScript, and the browser revalidates them like the other page files. A page whose `/pages/` script is

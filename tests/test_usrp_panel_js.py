@@ -1,14 +1,12 @@
 """The USRP panel must emit JavaScript that actually parses.
 
-_PANEL_HTML is a NON-RAW Python triple-quoted string, so every backslash in it
-is a Python escape first and a JavaScript one second. On 2026-08-03 an inline
-`onclick="pick(\'...\')"` became `onclick="pick(''...'')"` by the time it
-reached the browser — a SyntaxError that killed the entire panel script, so no
-button on either AllStar page did anything and nothing was logged server-side.
-
-So: render through the REAL code path (_render_panel, including the usrp2
-rewrites) and parse the result. Extracting the template by hand and tidying up
-the backslashes is what hid the bug the first time.
+The panel used to be a NON-RAW Python triple-quoted string, so every
+backslash in it was a Python escape first and a JavaScript one second. On
+2026-08-03 an inline `onclick="pick(\\'...\\')"` became `onclick="pick(''...'')"`
+by the time it reached the browser — a SyntaxError that killed the entire
+panel script. It is now web_pages/usrp.html, read as-is, but the test still
+renders through the REAL code path (_render_panel, including the usrp2
+rewrites) and parses the result.
 """
 import os
 import re
@@ -25,9 +23,6 @@ import usrp   # noqa: E402
 import usrp2  # noqa: E402
 
 FAIL = []
-
-
-
 
 
 def check(name, cond, detail=''):
