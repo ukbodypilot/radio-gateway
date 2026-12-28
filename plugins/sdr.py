@@ -490,6 +490,18 @@ class _TunerCapture:
     def active(self):
         return self._reader_running and self._parec_proc is not None
 
+    def parec_died(self):
+        """The capture is meant to be running but its parec has exited.
+        (The reader thread ends with it, but `active` stays true, so nothing
+        else notices: the bus only starts a tuner that isn't active.)"""
+        proc = self._parec_proc
+        return bool(self._reader_running and proc is not None and proc.poll() is not None)
+
+    def restart_parec(self):
+        """Stop what is left of this capture and start parec again."""
+        self.cleanup()
+        return self.setup()
+
 
 # ---------------------------------------------------------------------------
 # SDRPlugin — the main plugin class
@@ -615,6 +627,16 @@ class SDRPlugin:
         self._airband_pid = 0
         self._daily_restart_last = None      # 'YYYY-mm-dd HH:MM:SS ok|error...'
         self._daily_restart_deferred_s = 0
+
+        # Watchdog (_watchdog_check): restarts rtl_airband or a tuner's parec
+        # when one dies while running. {component: {'attempts', 'next_at',
+        # 'healthy_since', 'gave_up'}}; components 'airband', 'SDR1', 'SDR2'.
+        self._wd = {}
+        self._wd_last = []                   # recent watchdog actions, for status
+        self._airband_stopped = False        # 'stop' command: leave it stopped
+        self._airband_seen_full = False      # saw every expected process since last start
+        self._last_restart_end = 0.0         # monotonic; any restart, deliberate or not
+        self._wd_stop = threading.Event()
 
         # Tuner captures
         self._gateway = None  # set in setup(); used only by the PCM tap
@@ -829,6 +851,9 @@ class SDRPlugin:
             threading.Thread(target=self._daily_restart_loop, daemon=True,
                              name="SDR-DailyRestart").start()
 
+        self._last_restart_end = time.monotonic()      # start-up counts as a restart
+        threading.Thread(target=self._watchdog_loop, daemon=True, name="SDR-Watchdog").start()
+
         return success
 
     def _guard_sdr_links(self):
@@ -889,6 +914,7 @@ class SDRPlugin:
 
     def teardown(self):
         """Stop rtl_airband and clean up audio captures."""
+        self._wd_stop.set()
         if self._tuner1:
             self._tuner1.cleanup()
         if self._tuner2:
@@ -968,15 +994,35 @@ class SDRPlugin:
         else:
             return {"ok": False, "error": "invalid command"}
 
+        # Everything that kills or restarts rtl_airband runs under
+        # _restart_lock, so the watchdog never mistakes a deliberate restart
+        # for a crash (it skips its check while the lock is held).
+        if action in self._RESTARTING_CMDS:
+            with self._restart_lock:
+                if action != 'stop':
+                    self._airband_stopped = False   # anything that starts it again
+                try:
+                    return self._execute(action, cmd)
+                finally:
+                    self._last_restart_end = time.monotonic()
+                    self._airband_seen_full = False
+        return self._execute(action, cmd)
+
+    _RESTARTING_CMDS = frozenset({'tune', 'tune2', 'restart', 'stop', 'set_mode', 'single_tune',
+                                  'single_add_channel', 'single_remove_channel',
+                                  'single_update_channel'})
+
+    def _execute(self, action, cmd):
         # Dual-mode commands
         if action == 'tune':
             return self._apply_settings(**{k: v for k, v in cmd.items() if k != 'cmd'})
         elif action == 'tune2':
             return self._apply_settings_sdr2(**{k: v for k, v in cmd.items() if k != 'cmd'})
         elif action == 'restart':
-            with self._restart_lock:
-                return self._restart_now()
+            self._airband_stopped = False
+            return self._restart_now()
         elif action == 'stop':
+            self._airband_stopped = True
             self._stop_rtl_airband()
             return {"ok": True}
         elif action == 'mute':
@@ -1043,6 +1089,9 @@ class SDRPlugin:
                     print(f"  [SDR] Scheduled daily restart (deferred {waited}s for signal)")
                     res = self._restart_now()
                 finally:
+                    self._last_restart_end = time.monotonic()
+                    self._airband_seen_full = False
+                    self._airband_stopped = False
                     self._restart_lock.release()
                 self._daily_restart_count += 1
                 stamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1051,6 +1100,142 @@ class SDRPlugin:
                 print(f"  [SDR] Daily restart: {self._daily_restart_last}")
             except Exception:
                 log_exc()
+
+    # ── Watchdog: restart what died ──────────────────────────────
+    # Nothing restarted rtl_airband or a tuner's parec if one died while the
+    # gateway ran: the start-up retry gives up after six tries, and the bus
+    # only starts a tuner capture that isn't "active" (a dead parec still is).
+    WATCHDOG_INTERVAL_S = 10
+    WATCHDOG_GRACE_S = 30          # after any restart (processes come up over ~15 s)
+    WATCHDOG_BACKOFF_S = (10, 30, 60, 120, 300)
+    WATCHDOG_MAX_ATTEMPTS = 5      # then give up and say so; a healthy spell resets
+    WATCHDOG_RESET_AFTER_S = 600   # this long healthy clears the attempt count
+
+    def _watchdog_loop(self):
+        while not self._wd_stop.wait(self.WATCHDOG_INTERVAL_S):
+            try:
+                self._watchdog_check(time.monotonic())
+            except Exception:
+                log_exc()
+
+    @staticmethod
+    def _airband_count():
+        """Live (non-zombie) rtl_airband processes, from /proc."""
+        n = 0
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f'/proc/{pid}/stat') as f:
+                    comm, rest = f.read().split('(', 1)[1].rsplit(')', 1)
+            except (OSError, IndexError):
+                continue
+            if comm == 'rtl_airband' and rest.split()[0] != 'Z':
+                n += 1
+        return n
+
+    def _airband_expected(self):
+        if self._sdr_mode == 'single':
+            return 1
+        return 2 if os.path.exists(self.CONFIG_PATH_SDR2) else 1
+
+    def _wd_note(self, msg):
+        import datetime
+        line = f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        print(f"  [SDR Watchdog] {msg}")
+        self._wd_last = (self._wd_last + [line])[-10:]
+
+    def _wd_due(self, comp, now):
+        """Record a failure of comp; True when a restart attempt may run now."""
+        st = self._wd.setdefault(comp, {'attempts': 0, 'next_at': 0.0,
+                                        'healthy_since': None, 'gave_up': False})
+        st['healthy_since'] = None
+        if st['gave_up']:
+            return False
+        if st['attempts'] >= self.WATCHDOG_MAX_ATTEMPTS:
+            st['gave_up'] = True
+            self._wd_note(f"{comp}: still down after {st['attempts']} restarts; giving up "
+                          f"(a restart from the SDR page or the daily restart tries again)")
+            return False
+        return now >= st['next_at']
+
+    def _wd_attempted(self, comp, now, ok):
+        st = self._wd[comp]
+        st['attempts'] += 1
+        wait = self.WATCHDOG_BACKOFF_S[min(st['attempts'], len(self.WATCHDOG_BACKOFF_S)) - 1]
+        st['next_at'] = now + wait
+        self._wd_note(f"{comp}: restart {st['attempts']}/{self.WATCHDOG_MAX_ATTEMPTS} "
+                      f"{'ok' if ok else 'failed'}; next try no sooner than {wait}s")
+
+    def _wd_healthy(self, comp, now):
+        st = self._wd.get(comp)
+        if not st:
+            return
+        if st['healthy_since'] is None:
+            st['healthy_since'] = now
+        elif now - st['healthy_since'] >= self.WATCHDOG_RESET_AFTER_S and st['attempts']:
+            self._wd_note(f"{comp}: healthy for {self.WATCHDOG_RESET_AFTER_S // 60} min; "
+                          f"restart count cleared")
+            self._wd.pop(comp, None)
+
+    def _watchdog_check(self, now):
+        """One pass. Skips while a deliberate restart holds _restart_lock and
+        for WATCHDOG_GRACE_S after any restart."""
+        if not self._restart_lock.acquire(blocking=False):
+            return                      # daily / retune / page restart running
+        try:
+            if now - self._last_restart_end < self.WATCHDOG_GRACE_S:
+                return
+            self._wd_check_airband(now)
+            for tuner in (self._tuner1, self._tuner2):
+                if tuner is None:
+                    continue
+                if tuner.parec_died():
+                    if self._wd_due(tuner.name, now):
+                        rc = tuner._parec_proc.poll() if tuner._parec_proc else None
+                        self._wd_note(f"{tuner.name}: parec exited (code {rc}); restarting only parec")
+                        ok = tuner.restart_parec()
+                        if ok:
+                            tuner._stream_trace = getattr(self._gateway, '_stream_trace', None)
+                        self._wd_attempted(tuner.name, now, ok)
+                else:
+                    self._wd_healthy(tuner.name, now)
+        finally:
+            self._restart_lock.release()
+
+    def _wd_check_airband(self, now):
+        if self._airband_stopped:
+            return
+        have, want = self._airband_count(), self._airband_expected()
+        if have >= want:
+            self._airband_seen_full = True
+            self._wd_healthy('airband', now)
+            return
+        # One of two missing counts only once both were seen running since the
+        # last start: on a box where the SDR2 process never comes up, a full
+        # restart every few minutes would only cut SDR1 off each time.
+        if have and not self._airband_seen_full:
+            return
+        if not self._wd_due('airband', now):
+            return
+        self._wd_note(f"rtl_airband: {have} of {want} processes running; restarting rtl_airband")
+        try:
+            res = self._restart_now()
+        except Exception as e:
+            res = {'ok': False, 'error': str(e)}
+        self._last_restart_end = time.monotonic()
+        self._airband_seen_full = False
+        self._wd_attempted('airband', now, bool(res.get('ok')))
+        if not res.get('ok'):
+            self._wd_note(f"rtl_airband: restart error: {res.get('error')}")
+
+    def watchdog_status(self):
+        return {
+            'components': {k: {'attempts': v['attempts'], 'gave_up': v['gave_up']}
+                           for k, v in self._wd.items()},
+            'recent': list(self._wd_last),
+            'airband_stopped': self._airband_stopped,
+        }
 
     def _set_pcm_tap(self, cmd):
         """Monitor one tuner in the browser PCM stream (SDR1/SDR2 buttons).
@@ -1133,6 +1318,7 @@ class SDRPlugin:
         d['plugin'] = self.name
         d['daily_restart_time'] = self._config.SDR_DAILY_RESTART_TIME if self._config else ''
         d['daily_restart_count'] = self._daily_restart_count
+        d['watchdog'] = self.watchdog_status()
         d['daily_restart_last'] = self._daily_restart_last
         d['daily_restart_deferred_s'] = self._daily_restart_deferred_s
 
