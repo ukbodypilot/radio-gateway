@@ -1281,6 +1281,8 @@ if [ "$DISTRO" = "arch" ]; then
                 sudo install -Dm755 "$_D1090_BUILD/dump1090" /usr/bin/dump1090-fa
                 sudo install -Dm755 "$_D1090_BUILD/view1090" /usr/bin/view1090
                 sudo mkdir -p /usr/share/dump1090-fa
+                # CARTO's maps need an API key now; leave OpenStreetMap and Esri
+                python3 "$SCRIPT_DIR/skyaware_drop_carto.py" "$_D1090_BUILD/public_html" || true
                 sudo cp -r "$_D1090_BUILD/public_html" /usr/share/dump1090-fa/html
                 echo "  ✓ dump1090-fa built and installed"
             else
