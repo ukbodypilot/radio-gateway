@@ -13,6 +13,7 @@ Two responsibilities:
    updates, the gateway records changes back.
 """
 
+from log_util import log_exc
 import json
 import os
 import re
@@ -163,7 +164,7 @@ def migrate_legacy_kv4p_block(config_path=_CONFIG_PATH, instance='vhf'):
                 with open(backup, 'w') as f:
                     f.writelines(lines)
         except OSError:
-            pass
+            log_exc()
         # Atomic replace — this is gateway_config.txt (stream keys,
         # passwords); a crash mid-write must not truncate it.
         tmp = config_path + '.tmp'
@@ -315,7 +316,7 @@ def build_restore_commands(saved):
         try:
             cmds.append({'cmd': 'boost', 'value': float(saved['audio_boost'])})
         except (TypeError, ValueError):
-            pass
+            log_exc()
     return cmds
 
 

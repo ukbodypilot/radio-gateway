@@ -6,6 +6,7 @@ back via inheritance keeps the runtime semantics identical without
 threading attribute references through arguments.
 """
 
+from log_util import log_exc
 import os
 
 from audio_util import pcm_rms, rms_to_level
@@ -19,6 +20,7 @@ class _AudioProcMixin:
                 return 0
             return rms_to_level(pcm_rms(pcm_data))
         except Exception:
+            log_exc()
             return 0
 
     def _sync_radio_processor(self):

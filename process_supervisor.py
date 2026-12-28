@@ -365,11 +365,11 @@ def _open_log(path):
                     try:
                         os.replace(src, dst)
                     except OSError:
-                        pass
+                        log_exc()
             try:
                 os.replace(path, f'{path}.1')
             except OSError:
-                pass
+                log_exc()
     except Exception:
         log_exc()
     return open(path, 'a', buffering=1)

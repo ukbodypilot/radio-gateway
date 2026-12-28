@@ -150,7 +150,7 @@ class _NodeBook:
                         'uses': int(ent.get('uses', 0) or 0),
                     }
         except (OSError, ValueError, AttributeError):
-            pass
+            log_exc()
         self._migrate_recents_locked()
 
     def _migrate_recents_locked(self):
@@ -184,7 +184,7 @@ class _NodeBook:
             from atomic_json import save_json
             save_json(self.path, {'nodes': self._d}, indent=1)
         except (OSError, ImportError):
-            pass
+            log_exc()
 
     def all(self):
         """Entries as a list, most recently used first."""
@@ -625,7 +625,7 @@ class UsrpPlugin:
                               (self.remote_host, self.remote_port))
             self.pkts_tx += 1
         except OSError:
-            pass
+            log_exc()
 
     def _tx_loop(self):
         """Paced 20 ms sender. Emits voice frames while keyed; sends a single
@@ -740,7 +740,7 @@ class UsrpPlugin:
             if isinstance(data, list):
                 return [str(x) for x in data if str(x).isdigit()][:10]
         except (OSError, ValueError):
-            pass
+            log_exc()
         return []
 
     def _save_recent(self):
@@ -750,7 +750,7 @@ class UsrpPlugin:
             from atomic_json import save_json
             save_json(self._recent_path, self._recent, indent=None)
         except OSError:
-            pass
+            log_exc()
 
     def _remember(self, node):
         """Push a node to the front of the recent list (dedup, cap 10, persist)."""
@@ -777,6 +777,7 @@ class UsrpPlugin:
                                       else ILINK_TRANSCEIVE}
             return out
         except (OSError, ValueError, AttributeError, TypeError):
+            log_exc()
             return {}
 
     def _save_desired(self):
@@ -786,7 +787,7 @@ class UsrpPlugin:
             from atomic_json import save_json
             save_json(self._desired_path, self._desired, indent=1)
         except (OSError, ImportError):
-            pass
+            log_exc()
 
     def _relink_state(self, node):
         return self._relink.setdefault(str(node), {

@@ -89,6 +89,7 @@ class LoopSegment:
             try:
                 self._encoder.stdin.write(data)
             except (BrokenPipeError, OSError):
+                log_exc()
                 break
 
     def feed(self, pcm_data):

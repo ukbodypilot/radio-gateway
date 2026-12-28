@@ -6,6 +6,7 @@ Architecture: Text scheme → AutomationEngine → Actions (tune, record, announ
 Future: English mission → AI Planner → scheme → AutomationEngine → Actions
 """
 
+from log_util import log_exc
 import csv
 import math
 import os
@@ -279,7 +280,7 @@ class AudioRecorder:
                 try:
                     self._encoder.stdin.write(pcm_data)
                 except (BrokenPipeError, OSError):
-                    pass
+                    log_exc()
             # Check duration
             if self._duration > 0 and (time.monotonic() - self._start_time) >= self._duration:
                 self._finish()
@@ -690,6 +691,7 @@ class AutomationEngine:
                 # Overnight window (e.g., 22:00 - 06:00)
                 return now_mins >= start_mins or now_mins <= end_mins
         except Exception:
+            log_exc()
             return True
 
     # ── Task Execution ──

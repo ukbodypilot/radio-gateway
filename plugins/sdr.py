@@ -880,6 +880,7 @@ class SDRPlugin:
             if result.returncode != 0:
                 return
         except Exception:
+            log_exc()
             return
 
         lines = result.stdout.splitlines()
@@ -1632,7 +1633,7 @@ class SDRPlugin:
                         try:
                             setattr(self, key, typ(saved[key]))
                         except (ValueError, TypeError):
-                            pass
+                            log_exc()
                 # Single-tuner settings
                 single = data.get('single', {})
                 if single:
@@ -1981,7 +1982,7 @@ class SDRPlugin:
                 try:
                     setattr(self, key, typ(kwargs[key]))
                 except (ValueError, TypeError):
-                    pass
+                    log_exc()
         return self._restart_rtl_airband()
 
     def _apply_settings_sdr2(self, **kwargs):
@@ -1993,7 +1994,7 @@ class SDRPlugin:
                 try:
                     setattr(self, key, typ(kwargs[key]))
                 except (ValueError, TypeError):
-                    pass
+                    log_exc()
         return self._restart_rtl_airband()
 
     # ── Single-tuner mode ───────────────────────────────────────────────────

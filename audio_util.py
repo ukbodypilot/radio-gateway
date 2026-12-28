@@ -799,6 +799,7 @@ class AudioProcessor:
             settle_filter_state(self.highpass_state)
             return np.clip(filtered, -32768, 32767).astype(np.int16).tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
     def _apply_lpf(self, pcm_data):
@@ -826,6 +827,7 @@ class AudioProcessor:
             settle_filter_state(self.lowpass_state)
             return np.clip(filtered, -32768, 32767).astype(np.int16).tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
     def _apply_dfn(self, pcm_data):
@@ -1192,6 +1194,7 @@ class AudioProcessor:
             self.gate_envelope = float(env)
             return gated.tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
 

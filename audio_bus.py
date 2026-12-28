@@ -8,6 +8,7 @@ See docs/mixer-v2-design.md for architecture.
 See docs/mixer-v2-progress.md for status.
 """
 
+from log_util import log_exc
 import collections
 import threading
 import time
@@ -88,6 +89,7 @@ def check_signal_instant(audio_data, threshold_db=-60.0):
     try:
         return pcm_db(audio_data) > threshold_db
     except Exception:
+        log_exc()
         return False
 
 

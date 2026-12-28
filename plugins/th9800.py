@@ -446,6 +446,7 @@ class TH9800Plugin:
                 self._tx_written += 1
                 self._tx_error_run = 0
             except Exception:
+                log_exc()
                 self._tx_write_errors += 1
                 self._tx_error_run += 1
                 if self._aioc_watch and self._tx_error_run >= self.TX_ERROR_LIMIT:

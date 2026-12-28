@@ -802,8 +802,8 @@ class GatewayLinkServer:
                             try:
                                 status = json.loads(payload)
                                 self._on_endpoint_status(ep_name, status)
-                            except (json.JSONDecodeError, Exception):
-                                pass
+                            except Exception:
+                                log_exc()
                     elif ftype == P.REGISTER:
                         # Re-registration not allowed; ignore
                         print(f"  [Link] Ignoring duplicate REGISTER from {ep_name}")

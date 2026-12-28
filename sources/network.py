@@ -1265,6 +1265,7 @@ class MumbleSource(AudioSource):
             self.audio_level = pcm_level(data, self.audio_level)
             vad_pass = pcm_db(data) > self.vad_threshold_db
         except Exception:
+            log_exc()
             vad_pass = False
         return data, vad_pass
 
