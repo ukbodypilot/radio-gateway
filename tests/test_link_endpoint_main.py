@@ -160,5 +160,32 @@ if line:
           r['events'][0] == 'client.start' and r['events'][-3:] == ['reporter.stop', 'client.stop', 'teardown'],
           r['events'])
 
+print("\n4. the capture loop's DIAG line: only anomalies and a ~5 min heartbeat")
+import contextlib  # noqa: E402
+import io  # noqa: E402
+sys.path.insert(0, TOOLS)
+import link_endpoint as le  # noqa: E402
+
+D = le._AudioLoopDiag
+d = D(0.0)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    for i in range(1, D.HEARTBEAT_EVERY):
+        d.read(5)
+        d.tick(i * D.INTERVAL)
+check("nominal intervals print nothing", out.getvalue() == '', out.getvalue())
+with contextlib.redirect_stdout(out):
+    d.read(5)
+    d.tick(D.HEARTBEAT_EVERY * D.INTERVAL)
+check("the 30th prints a heartbeat", out.getvalue().count('(heartbeat)') == 1, out.getvalue())
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    d.read(120)
+    d.sent(30)
+    d.tick((D.HEARTBEAT_EVERY + 1) * D.INTERVAL)
+check("a slow read and send print at once", 'slow_read=1' in out.getvalue()
+      and 'slow_send=1' in out.getvalue() and 'heartbeat' not in out.getvalue(), out.getvalue())
+check("counters reset each interval", d.reads == 0 and d.max_read == 0.0)
+
 print(f"\n{'FAIL' if failed else 'PASS'}: {failed} failure(s)")
 sys.exit(1 if failed else 0)
