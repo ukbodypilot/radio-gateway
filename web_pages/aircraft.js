@@ -7,6 +7,11 @@
     document.getElementById('adsb-error').style.display = 'flex';
     frm.style.display = 'none';
   }
+  // Attached here, not as onload="" in the page: the empty frame's own load
+  // fired before this file had defined the handler. No src yet = that load.
+  frm.addEventListener('load', function() {
+    if (frm.getAttribute('src')) adsbOnLoad(frm);
+  });
   fetch('/adsb/', {method: 'GET', cache: 'no-store'})
     .then(function(r) { if (r.ok) frm.src = '/adsb/'; else down(); })
     .catch(down);
