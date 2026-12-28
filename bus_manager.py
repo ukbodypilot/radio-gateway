@@ -7,10 +7,12 @@ gateway_core drains the PCM/MP3 queues for WebSocket and stream push.
 
 from log_util import log_exc
 import collections
+import copy
 import dataclasses
 import gc
 import json
 import os
+import re
 import threading
 import time
 
@@ -60,6 +62,9 @@ class TickContext:
 
 class BusManager:
     """Manages additional audio busses from routing_config.json."""
+
+    _routing_cache = None     # ((mtime_ns, size), parsed routing config); see _routing()
+    _mumble_drain_buf = b''   # partial Mumble frame; the mumble drain thread only
 
     def __init__(self, gateway):
         self.gateway = gateway
@@ -178,16 +183,33 @@ class BusManager:
         self._mumble_vad_open_time = 0.0
         self._mumble_vad_close_time = 0.0
 
+    def _routing(self, strict=False):
+        """routing_config.json, parsed once per change of the file.
+
+        Returns a fresh copy each call (callers edit it), or None when the
+        file is missing or not valid JSON (a save in progress): each caller
+        keeps what it had. strict=True raises instead, for apply_changes(),
+        where reading nothing would tear down every bus."""
+        try:
+            st = os.stat(self._config_path)
+            key = (st.st_mtime_ns, st.st_size)
+            if self._routing_cache is None or self._routing_cache[0] != key:
+                with open(self._config_path) as f:
+                    self._routing_cache = (key, json.load(f))
+        except (FileNotFoundError, json.JSONDecodeError):
+            if strict:
+                raise
+            return None
+        return copy.deepcopy(self._routing_cache[1])
+
     def get_bus_sinks(self):
         """Return per-bus connected sink IDs from routing config.
 
         Returns dict: {bus_id: set of sink_ids}
         """
         sinks = {}
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return sinks
         for bus_cfg in data.get('busses', []):
             sinks[bus_cfg['id']] = set()
@@ -415,46 +437,51 @@ class BusManager:
         return out
 
     def _do_sink_send(self, sink_id, payload):
-        """Dispatch a queued sink payload to the actual sink call.
+        """Send a queued payload to its sink. Runs on the sink's drain thread,
+        not the bus tick (see _enqueue_sink)."""
+        send = self._SINK_SENDERS.get(sink_id)
+        if send is not None:
+            send(self, *payload)
 
-        Runs on the per-sink drain thread, NOT the bus tick. Add a branch
-        per sink as we convert each one off-tick (v3.5-A).
-        """
-        gw = self.gateway
-        if sink_id == 'broadcastify':
-            (audio,) = payload
-            so = gw.stream_output
-            if so is not None:
-                so.send_audio(audio)
-        elif sink_id == 'automation_recorder':
-            (audio,) = payload
-            ae = gw.automation_engine
-            if ae is not None and getattr(ae, 'recorder', None) is not None:
-                ae.recorder.feed(audio)
-        elif sink_id == 'echolink_legacy':
-            (audio,) = payload
-            _el = gw.echolink_source
-            if _el is not None:
-                _el.send_audio(audio)
-        elif sink_id == 'mumble':
-            (audio,) = payload
-            mumble = gw.mumble
-            if mumble is None:
-                return
-            so = getattr(mumble, 'sound_output', None)
-            ef = getattr(so, 'encoder_framesize', None) if so else None
-            if so is None or ef is None:
-                return
-            # 20 ms frames = 960 samples = 1920 bytes at 48 kHz mono.
-            # pymumble requires whole-frame writes; partials get appended
-            # to the in-flight last frame and confuse downstream encoding.
-            frame_bytes = int(ef * gw.config.AUDIO_RATE * 2)
-            buf = getattr(self, '_mumble_drain_buf', b'') + audio
-            while len(buf) >= frame_bytes:
-                so.add_sound(buf[:frame_bytes])
-                buf = buf[frame_bytes:]
-            self._mumble_drain_buf = buf
-        # Additional sinks added incrementally as v3.5-A progresses.
+    def _send_broadcastify(self, audio):
+        so = self.gateway.stream_output
+        if so is not None:
+            so.send_audio(audio)
+
+    def _send_automation_recorder(self, audio):
+        ae = self.gateway.automation_engine
+        if ae is not None and getattr(ae, 'recorder', None) is not None:
+            ae.recorder.feed(audio)
+
+    def _send_echolink(self, audio):
+        el = self.gateway.echolink_source
+        if el is not None:
+            el.send_audio(audio)
+
+    def _send_mumble(self, audio):
+        mumble = self.gateway.mumble
+        if mumble is None:
+            return
+        so = getattr(mumble, 'sound_output', None)
+        ef = getattr(so, 'encoder_framesize', None) if so else None
+        if so is None or ef is None:
+            return
+        # pymumble wants whole 20 ms frames (960 samples = 1920 bytes at
+        # 48 kHz mono); a partial one is appended to the frame in flight and
+        # confuses the encoder.
+        frame_bytes = int(ef * self.gateway.config.AUDIO_RATE * 2)
+        buf = self._mumble_drain_buf + audio
+        while len(buf) >= frame_bytes:
+            so.add_sound(buf[:frame_bytes])
+            buf = buf[frame_bytes:]
+        self._mumble_drain_buf = buf
+
+    _SINK_SENDERS = {
+        'broadcastify': _send_broadcastify,
+        'automation_recorder': _send_automation_recorder,
+        'echolink_legacy': _send_echolink,
+        'mumble': _send_mumble,
+    }
 
     def _build_tick_context(self):
         """Snapshot the read-side gateway state at the start of a tick.
@@ -535,10 +562,8 @@ class BusManager:
 
     def get_listen_bus_id(self):
         """Return the ID of the first listen-type bus in routing config."""
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return 'listen'
         for bus_cfg in data.get('busses', []):
             if bus_cfg.get('type') == 'listen':
@@ -558,78 +583,12 @@ class BusManager:
         if not self.listen_bus:
             return
         gw = self.gateway
-        import re as _re
 
-        # Build source_map: source_id → (plugin, priority, duckable)
-        source_map = {}
-        if gw.sdr_plugin:
-            _sdr = gw.sdr_plugin
-            _has_tuners = False
-            # Register tuner captures as separate source nodes for independent routing.
-            # Each tuner's sdr_priority comes from SDR_PRIORITY_ORDER (1 for the
-            # tuner that wins, 1.5 for the one it ducks, 1 for both on 'equal').
-            if getattr(_sdr, '_tuner1', None):
-                source_map['sdr1'] = (_sdr._tuner1, 10 + getattr(_sdr._tuner1, 'sdr_priority', 1),
-                                      gw.config.SDR_DUCK)
-                _has_tuners = True
-            if getattr(_sdr, '_tuner2', None):
-                source_map['sdr2'] = (_sdr._tuner2, 10 + getattr(_sdr._tuner2, 'sdr_priority', 1),
-                                      gw.config.SDR2_DUCK)
-                _has_tuners = True
-            # Only register combined 'sdr' if no individual tuners (backward compat)
-            if not _has_tuners:
-                source_map['sdr'] = (_sdr, 11, gw.config.SDR_DUCK)
-        if gw.th9800_plugin:
-            source_map['aioc'] = (gw.th9800_plugin, 1, False)
-        # kv4p has no in-core source any more — each kv4p endpoint registers
-        # itself via gw.link_endpoints below and gets a routing id like
-        # 'kv4p_vhf' / 'kv4p_uhf' from the generic endpoint loop. The legacy
-        # bare 'kv4p' source id is gone.
-        if gw.playback_source:
-            source_map['playback'] = (gw.playback_source, 0, False)
-        # BGM is duckable (it is the bed). Announcer is NOT duckable and is
-        # higher priority, which is what makes it the ducker of the pair.
-        if gw.bgm_source:
-            source_map['bgm'] = (gw.bgm_source, 12, True)
-        if gw.announcer_source:
-            source_map['announcer'] = (gw.announcer_source, 1, False)
-        # Net Player is a ducker (not duckable): while an intro plays, RX and
-        # BGM on the same bus get out of its way, like the announcer.
-        if gw.netplayer_source:
-            source_map['netplayer'] = (gw.netplayer_source, 2, False)
-        if gw.loop_playback_source:
-            source_map['loop_playback'] = (gw.loop_playback_source, 10, True)
-        if gw.web_mic_source:
-            source_map['webmic'] = (gw.web_mic_source, 0, False)
-        if gw.announce_input_source:
-            source_map['announce'] = (gw.announce_input_source, 0, False)
-        if gw.web_monitor_source:
-            source_map['monitor'] = (gw.web_monitor_source, 5, False)
-        if gw.mumble_source:
-            source_map['mumble_rx'] = (gw.mumble_source, 0, False)
-        if gw.remote_audio_source:
-            source_map['remote_audio'] = (gw.remote_audio_source,
-                                          int(gw.config.REMOTE_AUDIO_PRIORITY) + 10,
-                                          gw.config.REMOTE_AUDIO_DUCK)
-        if gw.echolink_source:
-            source_map['echolink'] = (gw.echolink_source, 2, False)
-        # Link endpoints — use pre-computed source_id from registration
-        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
-            _sid = getattr(src, 'source_id', None) or _re.sub(r'[^a-z0-9_]', '_', name.lower())
-            source_map[_sid] = (src,
-                                int(gw.config.LINK_AUDIO_PRIORITY) + 10,
-                                gw.config.LINK_AUDIO_DUCK)
-        # External plugins (auto-discovered from plugins/)
-        for pid, plugin in gw._external_plugins.items():
-            _prio = getattr(plugin, 'priority', 5)
-            _duck = getattr(plugin, 'duck', True) if not getattr(plugin, 'ptt_control', False) else False
-            source_map[pid] = (plugin, _prio, _duck)
+        source_map = self.source_registry()
 
         # Read routing config to find which sources connect to listen bus
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return
 
         # Two separate sets:
@@ -795,8 +754,7 @@ class BusManager:
             t = self._thread
             if not (self._running and t is not None and t.is_alive()):
                 return self.reload()
-            with open(self._config_path) as f:
-                data = json.load(f)
+            data = self._routing(strict=True)
             cfgs = {b['id']: b for b in data.get('busses', [])}
             conns = strip_retired_sinks(data.get('connections', []))
             new = {bid: self._bus_signature(b, conns) for bid, b in cfgs.items()}
@@ -872,7 +830,6 @@ class BusManager:
         the old radio object may have been garbage collected on disconnect.
         No bus teardown — just swaps the pointer.
         """
-        import json as _json
         gw = self.gateway
         new_radio = None
         ep_name = None
@@ -886,12 +843,7 @@ class BusManager:
 
         # Load routing config to find which buses use this endpoint
         _tx_sink_id = source_id + '_tx'
-        try:
-            with open(self._config_path) as f:
-                cfg = _json.load(f)
-            connections = cfg.get('connections', [])
-        except Exception:
-            connections = []
+        connections = (self._routing() or {}).get('connections', [])
 
         # Find bus IDs that have this endpoint as source or TX sink
         _bus_ids_for_ep = set()
@@ -923,10 +875,8 @@ class BusManager:
     def _load_and_create_busses(self, only=None):
         """Read routing_config.json and create bus instances (all, or the ids
         in *only*)."""
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return
 
         busses = data.get('busses', [])
@@ -1162,52 +1112,69 @@ class BusManager:
                 return src
         return None
 
-    def _get_source(self, source_id):
-        """Get a source object by its ID."""
+    # The audio sources the gateway itself owns: (routing id, gateway
+    # attribute, priority on the primary listen bus, duckable). BGM is the
+    # bed (duckable); the announcer and Net Player are duckers (higher
+    # priority, not duckable). remote_audio takes both from the config.
+    GATEWAY_SOURCES = (
+        ('aioc', 'th9800_plugin', 1, False),
+        ('playback', 'playback_source', 0, False),
+        ('bgm', 'bgm_source', 12, True),
+        ('announcer', 'announcer_source', 1, False),
+        ('netplayer', 'netplayer_source', 2, False),
+        ('loop_playback', 'loop_playback_source', 10, True),
+        ('webmic', 'web_mic_source', 0, False),
+        ('announce', 'announce_input_source', 0, False),
+        ('monitor', 'web_monitor_source', 5, False),
+        ('mumble_rx', 'mumble_source', 0, False),
+        ('remote_audio', 'remote_audio_source', None, None),
+        ('echolink', 'echolink_source', 2, False),
+    )
+
+    def source_registry(self):
+        """Every audio source that exists now, by routing id:
+        {source_id: (source, listen_priority, duckable)}.
+
+        One list for the whole gateway: the SDR tuners, the gateway's own
+        sources (GATEWAY_SOURCES), link endpoints and plugins. A later entry
+        wins a clash, as before (plugins over endpoints)."""
         gw = self.gateway
-        if source_id == 'sdr1' and gw.sdr_plugin and getattr(gw.sdr_plugin, '_tuner1', None):
-            return gw.sdr_plugin._tuner1
-        elif source_id == 'sdr2' and gw.sdr_plugin and getattr(gw.sdr_plugin, '_tuner2', None):
-            return gw.sdr_plugin._tuner2
-        elif source_id == 'sdr' and gw.sdr_plugin:
-            # Legacy: return tuner1 if available, else combined plugin
-            if getattr(gw.sdr_plugin, '_tuner1', None):
-                return gw.sdr_plugin._tuner1
-            return gw.sdr_plugin
-        # 'kv4p' as a bare source_id no longer exists — kv4p endpoints
-        # appear as 'kv4p_vhf' / 'kv4p_uhf' and are handled by the link
-        # endpoint loop below.
-        elif source_id == 'aioc' and gw.th9800_plugin:
-            return gw.th9800_plugin
-        elif source_id == 'bgm' and gw.bgm_source:
-            return gw.bgm_source
-        elif source_id == 'announcer' and gw.announcer_source:
-            return gw.announcer_source
-        elif source_id == 'netplayer' and gw.netplayer_source:
-            return gw.netplayer_source
-        elif source_id == 'playback' and gw.playback_source:
-            return gw.playback_source
-        elif source_id == 'loop_playback' and gw.loop_playback_source:
-            return gw.loop_playback_source
-        elif source_id == 'webmic' and gw.web_mic_source:
-            return gw.web_mic_source
-        elif source_id == 'announce' and gw.announce_input_source:
-            return gw.announce_input_source
-        elif source_id == 'monitor' and gw.web_monitor_source:
-            return gw.web_monitor_source
-        elif source_id == 'mumble_rx' and gw.mumble_source:
-            return gw.mumble_source
-        elif source_id == 'remote_audio' and gw.remote_audio_source:
-            return gw.remote_audio_source
-        # External plugins (auto-discovered from plugins/ directory)
-        _ext = gw._external_plugins
-        if source_id in _ext:
-            return _ext[source_id]
-        # Link endpoint lookup by source_id
-        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
-            if getattr(src, 'source_id', None) == source_id:
-                return src
-        return None
+        cfg = gw.config
+        out = {}
+        sdr = gw.sdr_plugin
+        if sdr:
+            # Each tuner is its own source; its sdr_priority comes from
+            # SDR_PRIORITY_ORDER (1 for the winner, 1.5 for the one it ducks).
+            t1, t2 = getattr(sdr, '_tuner1', None), getattr(sdr, '_tuner2', None)
+            if t1:
+                out['sdr1'] = (t1, 10 + getattr(t1, 'sdr_priority', 1), cfg.SDR_DUCK)
+            if t2:
+                out['sdr2'] = (t2, 10 + getattr(t2, 'sdr_priority', 1), cfg.SDR2_DUCK)
+            if not (t1 or t2):          # combined 'sdr' only without tuners
+                out['sdr'] = (sdr, 11, cfg.SDR_DUCK)
+        for sid, attr, prio, duck in self.GATEWAY_SOURCES:
+            src = getattr(gw, attr)
+            if not src:
+                continue
+            if sid == 'remote_audio':
+                prio, duck = int(cfg.REMOTE_AUDIO_PRIORITY) + 10, cfg.REMOTE_AUDIO_DUCK
+            out[sid] = (src, prio, duck)
+        for name, src in list(gw.link_endpoints.items()):   # link threads add/remove entries
+            sid = getattr(src, 'source_id', None) or re.sub(r'[^a-z0-9_]', '_', name.lower())
+            out[sid] = (src, int(cfg.LINK_AUDIO_PRIORITY) + 10, cfg.LINK_AUDIO_DUCK)
+        for pid, plugin in gw._external_plugins.items():
+            duck = False if getattr(plugin, 'ptt_control', False) else getattr(plugin, 'duck', True)
+            out[pid] = (plugin, getattr(plugin, 'priority', 5), duck)
+        return out
+
+    def _get_source(self, source_id):
+        """Get a source object by its routing id."""
+        sdr = self.gateway.sdr_plugin
+        if source_id == 'sdr' and sdr:
+            # Legacy id: tuner 1 when there is one, else the combined plugin
+            return getattr(sdr, '_tuner1', None) or sdr
+        entry = self.source_registry().get(source_id)
+        return entry[0] if entry else None
 
     def _deliver_audio(self, bus_output, bus_id, ctx):
         """Deliver a bus's audio output to connected sinks + PCM/MP3 streams.
@@ -1277,137 +1244,11 @@ class BusManager:
             if _audio_level is None:
                 _audio_level = gw.calculate_audio_level(audio)
 
-            _t_sink = time.monotonic()
-
-            # Passive sinks
-            if sink_id == 'mumble' and ctx.mumble:
-                # Listen-bus mumble: gate via the bus-wide VAD pass flag
-                # computed in _handle_listen_tick. Non-listen-bus mumble
-                # (solo / repeater) has no bus-wide VAD, so we apply a
-                # sink-side envelope-follower so squelch-hiss off the AIOC
-                # mic doesn't show as continuous TX in the Mumble channel.
-                if _is_listen:
-                    _gate_pass = self._listen_vad_pass
-                else:
-                    _gate_pass = self._mumble_sink_vad(audio)
-                if not _gate_pass:
-                    self._meters['mumble_tx'] = max(0, int(self._meters['mumble_tx'] * 0.7))
-                    continue
-                # v3.5-A: pymumble add_sound runs off-tick on
-                # SinkDrain-mumble. Frame buffering moved drain-side
-                # too (only one thread mutates the accumulator).
-                # pymumble.SoundOutput is internally thread-safe.
-                self._enqueue_sink('mumble', (audio,))
-                _prev = self._meters['mumble_tx']
-                self._meters['mumble_tx'] = update_level(_prev, _audio_level)
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', 'mumble', audio, -1, 'enq')
-            elif sink_id == 'speaker':
-                gw._speaker_enqueue(audio)
-                if _st:
-                    _st.record(f'{bus_id}_deliver', 'speaker', audio)
-            elif sink_id in ('broadcastify_l', 'broadcastify_r') and ctx.stream_output is not None:
-                # Dual-channel feed. Park this side in a per-tick slot rather
-                # than enqueueing it — the two channels come from DIFFERENT
-                # buses and must be sample-aligned before interleaving.
-                # _flush_broadcastify_stereo() combines them at the end of the
-                # tick and enqueues ONE payload, so both channels always travel
-                # through a single bounded queue. That is what keeps them in
-                # sync: with a queue each, one side dropping a chunk (maxlen=8)
-                # would offset the channels permanently, and the drift would be
-                # invisible until someone noticed the two receivers had
-                # separated by seconds.
-                _side = 'left' if sink_id.endswith('_l') else 'right'
-                self._bcfy_ch[_side] = audio
-                if ctx.stream_output.connected:
-                    # Per-channel meters: the whole point of a dual feed is that
-                    # the two sides carry different receivers, so a shared meter
-                    # would show the same bar on both nodes and hide exactly the
-                    # asymmetry you want to see. 'stream_audio' stays as the
-                    # aggregate for the dashboard and the Prometheus
-                    # bus_audio_level{bus=stream} series.
-                    _mk = 'stream_audio_l' if _side == 'left' else 'stream_audio_r'
-                    self._meters[_mk] = _audio_level
-                    self._meters['stream_audio'] = max(
-                        self._meters.get('stream_audio_l', 0),
-                        self._meters.get('stream_audio_r', 0))
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', sink_id, audio, -1, 'slot')
-            elif sink_id == 'broadcastify' and ctx.stream_output is not None:
-                # v3.5-A: send_audio runs off-tick on SinkDrain-broadcastify.
-                # Level meter still updates here so the UI tracks tick-aligned.
-                self._enqueue_sink('broadcastify', (audio,))
-                # Update the level meter whenever broadcastify is actually
-                # receiving audio, regardless of which bus delivered it.
-                # The pre-v2.0 `_is_listen` gate here was a holdover from
-                # the era when broadcastify always lived on the listen bus.
-                if ctx.stream_output.connected:
-                    self._meters['stream_audio'] = _audio_level
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', 'broadcastify', audio, -1, 'enq')
-            elif sink_id == 'transcription' and ctx.transcriber is not None:
-                try:
-                    _bus_obj = self._busses.get(bus_id)
-                    _upstream = getattr(_bus_obj, 'last_dominant_source', None) if _bus_obj else None
-                    ctx.transcriber.feed(audio, source_id=bus_id, upstream_source=_upstream)
-                    _prev = self._meters['transcription']
-                    self._meters['transcription'] = update_level(_prev, _audio_level)
-                except Exception:
-                    # Once per 5 minutes: it used to print once and then hide
-                    # the error for the rest of the run.
-                    log_exc()
-            elif sink_id == 'remote_audio_tx' and ctx.remote_audio_server is not None:
-                if ctx.remote_audio_server.connected:
-                    try:
-                        _t_ra = time.monotonic()
-                        ctx.remote_audio_server.send_audio(audio)
-                        _ra_ms = (time.monotonic() - _t_ra) * 1000
-                        if _st:
-                            _extra = f'remote_tx {_ra_ms:.1f}ms' if _ra_ms > 5 else ''
-                            _st.record(f'{bus_id}_deliver', 'remote_audio_tx', audio, -1, _extra)
-                        _prev = self._meters['remote_audio_tx']
-                        self._meters['remote_audio_tx'] = update_level(_prev, _audio_level)
-                    except Exception:
-                        log_exc()
-
-            # Radio TX sinks — SoloBus Phase 3 already calls put_audio(),
-            # so here we only track TX level for the routing page display.
-            # Listen bus: actually send audio to link endpoints via link_server.
+            handler = self._SINK_DELIVERY.get(sink_id)
+            if handler is not None:
+                handler(self, sink_id, audio, _audio_level, bus_id, ctx, _is_listen, _st)
             elif sink_id == 'aioc_tx' or self._get_radio_plugin(sink_id):
-                for _eln, _els in ctx.link_endpoints.items():
-                    if getattr(_els, 'sink_id', None) == sink_id:
-                        # Send audio to link endpoint for TX
-                        # Skip if the bus already sent via put_audio (solo bus Phase 3)
-                        _bus_obj = self._busses.get(bus_id)
-                        _already_sent = (hasattr(_bus_obj, '_tx_only') and _bus_obj._tx_only
-                                         and hasattr(_bus_obj, '_ptt_active') and _bus_obj._ptt_active)
-                        if not _already_sent and ctx.link_server is not None:
-                            _ep_settings = ctx.link_endpoint_settings.get(_eln, {})
-                            if not _ep_settings.get('tx_muted', False):
-                                try:
-                                    ctx.link_server.send_audio_to(_eln, audio)
-                                    if _st and _st.active:
-                                        _st.record(f'{bus_id}_deliver', f'link_tx:{_eln}', audio)
-                                except Exception:
-                                    log_exc()
-                                # Auto-PTT: track hold timer (actual send deferred to tick loop)
-                                # Level (0-100) the bus output must reach to key
-                                # a link endpoint, and how long the key is held
-                                # after the last qualifying chunk. Both were
-                                # hardcoded (10 / 0.5 s); a quiet source could
-                                # never key, and a source with gaps re-keyed
-                                # constantly. Tune via gateway_config.txt.
-                                _ptt_threshold = float(self.config.LINK_AUTO_PTT_THRESHOLD)
-                                _ptt_hold_s = float(self.config.LINK_AUTO_PTT_HOLD)
-                                if _audio_level is not None and _audio_level >= _ptt_threshold:
-                                    self._sink_ptt_hold[_eln] = time.monotonic() + _ptt_hold_s
-                                    if not gw._link_ptt_active.get(_eln, False):
-                                        self._sink_ptt_pending[_eln] = True
-                                        self._sink_ptt_start[_eln] = time.monotonic()
-                        # Track TX level for routing display
-                        _prev = self._link_tx_meters.get(_eln, 0)
-                        self._link_tx_meters[_eln] = update_level(_prev, _audio_level or 0)
-                        break
+                self._deliver_radio_tx(sink_id, audio, _audio_level, bus_id, ctx, _st)
 
         # Per-bus PCM/MP3: deposit processed audio into shared buffer.
         proc_cfg = bus_cfg
@@ -1443,6 +1284,131 @@ class BusManager:
         if _st and _deliver_total > 10:
             _st.record(f'{bus_id}_deliver', 'total', bus_output.mixed_audio,
                        -1, f'{_deliver_total:.1f}ms')
+
+    # ── Sinks ──────────────────────────────────────────────────────────────
+    # One method per passive sink, looked up by sink id in _SINK_DELIVERY.
+    # Each gets the bus's processed audio for this tick and its level. A sink
+    # id with no entry is a radio TX sink (_deliver_radio_tx) or ignored.
+
+    def _deliver_mumble(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if not ctx.mumble:
+            return
+        # Listen-bus mumble: gate via the bus-wide VAD pass flag computed in
+        # _handle_listen_tick. Other buses have no bus-wide VAD, so a
+        # sink-side envelope follower keeps squelch hiss off the AIOC mic from
+        # showing as continuous TX in the Mumble channel.
+        gate_pass = self._listen_vad_pass if is_listen else self._mumble_sink_vad(audio)
+        if not gate_pass:
+            self._meters['mumble_tx'] = max(0, int(self._meters['mumble_tx'] * 0.7))
+            return
+        # pymumble add_sound runs off-tick on SinkDrain-mumble, with the frame
+        # buffering (only that thread touches the accumulator).
+        self._enqueue_sink('mumble', (audio,))
+        self._meters['mumble_tx'] = update_level(self._meters['mumble_tx'], level)
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', 'mumble', audio, -1, 'enq')
+
+    def _deliver_speaker(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        self.gateway._speaker_enqueue(audio)
+        if st:
+            st.record(f'{bus_id}_deliver', 'speaker', audio)
+
+    def _deliver_broadcastify_side(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        """Dual-channel feed. The two sides come from DIFFERENT buses and must
+        be sample-aligned before interleaving, so each side is parked in a
+        per-tick slot and _flush_broadcastify_stereo() sends ONE payload at
+        the end of the tick. A queue per side would let one side drop a chunk
+        and offset the channels for good, unseen until the receivers had
+        drifted apart by seconds."""
+        if ctx.stream_output is None:
+            return
+        side = 'left' if sink_id.endswith('_l') else 'right'
+        self._bcfy_ch[side] = audio
+        if ctx.stream_output.connected:
+            # A meter per side: the point of a dual feed is that the sides
+            # carry different receivers. 'stream_audio' stays the aggregate.
+            self._meters['stream_audio_l' if side == 'left' else 'stream_audio_r'] = level
+            self._meters['stream_audio'] = max(self._meters.get('stream_audio_l', 0),
+                                               self._meters.get('stream_audio_r', 0))
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', sink_id, audio, -1, 'slot')
+
+    def _deliver_broadcastify(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if ctx.stream_output is None:
+            return
+        # send_audio runs off-tick on SinkDrain-broadcastify; the meter
+        # updates here so the UI tracks the tick, whichever bus feeds it.
+        self._enqueue_sink('broadcastify', (audio,))
+        if ctx.stream_output.connected:
+            self._meters['stream_audio'] = level
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', 'broadcastify', audio, -1, 'enq')
+
+    def _deliver_transcription(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if ctx.transcriber is None:
+            return
+        try:
+            bus = self._busses.get(bus_id)
+            upstream = getattr(bus, 'last_dominant_source', None) if bus else None
+            ctx.transcriber.feed(audio, source_id=bus_id, upstream_source=upstream)
+            self._meters['transcription'] = update_level(self._meters['transcription'], level)
+        except Exception:
+            log_exc()
+
+    def _deliver_remote_audio(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        server = ctx.remote_audio_server
+        if server is None or not server.connected:
+            return
+        try:
+            t0 = time.monotonic()
+            server.send_audio(audio)
+            ms = (time.monotonic() - t0) * 1000
+            if st:
+                st.record(f'{bus_id}_deliver', 'remote_audio_tx', audio, -1,
+                          f'remote_tx {ms:.1f}ms' if ms > 5 else '')
+            self._meters['remote_audio_tx'] = update_level(self._meters['remote_audio_tx'], level)
+        except Exception:
+            log_exc()
+
+    def _deliver_radio_tx(self, sink_id, audio, level, bus_id, ctx, st):
+        """Radio TX sinks. A solo bus already calls put_audio() itself, so for
+        that this only tracks the TX level for the routing page; otherwise the
+        audio goes to the link endpoint whose sink this is, with auto-PTT."""
+        gw = self.gateway
+        for name, src in ctx.link_endpoints.items():
+            if getattr(src, 'sink_id', None) != sink_id:
+                continue
+            bus = self._busses.get(bus_id)
+            already_sent = (getattr(bus, '_tx_only', False) and getattr(bus, '_ptt_active', False))
+            if not already_sent and ctx.link_server is not None:
+                if not ctx.link_endpoint_settings.get(name, {}).get('tx_muted', False):
+                    try:
+                        ctx.link_server.send_audio_to(name, audio)
+                        if st and st.active:
+                            st.record(f'{bus_id}_deliver', f'link_tx:{name}', audio)
+                    except Exception:
+                        log_exc()
+                    # Auto-PTT: keep the key held while the output is above
+                    # LINK_AUTO_PTT_THRESHOLD (0-100), for LINK_AUTO_PTT_HOLD
+                    # seconds after the last such chunk; the key itself is
+                    # sent from the tick loop.
+                    if level is not None and level >= float(self.config.LINK_AUTO_PTT_THRESHOLD):
+                        self._sink_ptt_hold[name] = time.monotonic() + float(self.config.LINK_AUTO_PTT_HOLD)
+                        if not gw._link_ptt_active.get(name, False):
+                            self._sink_ptt_pending[name] = True
+                            self._sink_ptt_start[name] = time.monotonic()
+            self._link_tx_meters[name] = update_level(self._link_tx_meters.get(name, 0), level or 0)
+            break
+
+    _SINK_DELIVERY = {
+        'mumble': _deliver_mumble,
+        'speaker': _deliver_speaker,
+        'broadcastify_l': _deliver_broadcastify_side,
+        'broadcastify_r': _deliver_broadcastify_side,
+        'broadcastify': _deliver_broadcastify,
+        'transcription': _deliver_transcription,
+        'remote_audio_tx': _deliver_remote_audio,
+    }
 
     def _handle_listen_tick(self, output, chunk_size, ctx):
         """Handle listen-bus-specific post-tick work.

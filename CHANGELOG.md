@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **BusManager**: `routing_config.json` is parsed once per change instead of on every read (six places opened it
+  themselves); one `source_registry()` lists every audio source with its listen-bus priority, replacing two separate
+  lists (an EchoLink source could be on the primary listen bus but not on any other bus); each passive sink is a
+  method found by sink id, on the tick and on its drain thread, in place of two long if/elif chains.
 - **`/status` is built from one part per subsystem** (`core/status.py`: general, levels, AllStar, processing, CAT,
   handhelds, links, playback, streaming, services, start-up). The output is the same, plus `startup_failed` (start-up
   steps that raised, which also show as a toast). A part that raises now costs only its own keys and is named in

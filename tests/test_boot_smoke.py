@@ -45,9 +45,11 @@ with open('gateway_config.txt', 'w') as f:
     f.write('ENABLE_WEB_CONFIG = true\nWEB_CONFIG_PORT = %d\n'
             'WEB_CONFIG_PASSWORD = smoke-test-pw\n' % port)
     f.writelines('ENABLE_%s = false\n' % k for k in off)
-out = sys.__stdout__
+# Results go to their own file: the gateway's threads print to stdout too,
+# and a line of theirs can land in the middle of one of ours.
+results = open(sys.argv[2], 'a')
 def say(*a):
-    out.write(' '.join(str(x) for x in a) + '\n'); out.flush()
+    results.write(' '.join(str(x) for x in a) + '\n'); results.flush()
 import radio_gateway
 from gateway_core import RadioGateway
 gw = RadioGateway(radio_gateway.Config('gateway_config.txt'))
@@ -97,9 +99,10 @@ for name in os.listdir(ROOT):
         os.symlink(os.path.join(ROOT, name), os.path.join(scratch, name))
 
 try:
-    r = subprocess.run([sys.executable, '-c', _PROBE, scratch], capture_output=True,
+    result_file = os.path.join(tempfile.mkdtemp(prefix='rg_boot_res_'), 'results.txt')
+    r = subprocess.run([sys.executable, '-c', _PROBE, scratch, result_file], capture_output=True,
                        text=True, timeout=150, cwd=scratch)
-    out = r.stdout
+    out = open(result_file).read() if os.path.exists(result_file) else ''
     log = r.stdout + r.stderr
 except subprocess.TimeoutExpired as e:
     out, log = '', f'timed out: {e.stdout!r}'[-1500:]
