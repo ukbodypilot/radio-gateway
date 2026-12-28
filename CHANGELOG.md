@@ -84,10 +84,6 @@ All notable changes to Radio Gateway.
   names into `onclick="fn('...')"` strings. Each control carries its id in an escaped `data-*` attribute and its
   handler reads `this.dataset`, so a name with a quote in it can't break the button. The events and handlers are the
   same as before. `tests/test_page_escaping.py` fails if one comes back.
-- **Two taps to transmit on a phone**: on a touch screen the Operate page's soundboard slots and the TTS, CW and Sample
-  send buttons arm on the first tap ("Tap again to send") and send on the second. Waiting 3 seconds or tapping
-  anywhere else disarms. A mouse still sends on one click. A scroll that ended on one of these buttons used to put it
-  on the air.
 - **AllStar panel in web_pages**: the `/usrp` and `/usrp2` control panel moved from a 380-line Python string in
   `plugins/usrp.py` to `web_pages/usrp.html`. It renders byte-for-byte the same, and editing it no longer means
   doubling every backslash (the cause of the 2026-08-03 dead-panel bug). The node number and label are now

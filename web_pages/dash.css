@@ -248,13 +248,6 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 .ctrl-btn.active { background:var(--t-btn-active); border-color:var(--t-accent); color:var(--t-accent); }
 .ctrl-btn.muted  { background:color-mix(in srgb,var(--t-err) 20%,var(--t-panel)); border-color:var(--t-err); color:var(--t-err); }
 .ctrl-btn.dim    { opacity:0.4; }
-/* Two-tap send on a touch screen (armedTap in operate.js): the first tap
-   lights the button and asks for a second. */
-.ctrl-btn.armed  { position:relative; border-color:var(--t-warn); color:var(--t-warn);
-                   background:color-mix(in srgb,var(--t-warn) 15%,var(--t-panel)); }
-.ctrl-btn.armed::after { content:'Tap again to send'; position:absolute; left:50%; bottom:calc(100% + 4px);
-                   transform:translateX(-50%); padding:2px 7px; border-radius:4px; white-space:nowrap;
-                   font-size:.72rem; background:var(--t-warn); color:var(--t-panel); pointer-events:none; z-index:5; }
 
 .ctrl-input {
   background:var(--t-btn); color:var(--t-text);

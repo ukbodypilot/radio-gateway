@@ -166,42 +166,6 @@ function initTtsEngineSelect() {
 
 document.addEventListener('DOMContentLoaded', initTtsEngineSelect);
 
-// ── Two-tap sends on a touch screen ─────────────────────────────────────────
-// On a phone, a scroll that ends on a button transmits. With a touch pointer
-// the first tap arms the button for a few seconds ("Tap again to send") and
-// the second sends; tapping anything else, or waiting, disarms it. A mouse
-// sends on one click, as before. Used by the soundboard grid and the TTS, CW
-// and Sample buttons.
-
-var ARM_MS = 3000;
-
-function _isTouch() {
-  return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-}
-
-function _disarm(btn) {
-  if (btn._armTimer) { clearTimeout(btn._armTimer); btn._armTimer = null; }
-  delete btn.dataset.armed;
-  btn.classList.remove('armed');
-}
-
-function armedTap(btn, fn) {
-  if (!btn || !_isTouch()) { fn(); return; }
-  if (btn.dataset.armed === '1') { _disarm(btn); fn(); return; }
-  document.querySelectorAll('[data-armed="1"]').forEach(_disarm);
-  btn.dataset.armed = '1';
-  btn.classList.add('armed');
-  btn._armTimer = setTimeout(function () { _disarm(btn); }, ARM_MS);
-}
-
-// A tap anywhere else disarms (capture phase, so it runs before that
-// element's own handler).
-document.addEventListener('click', function (e) {
-  document.querySelectorAll('[data-armed="1"]').forEach(function (b) {
-    if (!b.contains(e.target)) _disarm(b);
-  });
-}, true);
-
 // ── Playback grid ───────────────────────────────────────────────────────────
 // Built from /status rather than hardcoded in each page, so PLAYBACK_SLOTS can
 // change without editing HTML. Used by /dashboard/operate.
@@ -222,7 +186,7 @@ function renderPlaybackGrid(s) {
     grid.dataset.slotKey = key;
     grid.innerHTML = keys.map(function (k) {
       var label = k === '0' ? 'ID' : k;
-      return '<button class="ctrl-btn" onclick="armedTap(this, sendKey.bind(null, \'' + k + '\'))" ' +
+      return '<button class="ctrl-btn" onclick="sendKey(\'' + k + '\')" ' +
              'id="btn-f' + k + '" aria-label="Play slot ' + label + '">' +
              '<span class="pb-key">' + label + '</span>' +
              '<span class="pb-name" id="pb-name-' + k + '"></span></button>';
