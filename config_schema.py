@@ -273,7 +273,7 @@ DEFAULTS = {
     'SMART_ANNOUNCE_3_TOP_TEXT': '',
     'SMART_ANNOUNCE_3_TAIL_TEXT': '',
     # TH-9800 CAT Control
-    'ENABLE_TH9800': False,       # Alias for ENABLE_CAT_CONTROL
+    'ENABLE_TH9800': False,       # the TH-9800 (AIOC + CAT + relays); code reads only this
     'ENABLE_CAT_CONTROL': False,
     'CAT_STARTUP_COMMANDS': True,
     'CAT_HOST': '127.0.0.1',
@@ -875,7 +875,7 @@ LAYOUT = [
 NOT_IN_FORM = {
     'SPEAKER_ID_DB_PATH': 'a path to private data; blank default is right for every install',
     # Set in the file only; none of these has ever had a form field.
-    'ENABLE_CAT_CONTROL': 'alias of ENABLE_TH9800, kept in sync by Config',
+    'ENABLE_CAT_CONTROL': 'old name of ENABLE_TH9800: Config folds it in at load; nothing else reads it',
     'MANAGER_CLAUDE_BIN': 'file only',
     'MANAGER_CLAUDE_MODEL': 'file only',
     'MANAGER_MAX_TURNS': 'file only',

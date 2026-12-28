@@ -93,7 +93,9 @@ class Config:
             print(f"WARNING: Error loading config file: {e}")
             print("Using default values")
 
-        # Sync ENABLE_TH9800 / ENABLE_CAT_CONTROL aliases (either one enables TH-9800)
+        # ENABLE_CAT_CONTROL is the old name of ENABLE_TH9800. Either one in the
+        # file turns the TH-9800 on; code reads only ENABLE_TH9800 (both stay
+        # set so an old config file round-trips).
         if self.ENABLE_TH9800 and not self.ENABLE_CAT_CONTROL:
             self.ENABLE_CAT_CONTROL = True
         elif self.ENABLE_CAT_CONTROL and not self.ENABLE_TH9800:
@@ -180,7 +182,7 @@ def _pre_flight(config):
 
     # 2. Start TH-9800 CAT service
     print(f"[{time.strftime('%H:%M:%S')}] [2/4] Checking TH-9800 CAT control...")
-    if config.ENABLE_TH9800 or config.ENABLE_CAT_CONTROL:
+    if config.ENABLE_TH9800:
         try:
             result = _run(['systemctl', 'is-active', '--quiet', 'th9800-cat.service'])
             if result.returncode == 0:
@@ -250,7 +252,7 @@ def _pre_flight(config):
 def _cleanup_services(config):
     """Post-shutdown cleanup — stop services started by pre-flight."""
     try:
-        if config.ENABLE_TH9800 or config.ENABLE_CAT_CONTROL:
+        if config.ENABLE_TH9800:
             # --no-block: that unit is ordered Before= ours, so when systemd is
             # stopping us its stop job waits for us to exit. Waiting for it in
             # turn hung every restart until TimeoutStopSec killed the gateway.

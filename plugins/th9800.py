@@ -26,7 +26,7 @@ import numpy as np
 
 from audio_util import AudioProcessor, HeardAudio, decay_level, pcm_level
 from cat_client import RadioCATClient
-from ptt import RelayController, GPIORelayController
+from relays import RelayController, GPIORelayController
 from plugins._base import (
     CAPABILITY_AUDIO_RX, CAPABILITY_AUDIO_TX, CAPABILITY_PTT,
     CAPABILITY_FREQUENCY, CAPABILITY_STATUS, CAPABILITY_CAT,
@@ -247,7 +247,7 @@ class TH9800Plugin:
         # Initialize PyAudio and audio streams (simple blocking reader, no callback)
         have_audio = self._init_audio_streams()
         if not have_audio:
-            if not config.ENABLE_CAT_CONTROL:
+            if not config.ENABLE_TH9800:
                 print("  TH-9800: audio stream init failed")
                 return False
             # There is a radio, just no AIOC yet. Run without it: CAT works,
@@ -866,7 +866,7 @@ class TH9800Plugin:
 
     def _init_cat(self):
         """Connect to TH-9800 CAT TCP server."""
-        if not self._config.ENABLE_CAT_CONTROL:
+        if not self._config.ENABLE_TH9800:
             return
         try:
             host = str(self._config.CAT_HOST)

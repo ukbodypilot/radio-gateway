@@ -141,7 +141,7 @@ def handle_catstatus(handler, parent):
     # JSON radio CAT state endpoint
     data = {'connected': False, 'cat_enabled': False}
     if parent.gateway:
-        data['cat_enabled'] = parent.gateway.config.ENABLE_CAT_CONTROL
+        data['cat_enabled'] = parent.gateway.config.ENABLE_TH9800
         if parent.gateway.cat_client:
             data = parent.gateway.cat_client.get_radio_state()
             data['cat_enabled'] = True

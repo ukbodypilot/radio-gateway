@@ -125,7 +125,7 @@ class _StatusMixin:
             cat_reliability = {'sent': cat._cmd_sent, 'missed': cat._cmd_no_response,
                                'last_miss': cat._last_no_response}
             cat_vol = {'left': cat._volume.get(cat.LEFT, 25), 'right': cat._volume.get(cat.RIGHT, 25)}
-        elif self.config.ENABLE_CAT_CONTROL:
+        elif self.config.ENABLE_TH9800:
             cat_state = 'disconnected'
 
         th9800_tx = {}
@@ -146,7 +146,7 @@ class _StatusMixin:
             'cat': cat_state,
             'cat_reliability': cat_reliability,
             'cat_vol': cat_vol,
-            'cat_enabled': bool(cat) or self.config.ENABLE_CAT_CONTROL,
+            'cat_enabled': bool(cat) or self.config.ENABLE_TH9800,
             'th9800_tx': th9800_tx,
         }
 

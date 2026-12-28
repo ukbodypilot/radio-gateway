@@ -27,7 +27,7 @@
   "plugins/th9800.py": 8,
   "plugins/usrp.py": 1,
   "process_supervisor.py": 5,
-  "ptt.py": 2,
+  "relays.py": 2,
   "radio_automation.py": 1,
   "remote_denoise.py": 4,
   "sources/network.py": 11,

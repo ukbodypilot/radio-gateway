@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""PTT / relay controller classes for radio-gateway."""
+"""Relay drivers (CH340 USB serial and GPIO) that key a radio.
+
+Was ptt.py until 2026-12; renamed because core/ptt.py (PTT routing in the
+gateway) looked like a duplicate of it and is not."""
 
 
 class RelayController:

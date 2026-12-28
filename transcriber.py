@@ -178,7 +178,8 @@ def _resolve_freq_tag(gateway, source_id):
                 if f1 and f2:
                     return f'{f1:.3f}/{f2:.3f}'
                 return f'{f1:.3f}' if f1 else ''
-        if source_id in ('th9800', 'aioc'):
+        from audio_registry import TH9800_ID, TH9800_SOURCE
+        if source_id in (TH9800_ID, TH9800_SOURCE):
             cat = getattr(gateway, 'cat_client', None)
             if cat:
                 # TH-9800 always receives on the LEFT VFO. _vfo_text is the

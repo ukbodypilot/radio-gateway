@@ -14,12 +14,30 @@ Routing ids:
 """
 import re
 
+# The TH-9800's names. It grew four over time; these are the canonical ones.
+# - TH9800_ID ('th9800'): the plugin, config (ENABLE_TH9800), loop-recorder
+#   and transcription channel names, MCP tools.
+# - TH9800_SOURCE ('aioc') / TH9800_SINK ('aioc_tx'): its routing ids. Kept
+#   as they are because routing_config.json, saved desk scenes and the Pi
+#   panel already hold them; renaming would orphan Robin's saved routing.
+# - 'radio' is the old web route (/radio page, the audio-processor key): a
+#   page name, not an id. New code should not add it anywhere else.
+TH9800_ID = 'th9800'
+TH9800_SOURCE = 'aioc'
+TH9800_SINK = 'aioc_tx'
+TH9800_NAMES = frozenset({TH9800_ID, TH9800_SOURCE, TH9800_SINK})
+
+
+def is_th9800(routing_id):
+    """True for any of the TH-9800's ids ('th9800', 'aioc', 'aioc_tx')."""
+    return routing_id in TH9800_NAMES
+
 # (routing id, gateway attribute, priority on the primary listen bus,
 # duckable). BGM is the bed (duckable); the announcer and Net Player are
 # duckers (higher priority, not duckable). remote_audio takes both from the
 # config.
 GATEWAY_SOURCES = (
-    ('aioc', 'th9800_plugin', 1, False),
+    (TH9800_SOURCE, 'th9800_plugin', 1, False),
     ('playback', 'playback_source', 0, False),
     ('bgm', 'bgm_source', 12, True),
     ('announcer', 'announcer_source', 1, False),
@@ -79,7 +97,7 @@ def get_source(gw, source_id):
 def get_radio(gw, routing_id):
     """The radio behind a source or TX sink id ('aioc', 'aioc_tx',
     'kv4p_vhf_tx', 'usrp_tx', ...), or None."""
-    if routing_id in ('aioc_tx', 'aioc') and gw.th9800_plugin:
+    if routing_id in (TH9800_SINK, TH9800_SOURCE) and gw.th9800_plugin:
         return gw.th9800_plugin
     ext = gw._external_plugins
     if routing_id.endswith('_tx') and routing_id[:-3] in ext:

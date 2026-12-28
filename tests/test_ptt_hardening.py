@@ -341,7 +341,7 @@ def test_start_without():
     print("5. starting before the CAT server or the AIOC is there")
     port, seen = free_port(), []
     p = TH9800Plugin()
-    cfg = stub_config(ENABLE_CAT_CONTROL=True, CAT_HOST='127.0.0.1', CAT_PORT=port, CAT_PASSWORD='x',
+    cfg = stub_config(ENABLE_TH9800=True, CAT_HOST='127.0.0.1', CAT_PORT=port, CAT_PASSWORD='x',
              AUDIO_RATE=48000, AUDIO_CHANNELS=1, AUDIO_CHUNK_SIZE=2400, AIOC_VID=0xDEAD,
              AIOC_PID=0xBEEF, AIOC_DEVICE_NAME='no such card', PTT_METHOD='software',
              ENABLE_HIGHPASS_FILTER=False, HIGHPASS_CUTOFF_FREQ=500,
