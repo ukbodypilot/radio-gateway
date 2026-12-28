@@ -15,6 +15,7 @@ restart).
 
 import os
 import sys
+import tempfile
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -73,6 +74,8 @@ def make(count=2, expected=2):
         return {'ok': p.state.get('heals', True), 'error': None if p.state.get('heals', True) else 'no'}
     p._restart_now = restart
     p._last_restart_end = -1000.0
+    p._sdr_usb_id = lambda: p.state.get('usb', '2-4#36')
+    p._stop_rtl_airband = lambda: p.state.update(count=0, stops=p.state.get('stops', 0) + 1)
     return p
 
 
@@ -194,6 +197,61 @@ th.start()
 p._wd_stop.set()
 th.join(1)
 check("loop exits", not th.is_alive())
+
+print("\n8. receiver unplugged and replugged (rtl_airband keeps running, silent)")
+p = make()
+p._watchdog_check(0.0)
+p._watchdog_check(10.0)
+check("plugged in: nothing happens", p.restarts == [] and 'stops' not in p.state)
+p.state['usb'] = None
+for now in range(20, 900, 10):
+    p._watchdog_check(float(now))
+check("unplugged: rtl_airband stopped once, no restarts", p.state['stops'] == 1 and p.restarts == [], p.state)
+check("status and one log line say so", p.watchdog_status()['receiver_unplugged']
+      and sum('unplugged' in line for line in p._wd_last) == 1, p._wd_last)
+p.state['usb'] = '2-3#40'
+p._watchdog_check(900.0)
+check("back: restarted at once", p.restarts == [0] and not p._usb_gone, p.restarts)
+p.state['usb'] = '2-3#41'                   # firmware loaded by the restart
+p._last_restart_end = 900.0
+for now in range(905, 1200, 10):
+    p._watchdog_check(float(now))
+check("the new number the restart itself causes is not a replug", p.restarts == [0], p.restarts)
+p.state['usb'] = '2-3#42'
+p._watchdog_check(1200.0)
+check("a replug quicker than the check is noticed", p.restarts == [0, 2], p.restarts)
+p = make()
+p.state['usb'] = None
+p._watchdog_check(0.0)
+check("no receiver ever seen on USB: left as before", 'stops' not in p.state and p.restarts == [])
+p = make()
+p._watchdog_check(0.0)
+p.state.update(usb=None, heals=False)
+p._watchdog_check(10.0)
+p.state['usb'] = '2-4#50'
+p._watchdog_check(20.0)
+p._last_restart_end = -1000.0
+p._watchdog_check(30.0)
+check("a restart that fails after the replug is tried again", len(p.restarts) == 2, p.restarts)
+p = make()
+p._watchdog_check(0.0)
+p._airband_stopped, p.state['usb'] = True, None
+p._watchdog_check(10.0)
+p.state['usb'] = '2-4#51'
+p._watchdog_check(20.0)
+check("stopped on the SDR page: stays stopped", p.restarts == [])
+
+with tempfile.TemporaryDirectory() as d:
+    for port, vid, num in (('2-4', '1df7', '36'), ('2-3', '1546', '35')):
+        os.mkdir(os.path.join(d, port))
+        for name, val in (('idVendor', vid), ('devnum', num)):
+            with open(os.path.join(d, port, name), 'w') as f:
+                f.write(val + '\n')
+    p = sdrmod.SDRPlugin()
+    p.USB_DEVICES = d
+    check("finds the receiver by its USB vendor", p._sdr_usb_id() == '2-4#36', p._sdr_usb_id())
+    p.USB_DEVICES = os.path.join(d, '2-3')
+    check("...and says None without one", p._sdr_usb_id() is None)
 
 print(f"\n{'FAIL' if failed else 'PASS'}: {failed} failure(s)")
 sys.exit(1 if failed else 0)

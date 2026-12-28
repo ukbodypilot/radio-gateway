@@ -138,6 +138,8 @@ class KV4PPlugin(EndpointPlugin):
         self._rx_primed = False       # buffer reached its target since it last ran dry
         self._last_poll = None
         # Pause logging (see _note_rx_arrival)
+        self._spoke_v2 = False        # this board has answered as firmware 2.x
+        self._silent_opens = 0        # connects in a row without any answer
         self._rx_last = None          # last radio audio; None = don't measure the next gap
         self._pause = None            # pause being measured: [ended, gap_s, audio_s since]
         self._rx_health = {'rx_pauses': 0, 'rx_pause_max_ms': 0,
@@ -497,6 +499,8 @@ class KV4PPlugin(EndpointPlugin):
 
     # ── Radio internals ─────────────────────────────────────────────
 
+    SILENT_OPENS_MAX = 3
+
     def _connect_radio(self):
         # One connect at a time: the poll loop and the web connect/reconnect
         # actions can both get here.
@@ -516,6 +520,21 @@ class KV4PPlugin(EndpointPlugin):
             # open() resets the ESP32 and detects 1.x or 2.x firmware from its
             # boot HELLO; 2.x sends it only after the radio module answers.
             ver = self._radio.open(handshake_timeout=20)
+            if getattr(self._radio, 'protocol', None) == 2:
+                self._spoke_v2 = True
+            if ver and getattr(ver, 'is_valid', False):
+                self._silent_opens = 0
+            else:
+                # No answer at all. The library then assumes old 1.x firmware,
+                # but a 2.x board that missed its start-up (replugged,
+                # 2026-12-28) looks the same, and would sit there "connected"
+                # and deaf. Fail the connect: the next one resets the board.
+                # A board never heard as 2.x may really be a silent 1.x one,
+                # so that one is accepted after SILENT_OPENS_MAX tries.
+                self._silent_opens += 1
+                if self._spoke_v2 or self._silent_opens < self.SILENT_OPENS_MAX:
+                    raise RuntimeError(f"the radio didn't answer (try {self._silent_opens}); "
+                                       f"resetting it and trying again")
             self._connected = True
             self._serial_connected = True
 

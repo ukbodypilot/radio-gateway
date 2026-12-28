@@ -32,6 +32,11 @@ All notable changes to Radio Gateway.
   restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
   5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold
   `_restart_lock` and the watchdog stays out of their way.
+- **SDR receiver unplugged and replugged**: rtl_airband doesn't exit when that happens, it only goes silent, so the SDRs
+  stayed dead until a restart. The watchdog now watches the receiver on USB, stops rtl_airband while it is
+  unplugged and restarts it when it is back.
+- **KV4P replugged but deaf**: a board that didn't answer after a replug was taken for one with old 1.x firmware and
+  shown as connected, with no audio. That connect now counts as failed, and the board is reset and tried again.
 - **Processes page shows more**: besides ProcessSupervisor's own processes, the gateway's other child processes, the
   related systemd services and the offload workers, each with state, uptime and who looks after it. View only.
 - **Broadcastify recovery rebuilt around one owner thread**: every detector used to start its own reconnect worker,

@@ -646,6 +646,10 @@ class SDRPlugin:
         self._airband_seen_full = False      # saw every expected process since last start
         self._last_restart_end = 0.0         # monotonic; any restart, deliberate or not
         self._wd_stop = threading.Event()
+        # The receiver on USB (_wd_check_usb)
+        self._usb_id = None                  # what rtl_airband was started on
+        self._usb_seen = False               # an SDRplay receiver was on USB this run
+        self._usb_gone = False               # ...and is unplugged now
 
         # Tuner captures
         self._gateway = None  # set in setup(); used only by the PCM tap
@@ -1194,8 +1198,14 @@ class SDRPlugin:
             return                      # daily / retune / page restart running
         try:
             if now - self._last_restart_end < self.WATCHDOG_GRACE_S:
+                # The SDRplay service loads the receiver's firmware as it
+                # starts, which gives it a new USB number: look again after.
+                self._usb_id = None
+                if self._sdr_usb_id():
+                    self._usb_gone = False
                 return
-            self._wd_check_airband(now)
+            if not self._wd_check_usb(now):
+                self._wd_check_airband(now)
             for tuner in (self._tuner1, self._tuner2):
                 if tuner is None:
                     continue
@@ -1211,6 +1221,55 @@ class SDRPlugin:
                     self._wd_healthy(tuner.name, now)
         finally:
             self._restart_lock.release()
+
+    USB_DEVICES = '/sys/bus/usb/devices'
+
+    def _sdr_usb_id(self):
+        """'<port>#<devnum>' of the SDRplay receiver(s) on USB, None if there is none."""
+        import glob
+        found = []
+        for vid_file in glob.glob(os.path.join(self.USB_DEVICES, '*', 'idVendor')):
+            dev = os.path.dirname(vid_file)
+            try:
+                with open(vid_file) as f:
+                    if f.read().strip() != '1df7':
+                        continue
+                with open(os.path.join(dev, 'devnum')) as f:
+                    found.append(f"{os.path.basename(dev)}#{f.read().strip()}")
+            except OSError:                 # unplugged while we looked
+                continue
+        return ' '.join(sorted(found)) or None
+
+    def _wd_check_usb(self, now):
+        """Receiver unplugged or replugged? True when that is dealt with here.
+
+        rtl_airband doesn't exit when its receiver goes: it logs 'readStream
+        failed' about a thousand times a second and stays silent, also after
+        the receiver is back (2026-12-28). So its process count says nothing.
+        """
+        if self._airband_stopped:
+            self._usb_id = None
+            return False
+        cur = self._sdr_usb_id()
+        if cur is None:
+            if not self._usb_seen:          # not a receiver we can see on USB
+                return False
+            if not self._usb_gone:
+                self._usb_gone = True
+                self._wd_note("the SDR receiver is unplugged; waiting for it to come back")
+            if self._airband_count():
+                self._stop_rtl_airband()
+            return True                     # restarting without it is no use
+        self._usb_seen = True
+        replugged = self._usb_gone or (self._usb_id is not None and cur != self._usb_id)
+        self._usb_id, self._usb_gone = cur, False
+        if not replugged:
+            return False
+        self._wd.pop('airband', None)       # a fresh start: all attempts again
+        self._wd_due('airband', now)
+        self._wd_note("the SDR receiver was replugged; restarting rtl_airband")
+        self._wd_restart_airband(now)
+        return True
 
     def _wd_check_airband(self, now):
         if self._airband_stopped:
@@ -1228,6 +1287,9 @@ class SDRPlugin:
         if not self._wd_due('airband', now):
             return
         self._wd_note(f"rtl_airband: {have} of {want} processes running; restarting rtl_airband")
+        self._wd_restart_airband(now)
+
+    def _wd_restart_airband(self, now):
         try:
             res = self._restart_now()
         except Exception as e:
@@ -1244,6 +1306,7 @@ class SDRPlugin:
                            for k, v in self._wd.items()},
             'recent': list(self._wd_last),
             'airband_stopped': self._airband_stopped,
+            'receiver_unplugged': self._usb_gone,
         }
 
     def _set_pcm_tap(self, cmd):
