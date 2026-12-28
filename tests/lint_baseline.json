@@ -3,8 +3,7 @@
   "email_notifier.py": 1,
   "link_server.py": 1,
   "tools/link_endpoint.py": 1,
-  "web/sysinfo.py": 1,
-  "web_routes_audio.py": 1
+  "web/sysinfo.py": 1
  },
  "S110": {
   "audio_util.py": 3,
