@@ -35,31 +35,18 @@ def new_src(enc):
     s._encoder = enc
     s._encoder_write_timeout = 1.0
     s._encoder_lock = threading.Lock()
-    s._reconnect_lock = threading.Lock()
-    s._reconnecting = False
-    # Added with the 2026-08-19 stale-reader/flap fix. This stub bypasses
-    # __init__, so every new instance attribute the reconnect paths touch has
-    # to be mirrored here or the whole suite fails on AttributeError inside a
-    # caught handler -- which reads as "the fix regressed", not "the stub is
-    # stale". Keep in sync with StreamOutputSource.__init__.
-    s._connect_lock = threading.Lock()
-    s._connect_lock_wait = 45.0
-    s._reconnect_epoch = 0
-    s._reconnect_superseded = 0
-    s._reconnect_wedged = 0
-    s._reconnect_wedge_timeout = 30.0
+    # Recovery state comes from the class itself, so this stub can't go
+    # stale when the owner gains a field (it used to mirror them by hand).
+    S._init_recovery(s)
     s._was_connected = True
     s.connected = True
-    s._reconnect_count = 0
     s._last_audio_time = 0
     s._last_drop_time = 0
     s._mount_in_use = False
     s._last_error = ''
     s._last_error_time = 0.0
     s._chunk_bytes = 4800
-    s._shutdown = False
     s._teardown_intentional = False
-    s._supervisor_thread = None
     s._icecast_sock = None
     # Added with the 2026-08-21 dead-uplink fix -- same rule as above.
     s._connect_confirm = 0.5
@@ -136,32 +123,85 @@ check("_teardown_encoder clears the handle", src._encoder is None)
 check("encoder process is actually dead", enc.poll() is not None,
       f"poll={enc.poll()}")
 
-print("\n3. _trigger_reconnect must fire exactly once for concurrent callers")
+def fake_connect(src, calls, fail_times=0, inside=None):
+    """_connect stand-in: fails `fail_times` times, then connects and moves bytes."""
+    state = {'n': 0}
+
+    def _connect():
+        if inside is not None:
+            inside['now'] += 1
+            inside['max'] = max(inside['max'], inside['now'])
+            time.sleep(0.02)
+            inside['now'] -= 1
+        calls.append('connect')
+        state['n'] += 1
+        if state['n'] > fail_times:
+            src.connected = True
+            src._encoder = 'ENC'
+            src._bytes_sent = 4096
+    return _connect
+
+
+def owners():
+    return [t for t in threading.enumerate() if t.name == 'Broadcastify-owner' and t.is_alive()]
+
+
+print("\n3. concurrent reports start exactly one attempt, on one owner thread")
 enc = make_stalled_encoder()
-src = new_src(enc)
+src = new_src(None)
 src.connected = False
 src._mount_wait = 0.05
 src._reconnect_backoff = 0.05
 calls = []
 src.close = lambda: calls.append('close')
-src._connect = lambda: calls.append('connect')
+src._connect = fake_connect(src, calls)
 src._note_error = lambda m: None
+n_owners_before = len(owners())
 threads = [threading.Thread(target=src._trigger_reconnect) for _ in range(8)]
 for t in threads:
     t.start()
 for t in threads:
     t.join()
-check("only one attempt counted", src._reconnect_count == 1,
-      f"count={src._reconnect_count}")
 time.sleep(1.0)
-check("reconnect worker ran once", calls.count('connect') == 1, f"calls={calls}")
+check("only one attempt counted", src._reconnect_count == 1, f"count={src._reconnect_count}")
+check("connect ran once", calls.count('connect') == 1, f"calls={calls}")
 check("flag released after the attempt", src._reconnecting is False)
+check("one owner thread", len(owners()) - n_owners_before == 1, f"{len(owners())} owners")
+check("state is streaming", src.state == 'streaming', str(src.state))
+src._shutdown = True
+src._stop.set()
+src._wake.set()
 enc.kill()
 
-print("\n4. supervisor must recover a stream nothing else is driving")
+print("\n3b. a flapping link: attempts never overlap, reports during an attempt add none")
+src = new_src(None)
+src.connected = False
+src._mount_wait = 0.05
+src._reconnect_backoff = 0.05
+calls, inside = [], {'now': 0, 'max': 0}
+src.close = lambda: None
+src._connect = fake_connect(src, calls, fail_times=4, inside=inside)
+src._note_error = lambda m: None
+stop_at = time.monotonic() + 1.5
+hammer = [threading.Thread(target=lambda: [(src._trigger_reconnect(), time.sleep(0.005))
+                                           for _ in range(200) if time.monotonic() < stop_at])
+          for _ in range(6)]
+for t in hammer:
+    t.start()
+for t in hammer:
+    t.join()
+time.sleep(0.5)
+check("never two connects at once", inside['max'] == 1, f"max concurrent={inside['max']}")
+check("one attempt per failure, then up", src._reconnect_count == 5 and src.connected,
+      f"count={src._reconnect_count} connected={src.connected}")
+src._shutdown = True
+src._stop.set()
+src._wake.set()
+
+print("\n4. the owner recovers a stream nothing else reported")
 enc = make_stalled_encoder()
 src = new_src(enc)
-src.connected = False        # dropped
+src.connected = False        # dropped, nobody called _trigger_reconnect
 src._mount_wait = 0.05
 src._reconnect_backoff = 0.05
 src._note_error = lambda m: None
@@ -169,10 +209,12 @@ reconnected = threading.Event()
 src.close = lambda: None
 src._connect = lambda: reconnected.set()
 S.SUPERVISOR_INTERVAL = 0.2
-threading.Thread(target=src._supervisor_loop, daemon=True).start()
-check("supervisor triggers reconnect unaided", reconnected.wait(timeout=5))
-check("supervisor reaped the live encoder", src._encoder is None)
-src._shutdown = True   # stop this supervisor leaking into later sections
+src._ensure_owner()
+check("owner reconnects on its own interval", reconnected.wait(timeout=5))
+check("owner reaped the live encoder first", src._encoder is None)
+src._shutdown = True   # stop this owner leaking into later sections
+src._stop.set()
+src._wake.set()
 time.sleep(0.4)
 enc.kill()
 
@@ -191,13 +233,22 @@ src._trigger_reconnect()
 time.sleep(0.5)
 check("shutdown suppresses reconnect", resurrect == [], f"calls={resurrect}")
 check("no attempt counted", src._reconnect_count == 0)
-
-S.SUPERVISOR_INTERVAL = 0.2
-t = threading.Thread(target=src._supervisor_loop, daemon=True)
-t.start()
-time.sleep(0.8)
-check("supervisor exits on shutdown", not t.is_alive())
-check("supervisor did not resurrect the stream", resurrect == [], f"calls={resurrect}")
+check("no owner started after shutdown", src._supervisor_thread is None)
+src2 = new_src(None)
+src2.connected = False
+src2._reconnect_backoff = 5.0            # owner will be waiting when we shut down
+src2._note_error = lambda m: None
+src2._connect = lambda: resurrect.append('connect2')
+src2.close = lambda: None
+src2._trigger_reconnect()
+time.sleep(0.2)
+t0 = time.monotonic()
+S.cleanup(src2)
+src2._supervisor_thread.join(2)
+check("cleanup() stops an owner mid-wait promptly", not src2._supervisor_thread.is_alive()
+      and time.monotonic() - t0 < 1.0)
+check("...without reconnecting", 'connect2' not in resurrect)
+check("state shutdown", src2.state == 'shutdown', str(src2.state))
 enc.kill()
 
 print("\n6. a deliberate close() must not queue a redundant reconnect")
@@ -217,6 +268,24 @@ time.sleep(0.4)
 check("no redundant reconnect queued", extra == [], f"calls={extra}")
 check("no attempt counted", src._reconnect_count == 0)
 enc.kill()
+
+print("\n7. reconnect() is synchronous and goes through the owner")
+src = new_src(None)
+src._mount_wait = 0.05
+src._reconnect_backoff = 0.05
+src._note_error = lambda m: None
+calls = []
+src.close = lambda: (calls.append('close'), setattr(src, 'connected', False))
+src._connect = fake_connect(src, calls)
+t0 = time.monotonic()
+S.reconnect(src, timeout=5)
+el = time.monotonic() - t0
+check("returns with the stream up", src.connected is True and calls == ['close', 'connect'], str(calls))
+check("waited the 1 s it always waited", 0.9 <= el < 3, f"{el:.2f}s")
+check("ran on the owner thread", src._supervisor_thread is not None and src._supervisor_thread.is_alive())
+src._shutdown = True
+src._stop.set()
+src._wake.set()
 
 print(f"\n{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
 sys.exit(1 if FAIL else 0)

@@ -12,6 +12,8 @@ anything; systemd services stay under systemd.
 
 import os
 import subprocess
+
+from log_util import log_exc
 import threading
 import time
 
@@ -205,7 +207,7 @@ def offload_workers(gw):
                     'detail': w.get('url', ''), 'control': False,
                 })
         except Exception:
-            pass
+            log_exc()
     return rows
 
 

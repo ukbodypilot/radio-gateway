@@ -16,6 +16,10 @@ def get_stream_stats(gw):
     _err = {
         'last_error': getattr(so, '_last_error', '') or '',
         'last_error_time': getattr(so, '_last_error_time', 0) or 0,
+        # The recovery owner's state: streaming, down, waiting, connecting,
+        # confirming, idle or shutdown (sources/stream_output.py).
+        'state': getattr(so, 'state', ''),
+        'reconnects': getattr(so, '_reconnect_count', 0),
     }
     if not so.connected:
         return dict(_err, connected=False)
