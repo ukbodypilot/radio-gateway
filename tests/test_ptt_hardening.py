@@ -363,13 +363,23 @@ def test_start_without():
     with quiet():
         ok = until(lambda: c.connected and c._rts_usb, 12)
     check("connects by itself, opens the serial port", ok and '!serial connect' in seen, str(seen))
+    # Wait for each reconnect to FINISH: it sets _open_serial as its last step,
+    # which used to overwrite the next round's value now and then.
+    finished, reopen = [], c.reopen
+
+    def tracked():
+        ok = reopen()
+        if ok and '!serial status' in seen:
+            finished.append(1)
+        return ok
+    c.reopen = tracked
     for closed_by_us in (False, True):
         c._open_serial = not closed_by_us
         seen.clear()
+        finished.clear()
         with quiet():
             conns[-1].shutdown(socket.SHUT_RDWR)        # the server restarts, its port closed
-            until(lambda: '!serial status' in seen, 12)
-            until(lambda: '!serial connect' in seen, 1)
+            until(lambda: finished, 15)
         check("CAT server restarts: " + ("serial port left closed if the operator closed it" if closed_by_us
                                          else "serial port opened again"),
               '!serial status' in seen and ('!serial connect' in seen) != closed_by_us, str(seen))
