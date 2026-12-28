@@ -232,6 +232,12 @@ class DeviceThread(threading.Thread):
                     self._start(slot, idx, rate, channels)
                     error = None
                     break
+                except ImportError as e:
+                    # Our own missing package (soxr, for a device that only
+                    # takes its own rate), not the device: say that, rather
+                    # than repeat the device's refusal of the first format.
+                    error = e
+                    self._close(slot)
                 except Exception as e:
                     error = error or e
                     self._close(slot)
