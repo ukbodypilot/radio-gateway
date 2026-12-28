@@ -4,6 +4,12 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Dead code removed** (about 500 lines): functions, methods and attributes nothing in the repo calls or reads,
+  found by checking every name against code, pages, scripts, route tables and string dispatch. Among them
+  `BusManager.update_radio_reference` (buses read the live endpoint list now), seven unused `GDriveClient`
+  wrappers, repeater-database lookups, three link-server helpers, write-only state in the SDR plugin and on the
+  gateway, two JS helpers and unused CSS rules. `POST /exit` is gone too: nothing called it, and it stopped the
+  service for good (systemd does not restart a clean exit).
 - **No stutter at the start of an over in the browser**: the PCM player filled its 200 ms cushion only once, after
   pressing play. After any pause it played with none, so each slightly late chunk was a gap. It now fills it again.
 - **AllStar receive has a cushion** of one 50 ms chunk per over: 20 ms frames into 50 ms ticks could leave a hole.
