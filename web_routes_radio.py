@@ -404,6 +404,18 @@ def handle_ic7100cmd(handler, parent):
     return
 
 
+def handle_testtone(handler, parent):
+    """POST /testtone {radio, freq}: start a test tone, or stop the one playing."""
+    length = int(handler.headers.get('Content-Length', 0))
+    try:
+        data = json_mod.loads(handler.rfile.read(length).decode('utf-8'))
+        import tone_player
+        result = tone_player.toggle(parent.gateway, data.get('radio'), data.get('freq'))
+    except Exception as e:
+        result = {'ok': False, 'error': str(e)}
+    send_json(handler, result)
+
+
 def handle_kv4pcmd(handler, parent):
     """POST /kv4pcmd"""
     length = int(handler.headers.get('Content-Length', 0))

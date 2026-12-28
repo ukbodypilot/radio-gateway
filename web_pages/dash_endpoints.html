@@ -125,6 +125,8 @@ function _epCardSkeleton(le) {
     + '<div class="link-ctrl-sep link-body">';
   if (le.capabilities && le.capabilities.ptt)
     h += '<button class="link-ptt" data-ptt-ep="'+esc(ename)+'" title="Hold to talk" aria-label="Hold to talk on '+esc(ename)+'">PTT</button>';
+  if (le.capabilities && le.capabilities.ptt && le.capabilities.audio_tx)
+    h += '<span class="ep-tones" data-tones="'+esc(ename)+'"></span>';
   h += '<div class="link-col">'
     + '<div class="link-row link-dir"><span class="link-label">RX</span>'
     +   '<div class="link-bar vu vu-tone-mono" data-vu-rx="'+esc(ename)+'"><div class="link-fill rx"></div></div>'
@@ -228,6 +230,7 @@ createStatusPoller(function(s) {
     }
     list.innerHTML = h;
     _bindLinkPtt(list);
+    toneButtons(list);
   }
 
   var connected = eps.filter(function(e){ return e.connected; }).length;

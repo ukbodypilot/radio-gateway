@@ -652,6 +652,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/gpscmd':                     'p:handle_gpscmd',
         '/kv4pcmd':                    'p:handle_kv4pcmd',
         '/linkcmd':                    'p:handle_linkcmd',
+        '/testtone':                   'p:handle_testtone',
         '/catcmd':                     'p:handle_catcmd',
         '/sdrcmd':                     'p:handle_sdrcmd',
         '/tracecmd':                   'p:handle_tracecmd',

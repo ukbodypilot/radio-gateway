@@ -22,6 +22,10 @@ All notable changes to Radio Gateway.
 - **Fleet MCP tools use SSH keys**: `endpoint_ssh` / `endpoint_reboot` log in with keys (host keys remembered on first
   contact) instead of `sshpass -p user`, and refuse tunnel endpoints, whose address is the gateway itself.
   `config_read` hides `WEB_EXTRA_USERS` hashes. `install.sh` grants `sudo tee` only on the three SDR config files.
+- **Tone 400 and Tone 1k on every radio that can transmit**: the TH-9800, KV4P, D75, IC-7100 and AllStar pages, and
+  every transmitting endpoint on the Endpoints page. Five seconds, press again to stop. One player for all of them
+  (`tone_player.py`): it refuses a radio that is already transmitting or TX-muted, says why a radio didn't key, and always
+  releases it. The KV4P page's old Stop button started a 440 Hz tone; it is gone.
 - **SDR watchdog**: nothing restarted rtl_airband or a tuner's parec if one died while running. Now a dead parec is
   restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
   5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold

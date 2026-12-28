@@ -108,6 +108,11 @@
     <span>RX (incoming COS)</span><b id="rx">—</b>
     <span>TX (keyed)</span><b id="tx">—</b>
   </div>
+  <div style="margin-top:.5rem">
+    <button class="b-mon" onclick="tone(400)" title="Send a 400 Hz test tone to the node; press again to stop">Tone 400</button>
+    <button class="b-mon" onclick="tone(1000)" title="Send a 1 kHz test tone to the node; press again to stop">Tone 1k</button>
+    <span class="sub" id="tone-msg" role="status"></span>
+  </div>
   <div style="margin-top:.5rem;font-size:.75rem;color:#888;text-transform:uppercase;letter-spacing:.05em">Local link (ASL node → gateway)</div>
   <div class="stat" style="margin-top:.25rem">
     <span>Packets in / out</span><b id="pk">—</b>
@@ -142,6 +147,21 @@ async function post(action, extra){
   const r = await fetch('/usrp/control', {method:'POST',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   return r.json();
+}
+// The plugin rewrites '/usrp/...' for the second panel, so its first part is
+// this panel's routing id.
+const RADIO = '/usrp/control'.split('/')[1];
+let _toneT = null;
+async function tone(freq){
+  const say = t => { $('tone-msg').textContent = t; };
+  clearTimeout(_toneT);
+  try {
+    const r = await fetch('/testtone', {method:'POST', headers:{'Content-Type':'application/json'},
+                                        body:JSON.stringify({radio:RADIO, freq})});
+    const d = await r.json();
+    say(!d.ok ? '✗ ' + (d.error||'failed') : d.playing ? 'sending ' + freq + ' Hz' : 'stopped');
+    if(d.playing) _toneT = setTimeout(() => say(''), d.seconds * 1000);
+  } catch(e) { say('✗ no answer from the gateway'); }
 }
 async function act(action, mode){
   const node = $('node').value.trim();

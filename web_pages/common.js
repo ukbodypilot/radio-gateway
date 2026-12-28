@@ -201,6 +201,43 @@ function holdToTalk(btn, send, opts) {
 }
 
 
+// ── Test tones ─────────────────────────────────────────────────────────────
+// <span data-tones="aioc"></span> becomes a Tone 400 and a Tone 1k button for
+// that radio (tone_player.py: routing id, endpoint name or device class). The
+// tone plays once; pressing either button while it plays stops it. Pages that
+// build their HTML later call toneButtons(root) themselves.
+function toneButtons(root) {
+  (root || document).querySelectorAll('[data-tones]').forEach(function(box) {
+    if (box.dataset.tonesReady) return;
+    box.dataset.tonesReady = '1';
+    var radio = box.dataset.tones, label = box.dataset.tonesLabel || radio, timer = null, btns = [];
+    function show(btn) {
+      clearTimeout(timer);
+      btns.forEach(function(b) { b.classList.toggle('rb-active', b === btn); b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+    }
+    [[400, 'Tone 400'], [1000, 'Tone 1k']].forEach(function(t) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = box.dataset.tonesClass || 'rb rb-sm';
+      b.textContent = t[1];
+      b.title = 'Transmit a ' + t[0] + ' Hz test tone; press again to stop';
+      b.setAttribute('aria-label', t[1] + ' on ' + label);
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', function() {
+        postJson('/testtone', {radio: radio, freq: t[0]}).then(function(d) {
+          show(d.playing ? b : null);
+          if (d.playing) timer = setTimeout(function() { show(null); }, d.seconds * 1000);
+          if (!d.ok) toast(label + ' tone: ' + (d.error || 'failed'), 'err');
+        }).catch(function() { show(null); toast(label + ' tone: no answer from the gateway', 'err'); });
+      });
+      btns.push(b);
+      box.appendChild(b);
+    });
+  });
+}
+document.addEventListener('DOMContentLoaded', function() { toneButtons(); });
+
+
 // ── Keyboard for clickable non-buttons ─────────────────────────────────────
 // A div or span marked role="button" / role="tab" with an onclick works with
 // Enter and Space too, as a real button would.
