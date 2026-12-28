@@ -139,25 +139,6 @@ class GDriveClient:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         return r.returncode == 0
 
-    def download_file(self, drive_name, local_path, subfolder=None):
-        """Download a file from Google Drive.  Returns True on success."""
-        src = self._rpath(subfolder or '') + '/' + drive_name
-        os.makedirs(os.path.dirname(local_path) or '.', exist_ok=True)
-        cmd = self._cmd('copyto', src, local_path)
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        return r.returncode == 0
-
-    def read_json(self, drive_name, subfolder=None):
-        """Read and parse a JSON file from Drive.  Returns dict or None."""
-        src = self._rpath(subfolder or '') + '/' + drive_name
-        stdout, stderr, rc = self._run('cat', src)
-        if rc != 0:
-            return None
-        try:
-            return json.loads(stdout)
-        except (json.JSONDecodeError, ValueError):
-            return None
-
     def write_json(self, data, drive_name, subfolder=None):
         """Write a dict as a JSON file to Drive.  Returns True on success."""
         import tempfile
@@ -192,40 +173,9 @@ class GDriveClient:
         except (json.JSONDecodeError, ValueError):
             return []
 
-    def create_folder(self, name, subfolder=None):
-        """Create a folder on Drive.  Returns True on success."""
-        path = self._rpath(subfolder or '') + '/' + name
-        _, _, rc = self._run('mkdir', path)
-        return rc == 0
-
-    def ensure_folder(self, name, subfolder=None):
-        """Ensure a subfolder exists.  Returns True."""
-        path = self._rpath(subfolder or '') + '/' + name
-        self._run('mkdir', path)
-        return True
-
     # -- Sharing ------------------------------------------------------------
 
-    def get_link(self, drive_name, subfolder=None):
-        """Get a shareable link for a file. Returns URL or None."""
-        path = self._rpath(subfolder or '') + '/' + drive_name
-        stdout, stderr, rc = self._run('link', path)
-        if rc == 0 and stdout.strip():
-            return stdout.strip()
-        return None
-
     # -- Convenience --------------------------------------------------------
-
-    def file_exists(self, name, subfolder=None):
-        """Check if a file exists by name.  Returns True/False."""
-        files = self.list_files(subfolder)
-        return any(f['name'] == name for f in files)
-
-    def delete_file(self, drive_name, subfolder=None):
-        """Delete a file from Drive."""
-        path = self._rpath(subfolder or '') + '/' + drive_name
-        _, _, rc = self._run('deletefile', path)
-        return rc == 0
 
     def get_status(self):
         """Return status dict for web UI / MCP.

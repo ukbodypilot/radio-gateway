@@ -90,17 +90,6 @@ def handle_restartgateway(handler, parent):
         print(f"  [restart] failed: {_e}")
     return
 
-def handle_exit(handler, parent):
-    """POST /exit"""
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(b'{"ok":true}')
-    if parent.gateway:
-        parent.gateway.restart_requested = False
-        parent.gateway.running = False
-    return
-
 def handle_gdrive_publish_tunnel(handler, parent):
     """POST /api/gdrive/publish-tunnel — push the current tunnel URL to
     Google Drive for endpoint discovery. Runs off-thread; the write can

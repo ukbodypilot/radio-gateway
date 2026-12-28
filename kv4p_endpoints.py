@@ -120,10 +120,3 @@ def execute(gw, cmd, instance=None):
         return {"ok": False, "error": str(e), "endpoint": name}
 
 
-def set_muted(gw, muted, instance=None):
-    """Toggle mute on a specific kv4p endpoint (or the first one)."""
-    src = find_endpoint(gw, instance) if instance else first_endpoint(gw)
-    if src is None:
-        return False
-    src.muted = bool(muted)
-    return True

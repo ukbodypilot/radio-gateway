@@ -157,7 +157,6 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _RoutingStatusMixin, _De
                     ctx.load_cert_chain(cert_file, key_file)
                     self._server.socket = ctx.wrap_socket(self._server.socket, server_side=True)
                     scheme = 'https'
-                    self._https_mode = https_mode
                 else:
                     print(f"  [WebConfig] HTTPS failed, falling back to HTTP")
 

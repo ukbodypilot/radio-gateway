@@ -145,7 +145,6 @@ def handle_transcribe_config(handler, parent):
                 _parts = _v.split('/', 1)
                 tx._model_key = _v
                 tx._engine = _parts[0]
-                tx._model_size = _parts[1]
                 tx._save()
                 result = {'ok': True, 'note': 'model change takes effect on restart'}
         elif key == 'mode':

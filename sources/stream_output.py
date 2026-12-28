@@ -894,11 +894,6 @@ class StreamOutputSource:
         """Seconds since connection."""
         return time.time() - self._connect_time if self._connect_time else 0
 
-    @property
-    def bytes_sent_mb(self):
-        """MB sent."""
-        return self._bytes_sent / (1024 * 1024)
-    
     def cleanup(self):
         """Shut the stream down. Alias for close() — the gateway's shutdown
         path calls cleanup() on every source uniformly.

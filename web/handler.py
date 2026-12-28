@@ -543,7 +543,6 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/soundboard/categories':      'p:handle_soundboard_categories',
         '/tts/engine':                 'p:handle_tts_engine',
         '/recordingsdelete':           'p:handle_recordingsdelete',
-        '/exit':                       'p:handle_exit',
         '/routing/cmd':                'p:handle_routing_cmd',
         '/desk/cmd':                   'p:handle_desk_cmd',
         # Exact match wins before the '/loop/' prefix below.

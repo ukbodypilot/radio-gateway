@@ -81,7 +81,6 @@ class BusManager:
         self._tick_err_state = {}
         self._pcm_drain_count = 0
         self._pcm_drain_multi = 0
-        self._pcm_drain_zero = 0
         self._pcm_drain_diag = time.time()
         self._running = False
         self._thread = None
@@ -820,57 +819,6 @@ class BusManager:
             cmd['owner'] = 'bus:auto'
         srv.send_command_to(ep, cmd)
         self.gateway._link_ptt_active[ep] = bool(srv.ptt_holders(ep))
-
-    def update_radio_reference(self, source_id):
-        """Hot-swap a bus's radio reference when a link endpoint reconnects.
-
-        Finds any bus whose radio matches *source_id* (sanitised) and
-        replaces it with the current object from gw.link_endpoints.
-        Also re-checks the routing config to catch TX-only buses where
-        the old radio object may have been garbage collected on disconnect.
-        No bus teardown — just swaps the pointer.
-        """
-        gw = self.gateway
-        new_radio = None
-        ep_name = None
-        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
-            if getattr(src, 'source_id', None) == source_id:
-                new_radio = src
-                ep_name = name
-                break
-        if not new_radio:
-            return
-
-        # Load routing config to find which buses use this endpoint
-        _tx_sink_id = source_id + '_tx'
-        connections = (self._routing() or {}).get('connections', [])
-
-        # Find bus IDs that have this endpoint as source or TX sink
-        _bus_ids_for_ep = set()
-        for c in connections:
-            if c['type'] == 'source-bus' and c['from'] == source_id:
-                _bus_ids_for_ep.add(c['to'])
-            if c['type'] == 'bus-sink' and c['to'] == _tx_sink_id:
-                _bus_ids_for_ep.add(c['from'])
-
-        for bus_id, bus in self._busses.items():
-            # Match by endpoint_name on current radio (if it's still alive)
-            if hasattr(bus, '_radio') and bus._radio is not None:
-                old_id = getattr(bus._radio, 'endpoint_name', '')
-                if old_id == ep_name:
-                    bus.set_radio(new_radio)
-                    print(f"  [BusManager] Hot-swapped radio on bus '{bus_id}': {ep_name}")
-                    continue
-            # Match by routing config (catches stale/None radio references)
-            if bus_id in _bus_ids_for_ep and hasattr(bus, '_radio'):
-                bus.set_radio(new_radio)
-                print(f"  [BusManager] Hot-swapped radio on bus '{bus_id}': {ep_name} (from routing)")
-            # Also check TX source slots
-            for slot in getattr(bus, '_tx_sources', []):
-                old_id = getattr(slot.source, 'endpoint_name', '')
-                if old_id == ep_name:
-                    slot.source = new_radio
-                    print(f"  [BusManager] Hot-swapped TX source on bus '{bus_id}': {ep_name}")
 
     def _load_and_create_busses(self, only=None):
         """Read routing_config.json and create bus instances (all, or the ids

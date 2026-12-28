@@ -108,12 +108,10 @@ class FilePlaybackSource(AudioSource):
         
         # Step 1: Look for station_id (key 0)
         # Priority: station_id.mp3 > station_id.wav > station_id.*
-        station_id_found = False
         for ext in ['.mp3', '.wav', '.ogg', '.flac', '.m4a']:
             path = os.path.join(self.announcement_directory, f'station_id{ext}')
             if os.path.exists(path):
                 file_map['0'] = (path, os.path.basename(path))
-                station_id_found = True
                 break
         
         # Step 2: Look for numbered files (1_ through 9_)
@@ -157,9 +155,6 @@ class FilePlaybackSource(AudioSource):
                 self.file_status[key]['exists'] = True
                 self.file_status[key]['path'] = filepath
                 self.file_status[key]['filename'] = filename
-
-        # Step 5: Print file mapping (will be displayed before status bar)
-        self.file_mapping_display = self._generate_file_mapping_display(file_map, station_id_found)
 
         # Step 6: Kick off soundboard prefetch in the background. Must NOT
         # block startup — the original synchronous call wedged the entire
@@ -618,45 +613,6 @@ class FilePlaybackSource(AudioSource):
             # Say so rather than leaving slots mysteriously blank.
             print(f"  [Soundboard] {len(slots)} slot(s) left unfilled — widen "
                   f"SOUNDBOARD_CATEGORIES or raise SOUNDBOARD_MAX_SECONDS")
-    
-    def _generate_file_mapping_display(self, file_map, station_id_found):
-        """Generate the file mapping display string"""
-        lines = []
-        lines.append("=" * 60)
-        lines.append("FILE PLAYBACK MAPPING")
-        lines.append("=" * 60)
-        
-        if not file_map:
-            lines.append("No audio files found in: " + self.announcement_directory)
-            lines.append("Supported formats: .mp3, .wav, .ogg, .flac, .m4a")
-            lines.append("")
-            lines.append("Naming conventions:")
-            lines.append("  station_id.mp3 or station_id.wav  → Key [0]")
-            lines.append("  1_filename.mp3                    → Key [1]")
-            lines.append("  2_filename.wav                    → Key [2]")
-            lines.append("  Or place any audio files and they'll auto-assign to keys 1-9")
-            lines.append("=" * 60)
-            return "\n".join(lines)
-        
-        # Show all keys 1-9 then 0 (matching status bar order)
-        # Format: "Key [N]: filename.mp3" or "Key [N]: <none>"
-        
-        # Numbered slots - Announcements
-        for key in self.slot_keys():
-            if key in file_map:
-                lines.append(f"Key [{key}]: {file_map[key][1]}")
-            else:
-                lines.append(f"Key [{key}]: <none>")
-        
-        # Key 0 - Station ID (at end, matching status bar)
-        if '0' in file_map:
-            lines.append(f"Key [0]: {file_map['0'][1]}")
-        else:
-            lines.append(f"Key [0]: <none>")
-        
-        lines.append("=" * 60)
-        
-        return "\n".join(lines)
     
     def queue_file(self, filepath, target_rms_db=None):
         """Pre-decode an audio file and add it to the playback queue.

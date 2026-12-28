@@ -97,7 +97,6 @@ class RepeaterManager:
         self._loaded_states = []   # which states are loaded
         self._last_lat = 0.0
         self._last_lon = 0.0
-        self._last_radius = 0.0
         self._last_refresh = 0
         self.last_error = ''
 
@@ -156,29 +155,6 @@ class RepeaterManager:
 
         results.sort(key=lambda x: x['distance_km'])
         return results
-
-    def get_tune_params(self, callsign, frequency=None):
-        """Get radio tune parameters for a specific repeater.
-
-        Returns dict with frequency, input_frequency, offset, offset_sign,
-        ctcss_tone — suitable for passing to radio plugins.
-        """
-        with self._lock:
-            for r in self._repeaters:
-                if r['callsign'] == callsign:
-                    if frequency and abs(r['outputFrequency'] - frequency) > 0.001:
-                        continue
-                    return {
-                        'frequency': r['outputFrequency'],
-                        'input_frequency': r['inputFrequency'],
-                        'offset': r.get('offset', 0),
-                        'offset_sign': r.get('offsetSign', ''),
-                        'ctcss_tone': r.get('ctcssTx', 0),
-                        'band': r.get('band', ''),
-                        'callsign': r['callsign'],
-                        'city': r.get('nearestCity', ''),
-                    }
-        return None
 
     def refresh(self):
         """Force re-download and reload."""

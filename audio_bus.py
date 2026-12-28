@@ -549,13 +549,6 @@ class AudioBus:
         elif hasattr(radio, 'write_tx_audio'):
             radio.write_tx_audio(pcm)
 
-    def get_source_slot(self, name):
-        """Get a SourceSlot by source name."""
-        for slot in self.source_slots:
-            if slot.source.name == name:
-                return slot
-        return None
-
     def tick(self, chunk_size):
         """Process one audio cycle. Override in subclasses."""
         raise NotImplementedError

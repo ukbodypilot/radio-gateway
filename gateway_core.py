@@ -204,31 +204,20 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.last_sound_time = 0
         self.last_audio_capture_time = 0
         self.audio_capture_active = False
-        self.last_status_print = 0
         self.rx_audio_level = 0  # Received audio level (Mumble → Radio)
         self.tx_audio_level = 0  # Transmitted audio level (Radio → Mumble)
         self.sv_audio_level = 0  # Audio level sent to remote client (SV bar)
         self.last_rx_audio_time = 0  # When we last received audio
 
         self.last_stream_error = "None"
-        self.mumble_buffer_full_count = 0  # Track buffer full warnings
-        self.last_buffer_clear = 0  # Last time we cleared the buffer
-        
-        # VOX (Voice Operated Switch) state for Radio → Mumble
-        self.vox_active = False
-        self.vox_level = 0.0
-        self.last_vox_active_time = 0
-        
+
         # VAD (Voice Activity Detection) state
         self.vad_active = False
         self.vad_envelope = 0.0
         self.vad_open_time = 0  # When VAD opened
         self.vad_close_time = 0  # When VAD closed
         self.vad_transmissions = 0  # Count of transmissions
-        
-        # Stream health monitoring
-        self.last_successful_read = time.time()
-        
+
         # Mute controls (keyboard toggle)
         self.tx_muted = False  # Mute Mumble → Radio (press 't')
         self.rx_muted = False  # Mute Radio → Mumble (press 'r')

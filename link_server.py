@@ -418,25 +418,6 @@ class GatewayLinkServer:
             self._heartbeat_thread.join(timeout=3)
         print("  [Link] Server stopped")
 
-    def send_audio_to_all(self, pcm, exclude=None):
-        """Send PCM audio to all connected endpoints (async, never blocks).
-
-        *exclude* is an optional set of endpoint names to skip.
-        """
-        header = GatewayLinkProtocol._HEADER.pack(GatewayLinkProtocol.AUDIO, len(pcm))
-        frame_data = header + pcm
-        with self._endpoints_lock:
-            snapshot = list(self._endpoints.values())
-        for ep in snapshot:
-            if exclude and ep.name in exclude:
-                continue
-            try:
-                ep._send_queue.put_nowait(frame_data)
-            except _queue_full:
-                pass  # queue full — drop
-            except Exception:
-                log_exc()
-
     def send_audio_to(self, name, pcm):
         """Send PCM audio to a specific endpoint by name."""
         self._send_to(name, GatewayLinkProtocol.AUDIO, pcm)
@@ -526,17 +507,6 @@ class GatewayLinkServer:
         finally:
             with self._pending_acks_lock:
                 self._pending_acks.pop(cmd_id, None)
-
-    def send_status_to(self, name, status):
-        """Send a status dict to a specific endpoint by name."""
-        self._send_to(name, GatewayLinkProtocol.STATUS,
-                      json.dumps(status).encode('utf-8'))
-
-    @property
-    def connected_count(self):
-        """Number of currently connected endpoints."""
-        with self._endpoints_lock:
-            return len(self._endpoints)
 
     def get_endpoint_names(self):
         """Return list of connected endpoint names."""

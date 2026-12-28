@@ -296,12 +296,6 @@ function fmtSecs(s) {
   return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
 }
 
-function fmtTimestamp(ts) {
-  if (!ts) return '--';
-  try { return new Date(ts).toLocaleTimeString(); }
-  catch(e) { return typeof ts === 'string' ? ts.slice(11, 19) : '--'; }
-}
-
 function fmtDuration(s) {
   if (!s || isNaN(s)) return '0:00';
   var m = Math.floor(s / 60), sec = Math.floor(s % 60);
@@ -339,7 +333,6 @@ function setFlash(el, text) {
 // Change-detection DOM helpers — skip the write if value is already current.
 function setText(el, val) { if (el && el.textContent !== String(val)) el.textContent = String(val); }
 function setClass(el, cls) { if (el && el.className !== cls) el.className = cls; }
-function setHTML(el, html) { if (el && el.innerHTML !== html) el.innerHTML = html; }
 
 // ── Status-row builders ────────────────────────────────────────────────────
 // Shared renderers for the label/value readout grammar (.st-row / .st-item /

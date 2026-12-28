@@ -619,13 +619,7 @@ function _d75flash(msg, cls) {
 
 function d75svcAction(action) {
   var detail = document.getElementById('d75-status-detail');
-  function setDetail(text, cls) {
-    detail.className = 'detail' + (cls ? ' ' + cls : '');
-    detail.textContent = text;
-  }
-  // .detail defaults to warn color; override with .ok or .err via class swap.
-  // But .detail is a fixed style. Use inline class logic to swap colors via d75-val variants.
-  // Simpler: use d75-val.ok/err on the detail by re-using those color rules.
+  // .detail defaults to the warn colour; d75-val ok/err/warn swap it.
   function setDetailVal(text, cls) {
     detail.textContent = text;
     detail.className = 'detail ' + (cls === 'ok' ? 'd75-val ok' : cls === 'err' ? 'd75-val err' : cls === 'warn' ? 'd75-val warn' : '');

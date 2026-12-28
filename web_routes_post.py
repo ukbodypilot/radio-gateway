@@ -29,7 +29,7 @@ from web_routes_automation  import (handle_automationcmd, handle_refreshsounds,
 from web_routes_system  import (
     handle_key, handle_gpscmd, handle_reboothost,
     handle_restartgateway,
-    handle_exit, handle_config_form, handle_gdrive_publish_tunnel,
+    handle_config_form, handle_gdrive_publish_tunnel,
 )
 from web_routes_manager  import (
     handle_manager_toggle, handle_manager_config,

@@ -149,7 +149,7 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
      60–80 %: green + amber strip from 60–N (no red yet)
      80–100%: green + amber + red strip from 80–N
    Amber and red can ONLY appear once the bar reaches their tick positions. */
-.bar.bar-rx, .bar.bar-tx {
+.bar.bar-rx {
   background-color: var(--t-bg);
   background-image: linear-gradient(to right,
     var(--t-ok)   0px,   var(--t-ok)   60px,
@@ -161,8 +161,7 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
   transition: width 220ms cubic-bezier(.06, .9, .25, 1);
 }
 /* Tone overrides — fixed colour regardless of level (e.g. RAM as accent). */
-.bar.bar-rx.tone-accent, .bar.bar-tx.tone-accent { background: var(--t-text-dim); }
-.bar.bar-rx.tone-warn,   .bar.bar-tx.tone-warn   { background: var(--t-warn); }
+.bar.bar-rx.tone-accent { background: var(--t-text-dim); }
 /* Legacy whole-bar colours — kept for non-sysBar callers. */
 .bar.warn   { background:var(--t-warn); }
 .bar.err    { background:var(--t-err); }
@@ -235,7 +234,6 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 .link-row.link-dir .link-bar { flex:1 1 180px; }
 .link-ctl { display:flex; align-items:center; gap:var(--s-2); flex:0 0 auto; }
 .link-row.mt-1 { margin-top:var(--s-1); }
-.link-meta { font-size:var(--f-xs); color:var(--t-text-dim); margin-bottom:var(--s-2); }
 
 /* ── Control panels (Playback + Transmit) ── */
 .ctrl-btn {

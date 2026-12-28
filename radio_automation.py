@@ -99,40 +99,12 @@ class RepeaterDatabase:
         a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
         return R * 2 * math.asin(math.sqrt(a))
 
-    def query(self, band=None, max_distance=None, count=10):
-        """Return repeaters matching filters, sorted by distance."""
-        results = self._filter(band, max_distance)
-        results.sort(key=lambda r: r.get('distance_mi') or 99999)
-        return results[:count]
-
-    def by_callsign(self, callsign):
-        """Find a repeater by callsign (case-insensitive)."""
-        cs = callsign.upper()
-        for r in self._repeaters:
-            if r['callsign'].upper() == cs:
-                return r
-        return None
-
-    def by_frequency(self, freq, tolerance=0.005):
-        """Find repeaters near a frequency (MHz)."""
-        return [r for r in self._repeaters if abs(r['frequency'] - freq) <= tolerance]
-
     def random_selection(self, count=5, band=None, max_distance=None):
         """Return random repeaters matching filters."""
         pool = self._filter(band, max_distance)
         if len(pool) <= count:
             return pool
         return random.sample(pool, count)
-
-    def to_summary(self, repeaters=None):
-        """Compact text summary for AI consumption."""
-        reps = repeaters or self._repeaters[:20]
-        lines = []
-        for r in reps:
-            dist = f" ({r['distance_mi']:.1f}mi)" if r.get('distance_mi') else ""
-            tone = f" PL {r['pl_tone']}" if r.get('pl_tone') else ""
-            lines.append(f"{r['frequency']:.4f} {r['callsign']} {r['city']}, {r['state']}{tone}{dist}")
-        return '\n'.join(lines)
 
     def _filter(self, band=None, max_distance=None):
         """Filter repeaters by band and distance."""
@@ -183,27 +155,6 @@ class RadioController:
                 return self._tune_sdr(frequency, mode)
             elif radio == 'th9800':
                 return self._tune_th9800(frequency, pl_tone)
-            else:
-                return {'ok': False, 'error': f'Unknown radio: {radio}'}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)}
-
-    def get_state(self, radio):
-        """Get current state of a radio."""
-        radio = radio.lower()
-        try:
-            if radio == 'sdr':
-                mgr = self._gw.web_config_server
-                mgr = getattr(mgr, 'sdr_manager', None) if mgr else None
-                if mgr:
-                    return {'ok': True, 'frequency': mgr.frequency, 'modulation': mgr.modulation}
-                return {'ok': False, 'error': 'SDR not available'}
-            elif radio == 'th9800':
-                cat = self._gw.cat_client
-                if cat:
-                    state = cat.get_radio_state()
-                    return {'ok': True, **state}
-                return {'ok': False, 'error': 'TH-9800 not connected'}
             else:
                 return {'ok': False, 'error': f'Unknown radio: {radio}'}
         except Exception as e:

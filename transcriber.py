@@ -577,10 +577,6 @@ class RadioTranscriber:
         if listener not in self._listeners:
             self._listeners.append(listener)
 
-    def remove_listener(self, listener):
-        if listener in self._listeners:
-            self._listeners.remove(listener)
-
     def register_worker(self, url: str, name: str = '', meta: dict | None = None) -> dict:
         """Add or refresh a self-registering remote worker.
 

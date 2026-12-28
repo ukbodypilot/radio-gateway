@@ -94,9 +94,6 @@ class Regulars:
                 and len(self.days[r]) >= FOLD_MIN_DAYS and cs.near_miss(call, r)]
         return cand[0] if len(cand) == 1 else call
 
-    def regular_days(self, call):
-        return len(self.days.get(call, ()))
-
 
 class Identifier:
     def __init__(self, store, uls, regulars=None):

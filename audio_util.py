@@ -566,7 +566,6 @@ class AudioProcessor:
         self.highpass_state = None
         self.lowpass_state = None
         self.gate_envelope = 0.0
-        self.dfn_stream = None
         # Off-tick denoise worker + fixed-lag delay line (see _apply_dfn).
         # The tick hands chunk N to the worker and emits chunk N-DN_LAG:
         # the denoised copy if the worker finished it, else the DRY copy of

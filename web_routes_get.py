@@ -952,7 +952,7 @@ def handle_routing_levels(handler, parent):
 from web_routes_packet import _pkt_json, handle_winlink_api, handle_packet_status
 from web_routes_packet import handle_packet_packets, handle_packet_aprs_stations
 from web_routes_packet import handle_packet_bbs_buffer, handle_packet_log
-from web_routes_loop import handle_loop_api, handle_loop_post
+from web_routes_loop import handle_loop_api
 
 
 

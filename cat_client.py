@@ -405,16 +405,6 @@ class RadioCATClient:
         self._logmsg(f"  CAT RTS asked={usb_controlled} now={self._rts_usb}: {resp}")
         return resp
 
-    def get_rts(self):
-        """Return last known RTS state. True = USB Controlled, False = Radio Controlled."""
-        return self._rts_usb
-
-    def get_serial_status(self):
-        """Return cached serial connection state (set by connect/disconnect commands).
-        Does NOT poll TH9800_CAT — polling over TCP steals radio packets and
-        causes lock contention that stalls button commands."""
-        return self._serial_connected
-
     def get_radio_state(self):
         """Return full radio state dict for web dashboard."""
         return {
