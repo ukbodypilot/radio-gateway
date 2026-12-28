@@ -345,6 +345,11 @@ DEFAULTS = {
     # Judged from the TCP peer address; tunnel visitors arrive via loopback and still log in.
     # Anyone on your Wi-Fi can then key the radios.
     'WEB_LAN_NO_LOGIN': False,
+    # Extra host names the dashboard answers to, comma separated (".example.com" = that domain
+    # and everything under it; "*" turns the check off). Already allowed with no setting: IP
+    # addresses, localhost, this machine's hostname (also under .local/.lan/.home/.ts.net),
+    # DDNS_HOSTNAME and the Cloudflare tunnel. Any other name gets 421: a guard against DNS rebinding.
+    'WEB_ALLOWED_HOSTS': '',
     'WEB_CONFIG_HTTPS': 'false',  # false, self-signed, or letsencrypt (a string: a bool default coerced 'self-signed' to False)
     'GATEWAY_NAME': '',           # Display name shown at top of dashboard (blank = none)
     'WEB_THEME': 'grey',          # Dashboard color theme: grey, blue, red, green, purple, amber, teal, pink
@@ -828,7 +833,7 @@ LAYOUT = [
     ]),
     ('web', 'Web Configuration', [
         'ENABLE_WEB_CONFIG', 'WEB_CONFIG_PORT', 'WEB_CONFIG_USERNAME', 'WEB_CONFIG_PASSWORD',
-        'WEB_LAN_NO_LOGIN', 'WEB_CONFIG_HTTPS', 'GATEWAY_NAME', 'WEB_THEME', 'APP_LINKS',
+        'WEB_LAN_NO_LOGIN', 'WEB_ALLOWED_HOSTS', 'WEB_CONFIG_HTTPS', 'GATEWAY_NAME', 'WEB_THEME', 'APP_LINKS',
         'ENABLE_WEB_MIC', 'WEB_MIC_VOLUME',
         'WEB_MIC_KEY_TIMEOUT', 'WEB_MIC_MAX_TX',
         'ENABLE_WEB_MONITOR', 'WEB_MONITOR_VOLUME', 'MONITOR_VAD_THRESHOLD',

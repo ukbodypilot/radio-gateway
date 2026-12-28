@@ -192,6 +192,7 @@ class _ConfigFormMixin:
         'WEB_CONFIG_USERNAME': 'web UI login name (default user)',
         'WEB_CONFIG_PASSWORD': 'default "user"; blank keeps the current one',
         'WEB_LAN_NO_LOGIN': 'home network / Tailscale need no login; the tunnel always does',
+        'WEB_ALLOWED_HOSTS': 'other names you open the dashboard by (IPs, hostname, tunnel already work)',
         'WEB_EXTRA_USERS': 'more logins, hashed: python3 tools/web_user.py add <name>',
         'WEB_TUNNEL_ALLOW_NO_PASSWORD': 'serve the whole UI through the tunnel with no password (not recommended)',
         'TUNNEL_SHORT_LINKS': 'spoo.me short link to the tunnel in emails; needs a non-default web password',

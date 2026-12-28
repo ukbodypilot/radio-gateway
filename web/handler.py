@@ -18,6 +18,36 @@ from web import auth_guard
 _REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+_CONTAINER_NETS = None
+_CONTAINER_IFACE_PREFIXES = ('docker', 'br-', 'veth', 'cni', 'podman', 'virbr', 'lxc', 'lxd')
+
+
+def _container_nets():
+    """Subnets of this machine's container bridge interfaces, read once from
+    `ip -o addr`. Empty if `ip` isn't there."""
+    global _CONTAINER_NETS
+    if _CONTAINER_NETS is None:
+        import ipaddress
+        import subprocess
+        nets = []
+        try:
+            out = subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True,
+                                 text=True, timeout=3).stdout
+            for line in out.splitlines():
+                f = line.split()
+                # "5: docker0    inet 172.17.0.1/16 brd ... scope global docker0"
+                if len(f) >= 4 and f[2] in ('inet', 'inet6') and \
+                        f[1].rstrip(':').startswith(_CONTAINER_IFACE_PREFIXES):
+                    try:
+                        nets.append(ipaddress.ip_interface(f[3]).network)
+                    except ValueError:
+                        pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _CONTAINER_NETS = tuple(nets)
+    return _CONTAINER_NETS
+
+
 class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     """Request handler for the web UI, API and WebSocket endpoints.
 
@@ -35,6 +65,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     password = ''     # WEB_CONFIG_PASSWORD; empty means no auth
     tunnel_allow_open = False  # WEB_TUNNEL_ALLOW_NO_PASSWORD
     lan_no_login = False       # WEB_LAN_NO_LOGIN
+    allowed_hosts = ()         # WEB_ALLOWED_HOSTS, parsed by host_check.parse_allowed
 
     protocol_version = "HTTP/1.1"  # Required for WebSocket upgrade
 
@@ -55,6 +86,11 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
     # ── Access control ───────────────────────────────────────────
     # _check_access() runs first on every request. In order:
+    #   0. Host check (DNS rebinding, web/host_check.py). A Host header that
+    #      doesn't name this gateway gets 421, except on the routes below that
+    #      are open to everyone anyway (endpoint updates, /ws/link, the Family
+    #      Locator user pages), so endpoints that know the gateway by some
+    #      other name keep working.
     #   1. Cross-site check (CSRF). A POST or WebSocket upgrade whose Origin
     #      is not this server is refused, and so is a cross-site GET that
     #      isn't a top-level visit to a page. Browsers attach Basic auth
@@ -98,14 +134,14 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _check_access(self):
         path = self.path.split('?', 1)[0]
+        if path in self._ENDPOINT_UPDATE_PATHS or path == self._LINK_WS_PATH:
+            return self._check_same_origin(path)
+        if self._login_free(path):
+            return self._check_same_origin(path)
+        if not self._check_host():
+            return False
         if not self._check_same_origin(path):
             return False
-        if path in self._ENDPOINT_UPDATE_PATHS:
-            return True
-        if path == self._LINK_WS_PATH:
-            return True
-        if self._login_free(path):
-            return True
         # Prometheus on the box scrapes /metrics with no credentials.
         if path == '/metrics' and self._from_this_box():
             return True
@@ -121,11 +157,49 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return True
         return self._check_auth()
 
+    def _tunnel_hosts(self):
+        gw = getattr(self.parent, 'gateway', None)
+        tunnel = getattr(gw, 'cloudflare_tunnel', None)
+        if not tunnel:
+            return ()
+        try:
+            url = tunnel.get_url()
+        except Exception:
+            log_exc()
+            return ()
+        if not url:
+            return ()
+        from urllib.parse import urlsplit
+        return (urlsplit(url).netloc,)
+
+    def _check_host(self):
+        from web import host_check
+        host = self.headers.get('Host', '')
+        if host_check.is_allowed(host, self.allowed_hosts, self._tunnel_hosts()):
+            return True
+        shown = ''.join(ch if ' ' < ch <= '~' else '?' for ch in host)[:80]
+        msg = (f"Unknown host name {shown!r}. If this is your gateway, add it to "
+               "WEB_ALLOWED_HOSTS in gateway_config.txt.")
+        print(f"  [WebConfig] 421 {self.command} {self.path.split('?', 1)[0][:60]} "
+              f"from {self.client_address[0]}: unknown Host {shown!r}")
+        try:
+            body = msg.encode('utf-8')
+            self.send_response(421)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return False
+
     _HOME_NETS = None
 
     def _from_home_network(self):
         """The TCP peer itself is a LAN or Tailscale address (never loopback, so never
-        the tunnel). Headers are not consulted: they can be forged, the socket can't."""
+        the tunnel). Headers are not consulted: they can be forged, the socket can't.
+        Docker and Podman bridges on this machine (172.17.0.0/16 and friends sit
+        inside 172.16.0.0/12) are not the home network: a container must log in."""
         import ipaddress
         if GatewayRequestHandler._HOME_NETS is None:
             GatewayRequestHandler._HOME_NETS = [ipaddress.ip_network(n) for n in (
@@ -137,6 +211,8 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return False
         if a.version == 6 and a.ipv4_mapped:
             a = a.ipv4_mapped
+        if any(a in n for n in _container_nets()):
+            return False
         return any(a in n for n in GatewayRequestHandler._HOME_NETS)
 
     def _from_this_box(self):
@@ -158,16 +234,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         """host[:port] values that count as this server, lower case."""
         hosts = {self.headers.get('Host', ''),
                  self.headers.get('X-Forwarded-Host', '')}
-        gw = getattr(self.parent, 'gateway', None)
-        tunnel = getattr(gw, 'cloudflare_tunnel', None)
-        try:
-            url = tunnel.get_url() if tunnel else None
-        except Exception:
-            log_exc()
-            url = None
-        if url:
-            from urllib.parse import urlsplit
-            hosts.add(urlsplit(url).netloc)
+        hosts.update(self._tunnel_hosts())
         return {h.strip().lower() for h in hosts if h and h.strip()}
 
     def _check_same_origin(self, path):

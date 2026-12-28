@@ -950,6 +950,12 @@ WEB_EXTRA_USERS =
 # address, which a tunnel visitor can't fake); the Cloudflare tunnel still asks.
 # Anyone on your Wi-Fi can then reach everything, transmit included.
 WEB_LAN_NO_LOGIN = false
+# Other host names you open the dashboard by, comma separated (".example.com" covers a domain
+# and everything under it). IP addresses, localhost, this machine's hostname (also as
+# name.local / name.lan / name.<tailnet>.ts.net), DDNS_HOSTNAME and the Cloudflare tunnel need
+# no entry. Any other name gets "421 Unknown host name": a guard against DNS rebinding, where
+# a website on your Wi-Fi points its own name at the gateway. "*" turns the check off.
+WEB_ALLOWED_HOSTS =
 WEB_CONFIG_HTTPS = false           # false, self-signed, or letsencrypt (uses DDNS_HOSTNAME)
 ENABLE_CLOUDFLARE_TUNNEL = false   # free public HTTPS via *.trycloudflare.com (no port fwd needed)
 # Through the tunnel the web UI needs WEB_CONFIG_PASSWORD: without one it

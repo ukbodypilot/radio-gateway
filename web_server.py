@@ -134,6 +134,8 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _RoutingStatusMixin, _De
             'extra_users': __import__('web_users').parse(self.config.WEB_EXTRA_USERS),
             'lan_no_login': str(self.config.WEB_LAN_NO_LOGIN).strip().lower() in ('true', '1', 'yes', 'on'),
             'tunnel_allow_open': bool(self.config.WEB_TUNNEL_ALLOW_NO_PASSWORD),
+            'allowed_hosts': __import__('web.host_check', fromlist=['x']).parse_allowed(
+                f"{self.config.WEB_ALLOWED_HOSTS},{self.config.DDNS_HOSTNAME}"),
         })
 
         try:
