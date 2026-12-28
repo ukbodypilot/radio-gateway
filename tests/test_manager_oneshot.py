@@ -36,6 +36,7 @@ class Stub:
     _find_report        = ME_cls._find_report
     _write_error_report = ME_cls._write_error_report
     _claude_bin         = ME_cls._claude_bin
+    _permission_args    = ME_cls._permission_args
     _ONESHOT_SYSTEM     = ME_cls._ONESHOT_SYSTEM
 
     def __init__(self, **cfg):

@@ -928,6 +928,10 @@ SMART_ANNOUNCE_3_TAIL_TEXT =
 MANAGER_CLAUDE_BIN =                     # blank -> $CLAUDE_BIN, then ~/.local/bin/claude
 MANAGER_CLAUDE_MODEL = sonnet
 MANAGER_MAX_TURNS = 40                   # hard cap on tool-use turns per run
+# Tools the run may use, as for `claude --allowedTools` (comma separated), e.g.
+# Read,Grep,Glob,Bash(curl:*),Bash(systemctl status:*),Bash(journalctl:*),Bash(ping:*)
+# Blank = every tool, permission prompts skipped (the run can do anything you can).
+MANAGER_ALLOWED_TOOLS =
 
 [web]
 # Web-based configuration editor and live dashboard

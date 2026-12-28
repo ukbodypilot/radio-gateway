@@ -458,6 +458,11 @@ DEFAULTS = {
     'MANAGER_CLAUDE_BIN': '',        # blank -> $CLAUDE_BIN, then ~/.local/bin/claude
     'MANAGER_CLAUDE_MODEL': 'sonnet',
     'MANAGER_MAX_TURNS': 40,
+    # Tools the manager's `claude -p` may use, as for `claude --allowedTools`, e.g.
+    # "Read,Grep,Glob,Bash(curl:*),Bash(systemctl status:*),Bash(journalctl:*)".
+    # Blank = every tool with permission prompts skipped (--dangerously-skip-permissions),
+    # which is how the checks and repairs have always run.
+    'MANAGER_ALLOWED_TOOLS': '',
 
     # Advanced
 }
@@ -871,6 +876,7 @@ NOT_IN_FORM = {
     'MANAGER_CLAUDE_BIN': 'file only',
     'MANAGER_CLAUDE_MODEL': 'file only',
     'MANAGER_MAX_TURNS': 'file only',
+    'MANAGER_ALLOWED_TOOLS': 'file only',
     'PACKET_PAT_PORT': 'file only',
     'PACKET_RADIO_ENDPOINT': 'file only',
     'SDR_MODE': 'file only; the SDR page persists its own mode',

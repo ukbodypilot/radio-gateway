@@ -6,21 +6,32 @@ built to be safe to expose:
 
   * Allowlist, fail closed. Only the tools in REMOTE_TOOLS (read) and
     WRITE_TOOLS (routing, mute, gain, SDR tuning, speaker labels, Fleet
-    Manager) are served; a new gateway tool is NOT exposed until someone adds
+    Manager acknowledge) are served; a new gateway tool is NOT exposed until someone adds
     it here. No PTT/TTS/CW, restart, config edit, delete, or shell tool is
     listed. Routing changes are allowed on every bus, including ones that
     feed a radio (Robin's call, 2026-11-29): each write logs the state before
-    it so it can be put back.
+    it so it can be put back. manager_run is not served (2026-12-28): it
+    starts a `claude -p` with permissions skipped on the gateway, and a
+    remote caller shouldn't be one prompt away from that.
   * HTTP guard. In this process every urllib request is checked against the
     exact gateway paths those tools use (GET_PATHS / POST_ACTIONS) plus
     Prometheus' read API. Even a tool tricked into building an odd path
     (usrp_status takes a node_id that becomes part of the URL) cannot reach
     a write endpoint.
   * OAuth 2.1 (PKCE, dynamic client registration) with a single-user
-    passphrase login page. Redirects only to claude.ai's callback.
+    passphrase login page. Redirects only to claude.ai's callback. Failed
+    logins are throttled per client IP (5 per 15 minutes), so a stranger
+    can't lock Robin out; a much higher ceiling across all IPs still stops
+    a spread-out guessing run. Registration can be closed once claude.ai is
+    connected (close-registration); while open, a full client table refuses
+    new clients instead of evicting the oldest (which was Robin's).
   * Source-IP check: the machine-to-machine paths (/mcp, /token, /register,
     discovery) only answer Anthropic's published outbound ranges. The
     browser-facing /authorize and /login are exempt (that is Robin's phone).
+    A loopback caller with no forwarded-IP header passes only when it also
+    names 127.0.0.1/localhost as Host (testing on the box): a request that
+    reached us through Funnel names the public host, so it must carry the
+    forwarded IP and be in Anthropic's ranges.
   * Every tool call, denied HTTP request and login attempt is logged to
     logs/remote_mcp.log.
 
@@ -39,6 +50,8 @@ Config (environment, normally from the systemd unit):
 Run:   python3 -m mcp_server.remote serve
        python3 -m mcp_server.remote set-passphrase   (prints a new one once)
        python3 -m mcp_server.remote revoke-all       (signs every client out)
+       python3 -m mcp_server.remote close-registration  (after connecting claude.ai)
+       python3 -m mcp_server.remote open-registration   (to connect again)
 """
 
 import hashlib
@@ -80,6 +93,10 @@ BROWSER_PATHS = ('/authorize', '/login')
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 86400
 MAX_CLIENTS = 20
+# Failed passphrase logins: per client IP, and a ceiling across all of them.
+LOGIN_WINDOW = 900
+LOGIN_FAILS_PER_IP = 5
+LOGIN_FAILS_TOTAL = 50
 
 # ---------------------------------------------------------------------------
 # What is exposed
@@ -130,7 +147,7 @@ GET_PATHS = frozenset((
 WRITE_TOOLS = (
     'routing_connect', 'routing_disconnect', 'bus_mute', 'sink_mute', 'set_gain',
     'bus_set_denoise_mix', 'loop_recorder_toggle', 'sdr_tune',
-    'speaker_label', 'speaker_merge', 'speaker_undo', 'manager_ack', 'manager_run',
+    'speaker_label', 'speaker_merge', 'speaker_undo', 'manager_ack',
 )
 
 # The two read-only USRP queries go through a POST control endpoint.
@@ -260,13 +277,6 @@ def _check_speakers(data):
     return None
 
 
-def _check_manager_run(data):
-    if data.get('task') not in ('hourly', 'daily'):
-        return 'task must be hourly or daily'
-    log('write', path='/manager/run', body=data)
-    return None
-
-
 def _check_manager_ack(data):
     log('write', path='/manager/ack', body=data)
     return None
@@ -276,7 +286,6 @@ WRITE_CHECKS = {
     '/routing/cmd': _check_routing,
     '/sdrcmd': _check_sdr,
     '/speakers/api/action': _check_speakers,
-    '/manager/run': _check_manager_run,
     '/manager/ack': _check_manager_ack,
 }
 
@@ -412,7 +421,7 @@ def build_provider():
             self._lock = threading.Lock()
             self._path = STATE_DIR / 'state.json'
             self.pending = {}      # txn -> (expires, client_id, AuthorizationParams)
-            self.fails = []        # timestamps of failed logins
+            self.fails = {}        # client IP -> timestamps of failed logins
             self._load()
 
         # -- persistence -----------------------------------------------------
@@ -425,12 +434,14 @@ def build_provider():
             self.codes = d.get('codes', {})
             self.access = d.get('access', {})
             self.refresh = d.get('refresh', {})
+            self.registration_open = d.get('registration_open', True)
 
         def _save(self):
             STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
             tmp = self._path.with_suffix('.tmp')
             tmp.write_text(json.dumps({'clients': self.clients, 'codes': self.codes,
-                                       'access': self.access, 'refresh': self.refresh}))
+                                       'access': self.access, 'refresh': self.refresh,
+                                       'registration_open': self.registration_open}))
             tmp.chmod(0o600)
             tmp.replace(self._path)
 
@@ -454,13 +465,40 @@ def build_provider():
                 raise RegistrationError(error='invalid_redirect_uri',
                                         error_description='only claude.ai callbacks are accepted')
             with self._lock:
+                if not self.registration_open:
+                    log('register_closed', name=client_info.client_name)
+                    raise RegistrationError(
+                        error='invalid_client_metadata',
+                        error_description='registration is closed on this gateway')
                 if len(self.clients) >= MAX_CLIENTS:
-                    oldest = min(self.clients, key=lambda k: self.clients[k].get('client_id_issued_at') or 0)
-                    del self.clients[oldest]
+                    self._drop_idle_clients()
+                if len(self.clients) >= MAX_CLIENTS:
+                    # Evicting the oldest let anyone on claude.ai push Robin's
+                    # own client out by registering 20 throwaway ones.
+                    log('register_full', name=client_info.client_name)
+                    raise RegistrationError(
+                        error='invalid_client_metadata',
+                        error_description='too many clients; revoke-all to start over')
                 self.clients[client_info.client_id] = client_info.model_dump(mode='json')
                 self._save()
             log('client_registered', client_id=client_info.client_id,
                 name=client_info.client_name)
+
+        def _drop_idle_clients(self):
+            """Forget clients that hold no token and registered over a day ago
+            (abandoned or never-finished connects). Caller holds the lock."""
+            self._prune()
+            busy = {v.get('client_id') for t in (self.codes, self.access, self.refresh)
+                    for v in t.values()}
+            cutoff = time.time() - 86400
+            for k in [k for k, c in self.clients.items()
+                      if k not in busy and (c.get('client_id_issued_at') or 0) < cutoff]:
+                del self.clients[k]
+
+        def set_registration(self, is_open: bool):
+            with self._lock:
+                self.registration_open = bool(is_open)
+                self._save()
 
         # -- authorize: park the request, send the browser to /login -------
         async def authorize(self, client, params: AuthorizationParams):
@@ -470,10 +508,28 @@ def build_provider():
                 self.pending[txn] = (time.time() + 600, client.client_id, params)
             return f'{PUBLIC_URL}/login?txn={txn}'
 
-        def locked_out(self) -> bool:
+        def _recent_fails(self, now):
+            for ip in list(self.fails):
+                kept = [t for t in self.fails[ip] if now - t < LOGIN_WINDOW]
+                if kept:
+                    self.fails[ip] = kept
+                else:
+                    del self.fails[ip]
+
+        def locked_out(self, ip: str = '') -> bool:
+            """This IP has failed too often, or everyone together has."""
             now = time.time()
-            self.fails = [t for t in self.fails if now - t < 900]
-            return len(self.fails) >= 5
+            with self._lock:
+                self._recent_fails(now)
+                if len(self.fails.get(ip, ())) >= LOGIN_FAILS_PER_IP:
+                    return True
+                return sum(len(v) for v in self.fails.values()) >= LOGIN_FAILS_TOTAL
+
+        def login_failed(self, ip: str = ''):
+            with self._lock:
+                self.fails.setdefault(ip, []).append(time.time())
+                if len(self.fails) > 1000:          # bounded under a spread-out run
+                    self._recent_fails(time.time())
 
         def complete_login(self, txn: str) -> str | None:
             with self._lock:
@@ -575,7 +631,8 @@ input{{width:100%;box-sizing:border-box;padding:10px;font-size:16px;background:#
 button{{margin-top:12px;width:100%;padding:10px;font-size:16px;background:#2a7a2a;color:#fff;border:0;border-radius:6px}}
 .err{{color:#f66}}</style></head><body><form method="post" action="/login">
 <h1>Connect Claude to the radio gateway</h1>
-<p>Read-only access. Enter the connector passphrase.</p>{msg}
+<p>Claude gets the status tools and a few changes it can undo: routing (which can key a radio),
+mute, gain, SDR tuning, speaker labels and Fleet Manager acknowledge. Enter the connector passphrase.</p>{msg}
 <input type="hidden" name="txn" value="{txn}">
 <input type="password" name="passphrase" autocomplete="current-password" autofocus>
 <button type="submit">Connect</button></form></body></html>"""
@@ -592,13 +649,13 @@ def add_login_route(server, provider):
         form = await request.form()
         txn = str(form.get('txn', ''))
         ip = _client_ip(request.scope)
-        if provider.locked_out():
+        if provider.locked_out(ip):
             log('login_locked', ip=ip)
             return HTMLResponse(_LOGIN_HTML.format(
                 msg='<p class="err">Too many failed attempts. Try again in 15 minutes.</p>',
                 txn=html.escape(txn)), status_code=429)
         if not check_passphrase(str(form.get('passphrase', ''))):
-            provider.fails.append(time.time())
+            provider.login_failed(ip)
             _counters['login_fail'] += 1
             log('login_fail', ip=ip)
             return HTMLResponse(_LOGIN_HTML.format(msg='<p class="err">Wrong passphrase.</p>',
@@ -626,13 +683,21 @@ def _client_ip(scope) -> str:
     return client[0]
 
 
-def _ip_ok(ip: str, forwarded: bool) -> bool:
+_LOCAL_HOSTS = ('127.0.0.1', 'localhost', '[::1]')
+
+
+def _ip_ok(ip: str, forwarded: bool, host: str = '') -> bool:
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
     if addr.is_loopback and not forwarded:
-        return True          # local testing on the box itself
+        # Local testing on the box itself. A request relayed by Funnel names
+        # the public host; if the proxy ever stopped adding the forwarded
+        # header, it would otherwise look local and skip the range check.
+        name = host.strip().lower()
+        name = name.rsplit(':', 1)[0] if not name.startswith('[') else name.split(']')[0] + ']'
+        return name in _LOCAL_HOSTS
     return any(addr in n for n in ANTHROPIC_NETS)
 
 
@@ -643,9 +708,10 @@ class SourceIPGuard:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http' or scope['path'].startswith(BROWSER_PATHS):
             return await self.app(scope, receive, send)
-        forwarded = any(k.decode().lower() == IP_HEADER for k, _ in scope.get('headers', []))
+        hdrs = {k.decode().lower(): v.decode(errors='replace') for k, v in scope.get('headers', [])}
+        forwarded = IP_HEADER in hdrs
         ip = _client_ip(scope)
-        if not _ip_ok(ip, forwarded):
+        if not _ip_ok(ip, forwarded, hdrs.get('host', '')):
             _counters['ip_denied'] += 1
             log('ip_denied' if ENFORCE_IPS else 'ip_would_deny', ip=ip, path=scope['path'])
             if ENFORCE_IPS:
@@ -692,7 +758,7 @@ def build_server():
             "Robin's radio gateway and home lab. Call get_context() first for "
             'background notes, then use the status tools for live state. A few '
             'changes are allowed (routing, mute, gain, SDR tuning, speaker labels, '
-            'Fleet Manager runs). Routing a source to a radio sink keys that radio, '
+            'Fleet Manager acknowledge). Routing a source to a radio sink keys that radio, '
             'so only do it when Robin asks. No PTT, TTS, restarts or config edits.'
         ),
         auth_server_provider=provider,
@@ -750,5 +816,9 @@ if __name__ == '__main__':
     elif cmd == 'revoke-all':
         build_provider().revoke_all()
         print('All clients and tokens revoked.')
+    elif cmd in ('close-registration', 'open-registration'):
+        build_provider().set_registration(cmd == 'open-registration')
+        print('New clients can register.' if cmd == 'open-registration'
+              else 'Registration closed; connected clients keep working.')
     else:
         raise SystemExit(__doc__)
