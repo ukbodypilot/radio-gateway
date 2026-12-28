@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _pages import page_text  # noqa: E402
 from _gw import stub_gateway  # noqa: E402
 import web_routes_radio as routes  # noqa: E402
 
@@ -46,8 +47,7 @@ check("TX alone: the radio keeps its RX", r == [{'cmd': 'freq', 'tx_frequency': 
 r = send('freq', '', '146.4', '146.4')
 check("an empty box sends nothing", r == [], r)
 
-page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         'web_pages', 'kv4p.html'), encoding='utf-8').read()
+page = page_text('kv4p.html')
 check("the poll leaves a typed value alone", 'el === af || el.dataset.typed' in page)
 
 print(f"\n{'FAIL' if failed else 'PASS'}: {failed} failure(s)")

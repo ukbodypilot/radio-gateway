@@ -300,7 +300,7 @@ check('/denoise page + /denoise/status route registered',
       "'/denoise': 'denoise.html'" in _src and "'/denoise/status'" in _src)
 check('denoise nav link', 'href="/denoise"' in page_text('shell.html'))
 check('offload panel on endpoints page',
-      "createPoller('/workers'" in open(os.path.join(_REPO, 'web_pages', 'dash_endpoints.html')).read())
+      "createPoller('/workers'" in page_text('dash_endpoints.html'))
 
 print(f"\n{'ALL PASS' if not _fails else f'{_fails} FAILED'}")
 sys.exit(1 if _fails else 0)

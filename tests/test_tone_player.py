@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _pages import page_text  # noqa: E402
 from _gw import stub_gateway  # noqa: E402
 import tone_player as tt  # noqa: E402
 
@@ -171,9 +172,9 @@ check("keyed once", done() and r.log == [True, False], r.log)
 print("\n7. every radio page has the buttons")
 pages = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web_pages')
 for page, radio in (('radio.html', 'aioc'), ('kv4p.html', 'kv4p'), ('d75.html', 'd75'), ('ic7100.html', 'ic7100')):
-    check(page, f'data-tones="{radio}"' in open(os.path.join(pages, page), encoding='utf-8').read())
+    check(page, f'data-tones="{radio}"' in page_text(page))
 for page in sorted(os.listdir(pages)):
-    text = open(os.path.join(pages, page), encoding='utf-8').read() if page.endswith('.html') else ''
+    text = page_text(page) if page.endswith('.html') else ''
     if 'data-tones=' in text:
         check(f"{page} loads the script that makes them", '<script src="/pages/common.js">' in text)
 check("usrp.html", 'tone(1000)' in open(os.path.join(pages, 'usrp.html'), encoding='utf-8').read())

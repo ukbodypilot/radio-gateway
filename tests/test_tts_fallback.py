@@ -24,6 +24,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import _hwstubs  # noqa: E402,F401
+from _pages import page_text  # noqa: E402
 import _tmpdirs  # noqa: E402
 import numpy as np  # noqa: E402
 import text_commands  # noqa: E402
@@ -233,7 +234,7 @@ ok_gw = types.SimpleNamespace(tts_engine=object(), speak_text_report=lambda t, v
 d = post_tts(ok_gw, {'text': 'hi'})
 check("fallback reaches the page", d['ok'] and d['engine'] == 'kokoro' and d['fallback'] and 'error' not in d, d)
 check("empty text refused", post_tts(ok_gw, {'text': ' '})['error'] == 'no text provided')
-page = open(os.path.join(REPO, 'web_pages', 'dash_operate.html'), encoding='utf-8').read()
+page = page_text('dash_operate.html')
 check("Operate page shows engine and fallback", 'd.fallback' in page and 'd.engine' in page)
 
 print(f"\n{'FAIL' if failed else 'PASS'}: {failed} failure(s)")

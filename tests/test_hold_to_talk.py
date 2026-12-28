@@ -22,6 +22,7 @@ _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_here))
 sys.path.insert(0, _here)
 import _hwstubs  # noqa: E402,F401
+from _pages import page_text  # noqa: E402
 import web_routes_radio as wr  # noqa: E402
 
 
@@ -210,8 +211,7 @@ class Pages(unittest.TestCase):
     """Every transmit button on these pages is hold-to-talk."""
 
     def read(self, name):
-        with open(os.path.join(os.path.dirname(_here), 'web_pages', name)) as f:
-            return f.read()
+        return page_text(name)
 
     def test_no_toggle_ptt_left(self):
         self.assertNotIn("d75cmd('ptt')", self.read('d75.html'))

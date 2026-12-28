@@ -19,6 +19,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import _hwstubs  # noqa: E402,F401
+from _pages import page_text  # noqa: E402
 import process_inventory as pi  # noqa: E402
 
 failed = 0
@@ -122,7 +123,7 @@ pi._cache['units'] = []
 sup = types.SimpleNamespace(status_all=lambda: {'darkice': {'pid': 1, 'state': 'running'}})
 inv = pi.inventory(types.SimpleNamespace(process_supervisor=sup, transcriber=None))
 check("groups present", set(inv) == {'children', 'services', 'workers'}, inv.keys())
-page = open(os.path.join(REPO, 'web_pages', 'processes.html'), encoding='utf-8').read()
+page = page_text('processes.html')
 for tid in ('rows-children', 'rows-services', 'rows-workers'):
     check(f"page has {tid}", f'id="{tid}"' in page)
 check("page escapes names and details", '${esc(r.name)}' in page and '${esc(r.detail)}' in page)

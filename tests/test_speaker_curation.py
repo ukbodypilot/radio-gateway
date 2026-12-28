@@ -18,6 +18,8 @@ import types
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 from _cfg import stub_config  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -244,7 +246,7 @@ check("a row from a named voice shows its callsign", rows[0]['speaker']['callsig
 check("a row with no fingerprint still shows the call said in it (history)",
       rows[1]['speaker'] == {'said': 'KX7QZA'}, str(rows[1]))
 check("a row with neither has no speaker", 'speaker' not in rows[2])
-check("the TX Log page has the column", '<th>Callsign</th>' in open(os.path.join(ROOT, 'web_pages', 'txlog.html')).read())
+check("the TX Log page has the column", '<th>Callsign</th>' in page_text('txlog.html'))
 rows = W.annotate_tx_rows(gw, [{'id': 3, 'text': 'Thanks, this is KX7QZA. Good evening, this is KX7QZB.'}])
 check("an over with two self-IDs shows the LAST (fast turnaround)", rows[0]['speaker']['said'] == 'KX7QZB', str(rows[0]))
 
@@ -266,7 +268,7 @@ check("a label the voice never gave itself is thin, and the card says so",
 check("the voices list carries the label's own self-ID count",
       W.label_support({'callsign': 'KX7QZA'}, {'candidates': [{'callsign': 'KX7QZA', 'weight': 2.0}]}) == 2
       and W.label_support({'callsign': 'KX7QZA'}, {'candidates': []}) == 0 and W.label_support({'callsign': ''}, None) == 0)
-html = open(os.path.join(ROOT, 'web_pages', 'speakers.html')).read()
+html = page_text('speakers.html')
 check("the page badges thin labels and can filter to them", 'src thin' in html and 'only-thin' in html)
 check("...and offers both calls to choose from",
       conf and [c['callsign'] for c in conf[0]['candidates']][:2] == ['KX7QZA', 'KW4RTJ'])
@@ -306,7 +308,6 @@ check("...nor does the label with a letter DROPPED (KX7QZA heard as KX7QZ)",
       str([i['prompt'] for i in review.build(st, idf2, 'fake') if i['profiles'] == [E2]]))
 from speaker_id.callsign import misheard  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _pages import page_text  # noqa: E402
 check("dropped or swapped letter is a mishearing; two dropped, or a different call, is not",
       misheard('KX7QZA', 'KX7QZ') and misheard('KX7QZ', 'KX7QZA') and misheard('KX7QZA', 'KX7ZA')
       and misheard('KX7QZA', 'KX7QZB') and not misheard('KX7QZA', 'KX7Q') and not misheard('KX7QZA', 'KW4RTJ'))
@@ -404,7 +405,7 @@ except CurationError:
 row = [a for a in st.audit_rows(20) if a['action'] == 'move_overs'][0]
 cu.undo(row['id'])
 check("undo puts them back", all(st.utterance(u)['profile_id'] == pv for u in b_ids))
-html = open(os.path.join(ROOT, 'web_pages', 'speakers.html')).read()
+html = page_text('speakers.html')
 check("the page shows the suggestions and a Find more on split rows",
       'showSuggest(' in html and "op: 'move_overs'" in html and 'findMore(' in html)
 check("the op is wired", "'move_overs'" in open(os.path.join(ROOT, 'web_routes_speakers.py')).read()
@@ -438,11 +439,11 @@ check("once another voice carries the call, the group points there (move, not a 
 Curator(st, FakeUls(), 0.0).move_overs(pg, home, [said] + like_b)
 check("moving the group clears the card",
       not [i for i in review.build(st, idg, 'm') if i['type'] == 'conflict' and i['profiles'] == [pg]])
-html = open(os.path.join(ROOT, 'web_pages', 'speakers.html')).read()
+html = page_text('speakers.html')
 check("the page renders the groups with Move / Split buttons", 'groupMove(' in html and 'groupSplit(' in html)
 
 print("\n8. the page")
-html = open(os.path.join(ROOT, 'web_pages', 'speakers.html')).read()
+html = page_text('speakers.html')
 check("the page is served at /speakers and in the nav",
       "'/speakers': 'speakers.html'" in open(os.path.join(ROOT, 'web', 'handler.py')).read()
       and 'href="/speakers"' in page_text('shell.html'))

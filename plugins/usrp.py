@@ -149,6 +149,8 @@ class _NodeBook:
                         'last_used': float(ent.get('last_used', 0) or 0),
                         'uses': int(ent.get('uses', 0) or 0),
                     }
+        except FileNotFoundError:
+            pass                        # first run: no book yet
         except (OSError, ValueError, AttributeError):
             log_exc()
         self._migrate_recents_locked()
@@ -739,6 +741,8 @@ class UsrpPlugin:
                 data = json.load(f)
             if isinstance(data, list):
                 return [str(x) for x in data if str(x).isdigit()][:10]
+        except FileNotFoundError:
+            pass                        # first run: nothing saved yet
         except (OSError, ValueError):
             log_exc()
         return []
@@ -776,6 +780,8 @@ class UsrpPlugin:
                     out[str(node)] = {'mode': mode if mode in _CONNECT_MODES
                                       else ILINK_TRANSCEIVE}
             return out
+        except FileNotFoundError:
+            return {}                   # first run: nothing saved yet
         except (OSError, ValueError, AttributeError, TypeError):
             log_exc()
             return {}
