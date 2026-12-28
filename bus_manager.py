@@ -1371,44 +1371,8 @@ class BusManager:
         """
         chunk_size = self.config.AUDIO_CHUNK_SIZE
 
-        # ── Thread priority ─────────────────────────────────────────────
-        # v2.0 moved ALL mixing, source reads and sink delivery onto this
-        # thread, and the SCHED_RR elevation with it; audio_transmit_loop,
-        # which now only drains queues, runs at normal priority, so the thread doing
-        # the actual audio work isn't starved by transcription / denoise /
-        # web threads under load.
-        #
-        # SCHED_RESET_ON_FORK: Linux threads inherit their creator's policy,
-        # so every thread started from the tick (TranscribeFeed, SinkDrain-*,
-        # PTT-*) silently ran SCHED_RR too and could preempt rtl_airband /
-        # sdrplay_apiService (found 2026-11-14). With the flag, threads this
-        # one creates start as normal SCHED_OTHER threads; only the tick is RT.
-        try:
-            os.sched_setscheduler(0, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(10))
-            print("  [BusManager] Tick thread: SCHED_RR (realtime, priority 10)")
-        except (PermissionError, OSError, AttributeError):
-            try:
-                os.nice(-10)
-                print("  [BusManager] Tick thread: nice -10")
-            except (PermissionError, OSError):
-                pass  # best-effort
-
-        # ── GC control: disable automatic collection in this hot path ──
-        gc.disable()
-        # The collect+freeze is DEFERRED to the tick body (_FREEZE_AT_TICK), not
-        # done here. Freezing at loop entry only captures what has been
-        # allocated by this instant, and the expensive graphs are allocated
-        # later: RadioTranscriber.start() returns immediately and loads Silero
-        # VAD + Moonshine ONNX on its own thread ~2 s afterwards, and
-        # discover_plugins() + reload() also run after start(). Measured
-        # 2026-07-27 over 2h23m with the freeze here: every one of 14 gen-2
-        # collects took ~63 ms against a 50 ms tick, i.e. delayed a tick every
-        # 10 minutes. Building those subsystems earlier does NOT fix it — the
-        # allocation is late, not the construction — so the freeze waits
-        # instead. See core/lifecycle.py for why the build order still matters
-        # for gen-0/gen-1.
-        gc.callbacks.append(self._gc_callback)
-        print("  [BusManager] GC disabled in tick loop; manual gen-0/5s, gen-1/60s, gen-2/10min")
+        self._elevate_tick_priority()
+        self._take_over_gc()
 
         # ── Accumulative self-clock (matches gateway_core.audio_transmit_loop) ──
         _next_tick = time.monotonic()
@@ -1456,53 +1420,12 @@ class BusManager:
             self._bm_tick_mono = (_tick_num, _tick_start)
 
             # ── Per-bus tick + deliver ──────────────────────────────────────
-            _bus_timings = {}
             gw = self.gateway
             # v3.5-C: snapshot the read-side gateway state once for the
             # whole tick so deliver / listen-tick code observes a stable
             # view of routing + config + sink target refs.
             ctx = self._build_tick_context()
-            self._bus_final_tick.clear()
-            # A copy: apply_changes() adds and drops buses while this runs.
-            for bus_id, bus in list(self._busses.items()):
-                try:
-                    # Skip muted busses
-                    if self._bus_config.get(bus_id, {}).get('muted', False):
-                        self._bus_levels[bus_id] = 0
-                        continue
-                    _t0 = time.monotonic()
-                    output = bus.tick(chunk_size)
-                    _t_tick = (time.monotonic() - _t0) * 1000
-
-                    # ── Listen bus specific handling ──
-                    if bus_id == self._listen_bus_id:
-                        self._handle_listen_tick(output, chunk_size, ctx)
-
-                    # Track bus output level
-                    _mixed = output.mixed_audio
-                    if _mixed is not None:
-                        _prev = self._bus_levels.get(bus_id, 0)
-                        _lv = pcm_level(_mixed, current=_prev)
-                    else:
-                        _tx_active = output.status.get('tx_audio_active', False)
-                        _lv = 50 if _tx_active else 0
-                        _prev = self._bus_levels.get(bus_id, 0)
-                    self._bus_levels[bus_id] = _lv
-
-                    _t1 = time.monotonic()
-                    self._deliver_audio(output, bus_id, ctx)
-                    _t_deliver = (time.monotonic() - _t1) * 1000
-
-                    _bus_timings[bus_id] = (_t_tick, _t_deliver, _lv)
-
-                    # Stream trace: record bus tick + deliver with timing
-                    if ctx.stream_trace and (_t_tick > 5 or _t_deliver > 5):
-                        ctx.stream_trace.record(f'{bus_id}_bus', 'tick_slow',
-                                   output.mixed_audio, -1,
-                                   f'tick={_t_tick:.1f}ms deliver={_t_deliver:.1f}ms')
-
-                except Exception as e:
-                    self._log_tick_error(bus_id, e)
+            _bus_timings = self._tick_buses(chunk_size, ctx)
 
             # ── Dual-channel Broadcastify: combine L/R for THIS tick ────────
             # Must run after every bus has delivered, so both channels cover
@@ -1514,126 +1437,10 @@ class BusManager:
             except Exception:
                 log_exc()      # once per 5 minutes, not once per run
 
-            # ── v3.5-D: publish tick-owned meters to gateway ───────────────
-            # BusManager owns the canonical level values; one-shot mirror
-            # per tick keeps existing UI consumers (status JSON, level bars,
-            # link endpoint /level field) reading from gw without each
-            # consumer learning a new attribute path.
-            gw.stream_audio_level = self._meters['stream_audio']
-            gw.stream_audio_l_level = self._meters['stream_audio_l']
-            gw.stream_audio_r_level = self._meters['stream_audio_r']
-            gw.mumble_tx_level = self._meters['mumble_tx']
-            gw.transcription_audio_level = self._meters['transcription']
-            gw.remote_audio_tx_level = self._meters['remote_audio_tx']
-            try:
-                import metrics as _m
-                _m.bus_audio_level.labels(bus='stream').set(self._meters['stream_audio'] / 100.0)
-                _m.bus_audio_level.labels(bus='mumble_tx').set(self._meters['mumble_tx'] / 100.0)
-                _m.bus_audio_level.labels(bus='transcription').set(self._meters['transcription'] / 100.0)
-                _m.bus_audio_level.labels(bus='remote_audio_tx').set(self._meters['remote_audio_tx'] / 100.0)
-                for _eln, _lv in self._link_tx_meters.items():
-                    _m.bus_audio_level.labels(bus=f'link_{_eln}').set(_lv / 100.0)
-            except Exception:
-                log_exc()
-            # Reuse the dict in-place so anything holding a reference still works.
-            _gw_link_tx = gw._link_tx_levels
-            if _gw_link_tx is not None:
-                _gw_link_tx.clear()
-                _gw_link_tx.update(self._link_tx_meters)
-            else:
-                gw._link_tx_levels = dict(self._link_tx_meters)
-
-            # ── Flush per-tick PCM/MP3: mix contributions from all buses ──
-            # Multiple buses routed to pcm/mp3 are mixed (summed with soft
-            # limiter) into one chunk per tick rather than interleaved.
-            # Browser monitor taps. EXCLUSIVE with the bus mix: the PCM stream
-            # carries either the routing-selected buses, or one tapped node —
-            # never both. Mixing them meant pressing AS1 also brought in every
-            # bus with 'P' set, which is not what "monitor this node" means.
-            # Selecting a tap therefore discards this tick's bus contributions.
-            # Taps are bus-following (SDR tuners and AllStar nodes,
-            # tap_from_bus=True): they carry the PROCESSED output of the bus
-            # the source is routed to — the same audio a 'P' sink on that bus
-            # would get, so the source gain slider and the bus's D/C/...
-            # buttons are audible. An AllStar node on no bus falls back to its
-            # own raw queue (pcm_taps.take_chunk).
-            _taps = [src for src in tap_sources(gw) if src.pcm_tap]
-            if _taps:
-                self._pcm_tick.clear()
-                for _plg in _taps:
-                    _tapped = take_tap_chunk(self._busses, self._bus_final_tick, _plg)
-                    if _tapped:
-                        self._pcm_tick.append(_tapped)
-
-            if self._pcm_tick:
-                # Same-tick contributions from different buses ARE mixed
-                # (they're simultaneous) — additive_mix sums once and
-                # limits once instead of the old pairwise chaining.
-                _pcm_out = additive_mix(self._pcm_tick)
-                self._pcm_queue.append(_pcm_out)
-                _wcs = gw.web_config_server
-                if _wcs and _wcs._ws_clients:
-                    _wcs.push_ws_audio(_pcm_out)
-                self._pcm_tick.clear()
-            if self._mp3_tick:
-                _mp3_out = additive_mix(self._mp3_tick)
-                self._mp3_queue.append(_mp3_out)
-                self._mp3_tick.clear()
-
-            # ── Auto-PTT key/release for link endpoint TX sinks ─────────
-            # PTT commands sent here (outside deliver) to avoid blocking tick
-            # Send pending PTT-on commands
-            for _ptt_ep in list(self._sink_ptt_pending):
-                if self._sink_ptt_pending.pop(_ptt_ep, False):
-                    try:
-                        self._auto_ptt(_ptt_ep, True)
-                    except Exception:
-                        log_exc()
-            # Auto-PTT time-out: the same PTT_TIMEOUT_SECONDS as manual keying
-            # (it was a separate hard-coded 180 s). With the time-out set to
-            # 0 (off) this bus backstop stays at 180 s, as before: auto-PTT
-            # follows audio, and stuck audio must not hold a radio forever.
-            _PTT_SAFETY_TIMEOUT = float(self.config.PTT_TIMEOUT_SECONDS or 0) or 180.0
-            if self._sink_ptt_hold:
-                _now_ptt = time.monotonic()
-                for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
-                    # Safety timeout: force unkey after _PTT_SAFETY_TIMEOUT
-                    _ptt_start = self._sink_ptt_start.get(_ptt_ep, 0)
-                    if _ptt_start > 0 and _now_ptt - _ptt_start > _PTT_SAFETY_TIMEOUT:
-                        if gw._link_ptt_active.get(_ptt_ep, False):
-                            print(f"  [BusManager] PTT time-out ({_PTT_SAFETY_TIMEOUT:g} s) on {_ptt_ep} — forcing unkey")
-                            try:
-                                self._auto_ptt(_ptt_ep, False, force=True)
-                            except Exception:
-                                log_exc()
-                        self._sink_ptt_hold[_ptt_ep] = 0
-                        self._sink_ptt_start[_ptt_ep] = 0
-                        continue
-                    # Normal release after hold timer
-                    if _ptt_until > 0 and _now_ptt > _ptt_until:
-                        if gw._link_ptt_active.get(_ptt_ep, False):
-                            try:
-                                self._auto_ptt(_ptt_ep, False)
-                            except Exception:
-                                log_exc()
-                        self._sink_ptt_hold[_ptt_ep] = 0
-                        self._sink_ptt_start[_ptt_ep] = 0
-
-            # ── Periodic TX level decay (every 4 ticks ≈ 200ms) ──────────
-            # Ensures link/radio TX bars clear after playback even when
-            # the routing page is not open (routing/levels is not polled).
-            if _tick_num % 4 == 0:
-                for _ln in list(self._link_tx_meters):
-                    self._link_tx_meters[_ln] = max(0, int(self._link_tx_meters[_ln] * 0.8))
-                # Decay each link endpoint's own tx_audio_level (covers all
-                # kv4p endpoints + any other endpoint-hosted radio).
-                for _src in (gw.link_endpoints or {}).values():
-                    _cur = getattr(_src, 'tx_audio_level', 0)
-                    if _cur:
-                        _src.tx_audio_level = decay_level(_cur, 0.8)
-                if gw.th9800_plugin:
-                    gw.th9800_plugin.tx_audio_level = max(
-                        0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
+            self._publish_meters(gw)
+            self._flush_pcm_and_mp3(gw)
+            self._service_auto_ptt(gw)
+            self._decay_tx_meters(gw, _tick_num)
 
             _tick_total = (time.monotonic() - _tick_start) * 1000
 
@@ -1647,47 +1454,273 @@ class BusManager:
                 _bus_timings,         # 5: {bus_id: (tick_ms, deliver_ms, level)}
             ))
 
-            # ── Manual GC ────────────────────────────────────────────────
-            # gc.disable() only stops AUTOMATIC collection. With just a
-            # gen-0 sweep, cyclic garbage promoted to gen-1/gen-2 was never
-            # freed for the life of the process (the only full collect in
-            # the codebase runs in transcriber.stop()) — unbounded RSS
-            # growth. Escalating cadence keeps every generation bounded.
-            #
-            # DO NOT "optimise" this onto a background thread. CPython
-            # collects with the GIL held, so a collect from any thread
-            # stops every thread — measured 2026-07-27: a 41 ms gen-2
-            # collect stalled an unrelated thread for 42 ms. Running it
-            # here, as the LAST thing in the tick body, is what makes it
-            # cheap: the pause is spent out of the ~45 ms sleep window
-            # instead of landing at a random point mid-tick. Pauses are
-            # recorded by _gc_callback (rg_gc_pause_ms) and an overrun past
-            # the tick interval increments rg_gc_pause_overrun_total.
-            if _tick_num == self._FREEZE_AT_TICK:
-                # One-shot: sweep everything startup allocated — including the
-                # async model loads that a freeze at loop entry misses — then
-                # move the survivors into the permanent generation so no later
-                # gen-2 walks them again. Measured 2026-07-27: this full collect
-                # cost 135 ms ONCE (it sweeps a minute of accumulated startup
-                # heap, so it is dearer than a steady-state gen-2 — do not size
-                # it from those), froze 427045 objects, and dropped steady-state
-                # gen-2 from ~63 ms to ~4.4 ms, i.e. inside the tick budget.
-                # It increments rg_gc_pause_overrun_total by 1 at startup; that
-                # single overrun is expected, not a regression. It takes
-                # this tick's slot in the chain rather than adding work: a full
-                # collect supersedes the gen-1 sweep that would otherwise run
-                # here (_FREEZE_AT_TICK is a multiple of the 1200-tick gen-1
-                # cadence). Anything allocated after this point stays
-                # collectable, which is correct — it is runtime state, not
-                # startup state.
-                gc.collect()
-                gc.freeze()
-                print(f"  [BusManager] GC: froze {gc.get_freeze_count()} startup "
-                      f"objects at tick {_tick_num} "
-                      f"({_tick_num * self._tick_interval:.0f}s)")
-            elif _tick_num % 12000 == 0:    # ~10 min: full collect
-                gc.collect(2)
-            elif _tick_num % 1200 == 0:     # ~60 s: gen-1
-                gc.collect(1)
-            elif _tick_num % 100 == 0:      # ~5 s: gen-0
-                gc.collect(0)
+            self._collect_garbage(_tick_num)
+
+    # ── Tick loop, in the order each tick runs ─────────────────────────────
+
+    def _elevate_tick_priority(self):
+        """Run the calling (tick) thread at real-time priority, best effort."""
+        # ── Thread priority ─────────────────────────────────────────────
+        # v2.0 moved ALL mixing, source reads and sink delivery onto this
+        # thread, and the SCHED_RR elevation with it; audio_transmit_loop,
+        # which now only drains queues, runs at normal priority, so the thread doing
+        # the actual audio work isn't starved by transcription / denoise /
+        # web threads under load.
+        #
+        # SCHED_RESET_ON_FORK: Linux threads inherit their creator's policy,
+        # so every thread started from the tick (TranscribeFeed, SinkDrain-*,
+        # PTT-*) silently ran SCHED_RR too and could preempt rtl_airband /
+        # sdrplay_apiService (found 2026-11-14). With the flag, threads this
+        # one creates start as normal SCHED_OTHER threads; only the tick is RT.
+        try:
+            os.sched_setscheduler(0, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(10))
+            print("  [BusManager] Tick thread: SCHED_RR (realtime, priority 10)")
+        except (PermissionError, OSError, AttributeError):
+            try:
+                os.nice(-10)
+                print("  [BusManager] Tick thread: nice -10")
+            except (PermissionError, OSError):
+                pass  # best-effort
+
+    def _take_over_gc(self):
+        """Switch automatic GC off for the process; the tick collects."""
+        # ── GC control: disable automatic collection in this hot path ──
+        gc.disable()
+        # The collect+freeze is DEFERRED to the tick body (_FREEZE_AT_TICK), not
+        # done here. Freezing at loop entry only captures what has been
+        # allocated by this instant, and the expensive graphs are allocated
+        # later: RadioTranscriber.start() returns immediately and loads Silero
+        # VAD + Moonshine ONNX on its own thread ~2 s afterwards, and
+        # discover_plugins() + reload() also run after start(). Measured
+        # 2026-07-27 over 2h23m with the freeze here: every one of 14 gen-2
+        # collects took ~63 ms against a 50 ms tick, i.e. delayed a tick every
+        # 10 minutes. Building those subsystems earlier does NOT fix it — the
+        # allocation is late, not the construction — so the freeze waits
+        # instead. See core/lifecycle.py for why the build order still matters
+        # for gen-0/gen-1.
+        gc.callbacks.append(self._gc_callback)
+        print("  [BusManager] GC disabled in tick loop; manual gen-0/5s, gen-1/60s, gen-2/10min")
+
+    def _tick_buses(self, chunk_size, ctx):
+        """Tick every bus and deliver its output. Returns
+        {bus_id: (tick_ms, deliver_ms, level)} for the tick trace."""
+        # ── Per-bus tick + deliver ──────────────────────────────────────
+        _bus_timings = {}
+        self._bus_final_tick.clear()
+        # A copy: apply_changes() adds and drops buses while this runs.
+        for bus_id, bus in list(self._busses.items()):
+            try:
+                # Skip muted busses
+                if self._bus_config.get(bus_id, {}).get('muted', False):
+                    self._bus_levels[bus_id] = 0
+                    continue
+                _t0 = time.monotonic()
+                output = bus.tick(chunk_size)
+                _t_tick = (time.monotonic() - _t0) * 1000
+
+                # ── Listen bus specific handling ──
+                if bus_id == self._listen_bus_id:
+                    self._handle_listen_tick(output, chunk_size, ctx)
+
+                # Track bus output level
+                _mixed = output.mixed_audio
+                if _mixed is not None:
+                    _prev = self._bus_levels.get(bus_id, 0)
+                    _lv = pcm_level(_mixed, current=_prev)
+                else:
+                    _tx_active = output.status.get('tx_audio_active', False)
+                    _lv = 50 if _tx_active else 0
+                    _prev = self._bus_levels.get(bus_id, 0)
+                self._bus_levels[bus_id] = _lv
+
+                _t1 = time.monotonic()
+                self._deliver_audio(output, bus_id, ctx)
+                _t_deliver = (time.monotonic() - _t1) * 1000
+
+                _bus_timings[bus_id] = (_t_tick, _t_deliver, _lv)
+
+                # Stream trace: record bus tick + deliver with timing
+                if ctx.stream_trace and (_t_tick > 5 or _t_deliver > 5):
+                    ctx.stream_trace.record(f'{bus_id}_bus', 'tick_slow',
+                               output.mixed_audio, -1,
+                               f'tick={_t_tick:.1f}ms deliver={_t_deliver:.1f}ms')
+
+            except Exception as e:
+                self._log_tick_error(bus_id, e)
+        return _bus_timings
+
+    def _publish_meters(self, gw):
+        """Mirror the tick-owned meters onto the gateway and Prometheus."""
+        # ── v3.5-D: publish tick-owned meters to gateway ───────────────
+        # BusManager owns the canonical level values; one-shot mirror
+        # per tick keeps existing UI consumers (status JSON, level bars,
+        # link endpoint /level field) reading from gw without each
+        # consumer learning a new attribute path.
+        gw.stream_audio_level = self._meters['stream_audio']
+        gw.stream_audio_l_level = self._meters['stream_audio_l']
+        gw.stream_audio_r_level = self._meters['stream_audio_r']
+        gw.mumble_tx_level = self._meters['mumble_tx']
+        gw.transcription_audio_level = self._meters['transcription']
+        gw.remote_audio_tx_level = self._meters['remote_audio_tx']
+        try:
+            import metrics as _m
+            _m.bus_audio_level.labels(bus='stream').set(self._meters['stream_audio'] / 100.0)
+            _m.bus_audio_level.labels(bus='mumble_tx').set(self._meters['mumble_tx'] / 100.0)
+            _m.bus_audio_level.labels(bus='transcription').set(self._meters['transcription'] / 100.0)
+            _m.bus_audio_level.labels(bus='remote_audio_tx').set(self._meters['remote_audio_tx'] / 100.0)
+            for _eln, _lv in self._link_tx_meters.items():
+                _m.bus_audio_level.labels(bus=f'link_{_eln}').set(_lv / 100.0)
+        except Exception:
+            log_exc()
+        # Reuse the dict in-place so anything holding a reference still works.
+        _gw_link_tx = gw._link_tx_levels
+        if _gw_link_tx is not None:
+            _gw_link_tx.clear()
+            _gw_link_tx.update(self._link_tx_meters)
+        else:
+            gw._link_tx_levels = dict(self._link_tx_meters)
+
+    def _flush_pcm_and_mp3(self, gw):
+        """Mix this tick's browser-monitor (PCM) and MP3 contributions."""
+        # ── Flush per-tick PCM/MP3: mix contributions from all buses ──
+        # Multiple buses routed to pcm/mp3 are mixed (summed with soft
+        # limiter) into one chunk per tick rather than interleaved.
+        # Browser monitor taps. EXCLUSIVE with the bus mix: the PCM stream
+        # carries either the routing-selected buses, or one tapped node —
+        # never both. Mixing them meant pressing AS1 also brought in every
+        # bus with 'P' set, which is not what "monitor this node" means.
+        # Selecting a tap therefore discards this tick's bus contributions.
+        # Taps are bus-following (SDR tuners and AllStar nodes,
+        # tap_from_bus=True): they carry the PROCESSED output of the bus
+        # the source is routed to — the same audio a 'P' sink on that bus
+        # would get, so the source gain slider and the bus's D/C/...
+        # buttons are audible. An AllStar node on no bus falls back to its
+        # own raw queue (pcm_taps.take_chunk).
+        _taps = [src for src in tap_sources(gw) if src.pcm_tap]
+        if _taps:
+            self._pcm_tick.clear()
+            for _plg in _taps:
+                _tapped = take_tap_chunk(self._busses, self._bus_final_tick, _plg)
+                if _tapped:
+                    self._pcm_tick.append(_tapped)
+
+        if self._pcm_tick:
+            # Same-tick contributions from different buses ARE mixed
+            # (they're simultaneous) — additive_mix sums once and
+            # limits once instead of the old pairwise chaining.
+            _pcm_out = additive_mix(self._pcm_tick)
+            self._pcm_queue.append(_pcm_out)
+            _wcs = gw.web_config_server
+            if _wcs and _wcs._ws_clients:
+                _wcs.push_ws_audio(_pcm_out)
+            self._pcm_tick.clear()
+        if self._mp3_tick:
+            _mp3_out = additive_mix(self._mp3_tick)
+            self._mp3_queue.append(_mp3_out)
+            self._mp3_tick.clear()
+
+    def _service_auto_ptt(self, gw):
+        """Key pending link-endpoint TX sinks, release or time out held ones."""
+        # ── Auto-PTT key/release for link endpoint TX sinks ─────────
+        # PTT commands sent here (outside deliver) to avoid blocking tick
+        # Send pending PTT-on commands
+        for _ptt_ep in list(self._sink_ptt_pending):
+            if self._sink_ptt_pending.pop(_ptt_ep, False):
+                try:
+                    self._auto_ptt(_ptt_ep, True)
+                except Exception:
+                    log_exc()
+        # Auto-PTT time-out: the same PTT_TIMEOUT_SECONDS as manual keying
+        # (it was a separate hard-coded 180 s). With the time-out set to
+        # 0 (off) this bus backstop stays at 180 s, as before: auto-PTT
+        # follows audio, and stuck audio must not hold a radio forever.
+        _PTT_SAFETY_TIMEOUT = float(self.config.PTT_TIMEOUT_SECONDS or 0) or 180.0
+        if self._sink_ptt_hold:
+            _now_ptt = time.monotonic()
+            for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
+                # Safety timeout: force unkey after _PTT_SAFETY_TIMEOUT
+                _ptt_start = self._sink_ptt_start.get(_ptt_ep, 0)
+                if _ptt_start > 0 and _now_ptt - _ptt_start > _PTT_SAFETY_TIMEOUT:
+                    if gw._link_ptt_active.get(_ptt_ep, False):
+                        print(f"  [BusManager] PTT time-out ({_PTT_SAFETY_TIMEOUT:g} s) on {_ptt_ep} — forcing unkey")
+                        try:
+                            self._auto_ptt(_ptt_ep, False, force=True)
+                        except Exception:
+                            log_exc()
+                    self._sink_ptt_hold[_ptt_ep] = 0
+                    self._sink_ptt_start[_ptt_ep] = 0
+                    continue
+                # Normal release after hold timer
+                if _ptt_until > 0 and _now_ptt > _ptt_until:
+                    if gw._link_ptt_active.get(_ptt_ep, False):
+                        try:
+                            self._auto_ptt(_ptt_ep, False)
+                        except Exception:
+                            log_exc()
+                    self._sink_ptt_hold[_ptt_ep] = 0
+                    self._sink_ptt_start[_ptt_ep] = 0
+
+    def _decay_tx_meters(self, gw, tick_num):
+        """Let TX level bars fall back after playback."""
+        # ── Periodic TX level decay (every 4 ticks ≈ 200ms) ──────────
+        # Ensures link/radio TX bars clear after playback even when
+        # the routing page is not open (routing/levels is not polled).
+        if tick_num % 4 == 0:
+            for _ln in list(self._link_tx_meters):
+                self._link_tx_meters[_ln] = max(0, int(self._link_tx_meters[_ln] * 0.8))
+            # Decay each link endpoint's own tx_audio_level (covers all
+            # kv4p endpoints + any other endpoint-hosted radio).
+            for _src in (gw.link_endpoints or {}).values():
+                _cur = getattr(_src, 'tx_audio_level', 0)
+                if _cur:
+                    _src.tx_audio_level = decay_level(_cur, 0.8)
+            if gw.th9800_plugin:
+                gw.th9800_plugin.tx_audio_level = max(
+                    0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
+
+    def _collect_garbage(self, tick_num):
+        """This tick's manual GC step (see _take_over_gc)."""
+        # ── Manual GC ────────────────────────────────────────────────
+        # gc.disable() only stops AUTOMATIC collection. With just a
+        # gen-0 sweep, cyclic garbage promoted to gen-1/gen-2 was never
+        # freed for the life of the process (the only full collect in
+        # the codebase runs in transcriber.stop()) — unbounded RSS
+        # growth. Escalating cadence keeps every generation bounded.
+        #
+        # DO NOT "optimise" this onto a background thread. CPython
+        # collects with the GIL held, so a collect from any thread
+        # stops every thread — measured 2026-07-27: a 41 ms gen-2
+        # collect stalled an unrelated thread for 42 ms. Running it
+        # here, as the LAST thing in the tick body, is what makes it
+        # cheap: the pause is spent out of the ~45 ms sleep window
+        # instead of landing at a random point mid-tick. Pauses are
+        # recorded by _gc_callback (rg_gc_pause_ms) and an overrun past
+        # the tick interval increments rg_gc_pause_overrun_total.
+        if tick_num == self._FREEZE_AT_TICK:
+            # One-shot: sweep everything startup allocated — including the
+            # async model loads that a freeze at loop entry misses — then
+            # move the survivors into the permanent generation so no later
+            # gen-2 walks them again. Measured 2026-07-27: this full collect
+            # cost 135 ms ONCE (it sweeps a minute of accumulated startup
+            # heap, so it is dearer than a steady-state gen-2 — do not size
+            # it from those), froze 427045 objects, and dropped steady-state
+            # gen-2 from ~63 ms to ~4.4 ms, i.e. inside the tick budget.
+            # It increments rg_gc_pause_overrun_total by 1 at startup; that
+            # single overrun is expected, not a regression. It takes
+            # this tick's slot in the chain rather than adding work: a full
+            # collect supersedes the gen-1 sweep that would otherwise run
+            # here (_FREEZE_AT_TICK is a multiple of the 1200-tick gen-1
+            # cadence). Anything allocated after this point stays
+            # collectable, which is correct — it is runtime state, not
+            # startup state.
+            gc.collect()
+            gc.freeze()
+            print(f"  [BusManager] GC: froze {gc.get_freeze_count()} startup "
+                  f"objects at tick {tick_num} "
+                  f"({tick_num * self._tick_interval:.0f}s)")
+        elif tick_num % 12000 == 0:    # ~10 min: full collect
+            gc.collect(2)
+        elif tick_num % 1200 == 0:     # ~60 s: gen-1
+            gc.collect(1)
+        elif tick_num % 100 == 0:      # ~5 s: gen-0
+            gc.collect(0)

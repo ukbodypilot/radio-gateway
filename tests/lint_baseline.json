@@ -1,6 +1,5 @@
 {
  "PLR0915": {
-  "bus_manager.py": 1,
   "email_notifier.py": 1,
   "link_server.py": 1,
   "tools/link_endpoint.py": 1,
