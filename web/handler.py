@@ -76,12 +76,14 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     timeout = 60
 
     # Loose on purpose: the pages use inline scripts and handlers, Leaflet from
-    # unpkg, OSM tiles, and the shell frames APP_LINKS on other hosts. What it
+    # unpkg, OSM tiles, and the shell frames APP_LINKS on other hosts. blob: is
+    # the PCM player's AudioWorklet (shell.js); only our own script can make one,
+    # and browsers check a worklet against script-src, not worker-src. What it
     # still stops: scripts from anywhere else, plugins, <base> and form
     # hijacking, and other sites framing the UI (clickjacking /desk or /radio).
     # {ws} becomes this request's own ws:// and wss:// origins.
     DEFAULT_CSP = ("default-src 'self'; "
-                   "script-src 'self' 'unsafe-inline' https://unpkg.com; "
+                   "script-src 'self' 'unsafe-inline' blob: https://unpkg.com; "
                    "style-src 'self' 'unsafe-inline' https://unpkg.com; "
                    "img-src 'self' data: blob: https:; font-src 'self' data:; "
                    "connect-src 'self' {ws}; media-src 'self' blob: data:; "

@@ -618,8 +618,9 @@ class BusManager:
                         print(f"  [sync] Started SDR tuner capture: {_sid}")
                     else:
                         print(f"  [sync] Failed to start SDR tuner capture: {_sid}")
-                elif not _needed and _tuner.active:
+                elif not _needed and (_tuner.active or getattr(_tuner, 'restart_failed', False)):
                     _tuner.cleanup()
+                    _tuner.restart_failed = False   # the watchdog needn't bring it back
                     print(f"  [sync] Stopped SDR tuner capture: {_sid} (not routed)")
 
         # Current sources on listen bus

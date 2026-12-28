@@ -85,6 +85,34 @@ check("exited parec is noticed although the tuner still looks active", t.parec_d
 t._reader_running = False
 check("a tuner stopped on purpose (cleanup) is not", not t.parec_died())
 
+# PipeWire restarting kills parec and is not back yet at the first try: a
+# failed setup() leaves _reader_running False, which used to read as healthy.
+t = sdrmod._TunerCapture.__new__(sdrmod._TunerCapture)
+t.name, t._stream_trace, t.audio_level, t._reader_thread = 'SDR1', None, 0, None
+t._chunk_queue = sdrmod._queue_mod.Queue()
+t._reader_running, t._parec_proc = True, FakeProc(1)
+FakeProc.kill, FakeProc.wait = lambda s: None, lambda s, timeout=None: None
+tries, back = [], [False]
+
+
+def setup():
+    tries.append(1)
+    if back[0]:
+        t._reader_running, t._parec_proc = True, FakeProc(None)
+    return back[0]
+
+
+t.setup = setup
+p = sdrmod.SDRPlugin()
+p._tuner1, p._airband_stopped, p._last_restart_end = t, True, -1000.0
+for now in (0, 10, 20):
+    p._watchdog_check(float(now))
+check("a failed parec restart is tried again", len(tries) == 2, (len(tries), p._wd_last))
+back[0] = True
+for now in range(30, 200, 10):
+    p._watchdog_check(float(now))
+check("...and left alone once it works", len(tries) == 3 and t.active and not t.parec_died(), len(tries))
+
 print("\n2. only parec died: only parec restarts")
 p = make()
 p._tuner2._parec_proc = FakeProc(-9)

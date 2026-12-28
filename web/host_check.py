@@ -11,7 +11,11 @@ Recognised without any setting:
   * an IP address (typed by hand; a rebinding page always uses a name)
   * localhost and *.localhost
   * this machine's own name, alone or under a home-network suffix
-    (optiplex, optiplex.local, optiplex.lan, optiplex.tail1234.ts.net ...)
+    (optiplex, optiplex.local, optiplex.lan ...)
+  * any *.ts.net name and any name without a dot (gateway). A machine's
+    Tailscale name often isn't its hostname, and an attacker can't point
+    either kind at a LAN address: Tailscale answers for ts.net, and a website
+    always has a dot in its name.
   * the current Cloudflare tunnel hostname (short links redirect to it)
 WEB_ALLOWED_HOSTS adds more, comma separated: exact names, ".example.com" for a
 domain and everything under it, or "*" to switch the check off.
@@ -21,10 +25,9 @@ import ipaddress
 import socket
 
 # Names under these suffixes count as this machine when their first label is
-# its hostname. A public name can't sit under any of them, except ts.net, where
-# a name belongs to one tailnet and only resolves inside it.
+# its hostname. A public name can't sit under any of them.
 _HOME_SUFFIXES = ('.local', '.lan', '.home', '.home.arpa', '.localdomain',
-                  '.internal', '.ts.net')
+                  '.internal')
 
 _own_names = None
 
@@ -95,7 +98,7 @@ def is_allowed(host_header, allowed=(), tunnel_hosts=(), names=None):
         return True
     if _is_ip(host):
         return True
-    if host == 'localhost' or host.endswith('.localhost'):
+    if '.' not in host or host.endswith(('.localhost', '.ts.net')):
         return True
     for t in tunnel_hosts:
         if t and host == split_host(t):

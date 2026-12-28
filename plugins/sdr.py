@@ -495,12 +495,21 @@ class _TunerCapture:
         (The reader thread ends with it, but `active` stays true, so nothing
         else notices: the bus only starts a tuner that isn't active.)"""
         proc = self._parec_proc
-        return bool(self._reader_running and proc is not None and proc.poll() is not None)
+        if self._reader_running and proc is not None:
+            self.restart_failed = False         # started again, here or by the bus
+            return proc.poll() is not None
+        return self.restart_failed
+
+    # The last watchdog restart didn't take. A failed setup() leaves the tuner
+    # looking stopped on purpose, so without this the first failure was the last try.
+    restart_failed = False
 
     def restart_parec(self):
         """Stop what is left of this capture and start parec again."""
         self.cleanup()
-        return self.setup()
+        ok = self.setup()
+        self.restart_failed = not ok
+        return ok
 
 
 # ---------------------------------------------------------------------------

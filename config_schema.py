@@ -347,7 +347,7 @@ DEFAULTS = {
     'WEB_LAN_NO_LOGIN': False,
     # Extra host names the dashboard answers to, comma separated (".example.com" = that domain
     # and everything under it; "*" turns the check off). Already allowed with no setting: IP
-    # addresses, localhost, this machine's hostname (also under .local/.lan/.home/.ts.net),
+    # addresses, localhost, dotless names, *.ts.net, this machine's hostname (also under .local/.lan/.home),
     # DDNS_HOSTNAME and the Cloudflare tunnel. Any other name gets 421: a guard against DNS rebinding.
     'WEB_ALLOWED_HOSTS': '',
     # Content-Security-Policy on the gateway's own pages. Blank = the built-in loose policy

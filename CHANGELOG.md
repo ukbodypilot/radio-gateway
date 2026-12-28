@@ -6,8 +6,8 @@ All notable changes to Radio Gateway.
 
 - **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
   and then drive the dashboard from a browser on your Wi-Fi, because Origin and Host both carry its name. Requests
-  naming a host the gateway doesn't know now get 421. IP addresses, localhost, this machine's hostname (also as
-  .local / .lan / .home / .ts.net), `DDNS_HOSTNAME` and the tunnel need no setting; `WEB_ALLOWED_HOSTS` adds more,
+  naming a host the gateway doesn't know now get 421. IP addresses, localhost, names without a dot, `*.ts.net`,
+  this machine's hostname (also as .local / .lan / .home), `DDNS_HOSTNAME` and the tunnel need no setting; `WEB_ALLOWED_HOSTS` adds more,
   `*` turns it off. Docker/Podman bridges on this machine no longer count as the home network for `WEB_LAN_NO_LOGIN`.
 - **Security headers, limits and timeouts**: the gateway's own pages carry nosniff, `X-Frame-Options: SAMEORIGIN` and
   a loose CSP (`WEB_CSP` to change or switch off; proxied apps keep their own). POST bodies are capped at 1 MB

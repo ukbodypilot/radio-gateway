@@ -87,6 +87,9 @@ def host_rules():
     check("own hostname", ok('optiplex:8080'))
     check("hostname.local", ok('OPTIPLEX.local'))
     check("hostname under a tailnet", ok('optiplex.tail1234.ts.net'))
+    check("a Tailscale name that isn't the hostname", ok('gateway.tail1234.ts.net:8080'))
+    check("...and its short form", ok('gateway:8080'))
+    check("but not a lookalike", not ok('gateway.ts.net.evil.example') and not ok('evilts.net'))
     check("no Host header (not a browser)", ok(''))
     check("a rebinding name is refused", not ok('evil.example'))
     check("own hostname under a public domain is refused", not ok('optiplex.evil.example'))
@@ -166,6 +169,10 @@ def security_headers():
     check("CSP frame-ancestors 'self'", "frame-ancestors 'self'" in csp, csp)
     check("CSP allows this host's WebSocket", f"ws://127.0.0.1:{srv.server_address[1]}" in csp, csp)
     check("CSP blocks plugins", "object-src 'none'" in csp, csp)
+    # The PCM player's AudioWorklet comes from a blob: URL, which browsers check
+    # against script-src. Without it Chromium and Firefox refuse to load it.
+    script_src = next(d for d in csp.split(';') if d.strip().startswith('script-src '))
+    check("CSP lets the PCM player's worklet load", 'blob:' in script_src.split(), script_src)
     st, _, r = req(srv, 'GET', '/nope')
     check("404s carry them too", r.getheader('X-Content-Type-Options') == 'nosniff')
     srv.shutdown()
