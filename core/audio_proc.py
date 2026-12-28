@@ -7,9 +7,8 @@ threading attribute references through arguments.
 """
 
 import os
-import time
 
-from audio_util import pcm_rms, rms_to_level, pcm_db
+from audio_util import pcm_rms, rms_to_level
 
 
 class _AudioProcMixin:
@@ -97,67 +96,18 @@ class _AudioProcMixin:
     # process_audio_for_sdr removed — SDRPlugin handles processing internally
 
     def check_vad(self, pcm_data):
-        """Voice Activity Detection - determines if audio should be sent to Mumble"""
-        if not self.config.ENABLE_VAD:
-            return True  # VAD disabled, always send
+        """Voice Activity Detection for the listen bus's Mumble feed.
 
+        Also publishes vad_active / vad_envelope: automation, smart announce
+        and playback read vad_active as "the listen bus is busy"."""
+        gate = self._listen_vad_gate
         try:
-            if not pcm_data:
-                return False
-
-            db_level = pcm_db(pcm_data)
-
-            # Attack and release coefficients (samples per second)
-            chunks_per_second = self.config.AUDIO_RATE / self.config.AUDIO_CHUNK_SIZE
-            attack_coef = 1.0 / (self.config.VAD_ATTACK * chunks_per_second)
-            release_coef = 1.0 / (self.config.VAD_RELEASE * chunks_per_second)
-            
-            # Update envelope follower
-            if db_level > self.vad_envelope:
-                # Attack: fast rise
-                self.vad_envelope += (db_level - self.vad_envelope) * min(1.0, attack_coef)
-            else:
-                # Release: slow decay
-                self.vad_envelope += (db_level - self.vad_envelope) * min(1.0, release_coef)
-            
-            current_time = time.time()
-            
-            # Check if signal exceeds threshold
-            if self.vad_envelope > self.config.VAD_THRESHOLD:
-                if not self.vad_active:
-                    # VAD opening
-                    self.vad_active = True
-                    self.vad_open_time = current_time
-                return True
-            else:
-                # Below threshold
-                if self.vad_active:
-                    # Check minimum duration
-                    open_duration = current_time - self.vad_open_time  # seconds
-                    if open_duration < self.config.VAD_MIN_DURATION:
-                        # Haven't met minimum duration yet, stay open
-                        return True
-                    
-                    # Check release time
-                    if self.vad_close_time == 0:
-                        self.vad_close_time = current_time
-                    
-                    release_duration = current_time - self.vad_close_time  # seconds
-                    if release_duration < self.config.VAD_RELEASE:
-                        # Still in release tail
-                        return True
-                    else:
-                        # Release complete, close VAD
-                        self.vad_active = False
-                        self.vad_close_time = 0
-                        return False
-                else:
-                    # VAD is closed and staying closed
-                    self.vad_close_time = 0
-                    return False
-                    
+            ok = gate.update(pcm_data, self.config)
         except Exception as e:
             if self.config.VERBOSE_LOGGING:
                 print(f"\n[VAD] Error: {e}")
             return True  # On error, allow transmission
+        self.vad_active = gate.active
+        self.vad_envelope = gate.envelope
+        return ok
     

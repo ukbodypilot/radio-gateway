@@ -496,6 +496,55 @@ def pcm_db(pcm_bytes):
     return 20.0 * _math.log10(rms / 32767.0)
 
 
+class VadGate:
+    """Voice-activity gate: an envelope follower on the chunk level with an
+    attack, a minimum open time and a release tail (VAD_* config keys).
+
+    One instance per audio stream. The listen bus and every other bus that
+    feeds Mumble each have their own (BusManager), so one bus's envelope
+    can't hold another's gate open. Used to be written out twice
+    (gateway check_vad and BusManager._mumble_sink_vad).
+    """
+
+    def __init__(self, envelope=-90.0):
+        self.envelope = envelope
+        self.active = False
+        self._open_time = 0.0
+        self._close_time = 0.0
+
+    def update(self, pcm, cfg, now=None):
+        """Feed one chunk; True while the gate is open (send it)."""
+        if not cfg.ENABLE_VAD:
+            return True
+        if not pcm:
+            return False
+        db_level = pcm_db(pcm)
+        chunks_per_second = max(1.0, cfg.AUDIO_RATE / cfg.AUDIO_CHUNK_SIZE)
+        coef = cfg.VAD_ATTACK if db_level > self.envelope else cfg.VAD_RELEASE
+        self.envelope += (db_level - self.envelope) * min(1.0, 1.0 / (coef * chunks_per_second))
+        now = _time.monotonic() if now is None else now
+        if self.envelope > cfg.VAD_THRESHOLD:
+            if not self.active:
+                self.active = True
+                self._open_time = now
+            # Speech again: the next dip gets a full release tail. Both old
+            # copies kept the first dip's start, so a second dip after a
+            # pause closed the gate at once, clipping the end of the over.
+            self._close_time = 0.0
+            return True
+        if not self.active:
+            return False
+        if now - self._open_time < cfg.VAD_MIN_DURATION:
+            return True
+        if self._close_time == 0.0:
+            self._close_time = now
+        if now - self._close_time < cfg.VAD_RELEASE:
+            return True
+        self.active = False
+        self._close_time = 0.0
+        return False
+
+
 def apply_gain(audio, gain):
     """Apply gain with tanh soft-clipping when gain > 1.
 

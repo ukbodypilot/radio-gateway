@@ -265,11 +265,12 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.sv_audio_level = 0  # Audio level sent to remote client (SV bar)
         self.last_rx_audio_time = 0  # When we last received audio
 
-        # VAD (Voice Activity Detection) state
+        # Listen-bus VAD (check_vad): the gate, and the two values it
+        # publishes for automation / smart announce / playback / the trace.
+        from audio_util import VadGate
+        self._listen_vad_gate = VadGate()
         self.vad_active = False
-        self.vad_envelope = 0.0
-        self.vad_open_time = 0  # When VAD opened
-        self.vad_close_time = 0  # When VAD closed
+        self.vad_envelope = self._listen_vad_gate.envelope
 
         # Mute controls (keyboard toggle)
         # Mute switches: one MuteState (core/services.py); the *_muted names

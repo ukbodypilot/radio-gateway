@@ -167,19 +167,12 @@ class BusManager:
         # here, mirrored to gw post-tick.
         self._link_tx_meters = {}
 
-        # ── Mumble sink VAD ────────────────────────────────────────────────
-        # The listen bus VAD (self._listen_vad_pass, computed in
-        # _handle_listen_tick) only applies to listen-bus mumble. When mumble
-        # is wired off a solo / repeater bus, the source feed (e.g. AIOC mic
-        # capturing radio audio) is continuous even when the radio is
-        # squelched, and pre-v3.5-A had no gate either — fixed here by giving
-        # the mumble sink its own envelope-follower with the same VAD config
-        # thresholds as the listen-bus path. Independent state so different
-        # buses sharing this gate don't fight the listen-bus envelope.
-        self._mumble_vad_envelope = -90.0
-        self._mumble_vad_active = False
-        self._mumble_vad_open_time = 0.0
-        self._mumble_vad_close_time = 0.0
+        # ── Mumble VAD ─────────────────────────────────────────────────────
+        # Every bus that feeds Mumble is gated by its own VadGate: the
+        # primary listen bus by the gateway's (gw.check_vad, which also
+        # publishes gw.vad_active), any other bus by one of these, created
+        # on first use. They used to share one envelope between them.
+        self._mumble_vad_gates = {}
 
     def _routing(self, strict=False):
         """routing_config.json, parsed once per change of the file.
@@ -510,53 +503,17 @@ class BusManager:
             stream_trace=gw._stream_trace,
         )
 
-    def _mumble_sink_vad(self, audio):
-        """Sink-side VAD gate for mumble TX from non-listen buses.
-
-        Mirrors the envelope-follower in gateway_core.check_vad but holds
-        its own state so it doesn't fight the listen-bus envelope. Used
-        by the mumble branch in _deliver_audio for solo / repeater buses
-        that don't have a bus-wide VAD pass flag.
-
-        Returns True when the gateway should transmit this chunk to
-        mumble, False otherwise. When VAD is disabled, always returns
-        True (matches gw.check_vad behavior).
-        """
-        cfg = self.config
-        if not cfg.ENABLE_VAD:
-            return True
-        if not audio:
-            return False
-        from audio_util import pcm_db
-        db_level = pcm_db(audio)
-        chunks_per_second = max(1.0, cfg.AUDIO_RATE / cfg.AUDIO_CHUNK_SIZE)
-        attack_coef = 1.0 / (cfg.VAD_ATTACK * chunks_per_second)
-        release_coef = 1.0 / (cfg.VAD_RELEASE * chunks_per_second)
-        if db_level > self._mumble_vad_envelope:
-            self._mumble_vad_envelope += (db_level - self._mumble_vad_envelope) * min(1.0, attack_coef)
-        else:
-            self._mumble_vad_envelope += (db_level - self._mumble_vad_envelope) * min(1.0, release_coef)
-        now = time.monotonic()
-        if self._mumble_vad_envelope > cfg.VAD_THRESHOLD:
-            if not self._mumble_vad_active:
-                self._mumble_vad_active = True
-                self._mumble_vad_open_time = now
-                self._mumble_vad_close_time = 0.0
-            return True
-        # Below threshold
-        if not self._mumble_vad_active:
-            self._mumble_vad_close_time = 0.0
-            return False
-        # Active — honour minimum-duration and release-tail like check_vad
-        if now - self._mumble_vad_open_time < cfg.VAD_MIN_DURATION:
-            return True
-        if self._mumble_vad_close_time == 0.0:
-            self._mumble_vad_close_time = now
-        if now - self._mumble_vad_close_time < cfg.VAD_RELEASE:
-            return True
-        self._mumble_vad_active = False
-        self._mumble_vad_close_time = 0.0
-        return False
+    def _mumble_sink_vad(self, bus_id, audio):
+        """VAD gate for Mumble TX from a bus other than the primary listen
+        bus (whose gate is gw.check_vad). A solo / repeater bus's feed (e.g.
+        the AIOC mic) is continuous even while the radio is squelched, so
+        without this the hiss shows as constant TX in the Mumble channel.
+        True: send this chunk."""
+        gate = self._mumble_vad_gates.get(bus_id)
+        if gate is None:
+            from audio_util import VadGate
+            gate = self._mumble_vad_gates[bus_id] = VadGate()
+        return gate.update(audio, self.config)
 
     def get_listen_bus_id(self):
         """Return the ID of the first listen-type bus in routing config."""
@@ -1164,11 +1121,9 @@ class BusManager:
     def _deliver_mumble(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
         if not ctx.mumble:
             return
-        # Listen-bus mumble: gate via the bus-wide VAD pass flag computed in
-        # _handle_listen_tick. Other buses have no bus-wide VAD, so a
-        # sink-side envelope follower keeps squelch hiss off the AIOC mic from
-        # showing as continuous TX in the Mumble channel.
-        gate_pass = self._listen_vad_pass if is_listen else self._mumble_sink_vad(audio)
+        # Primary listen bus: the pass computed in _handle_listen_tick by the
+        # gateway's own gate. Any other bus: its own gate (_mumble_sink_vad).
+        gate_pass = self._listen_vad_pass if is_listen else self._mumble_sink_vad(bus_id, audio)
         if not gate_pass:
             self._meters['mumble_tx'] = max(0, int(self._meters['mumble_tx'] * 0.7))
             return
