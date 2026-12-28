@@ -687,7 +687,7 @@ def setup_gateway_link(gw):
     if not gw.config.ENABLE_GATEWAY_LINK:
         return
     try:
-        from gateway_link import GatewayLinkServer
+        from link_server import GatewayLinkServer
         link_port = int(gw.config.LINK_PORT)
         print(f"Initializing Gateway Link server (port {link_port})...")
         gw._load_link_settings()
@@ -872,7 +872,7 @@ def _link_master_secret(config):
     secret = str(config.LINK_SECRET or '').strip()
     if secret:
         return secret
-    from gateway_link import load_or_create_master_secret
+    from link_server import load_or_create_master_secret
     return load_or_create_master_secret(
         os.path.expanduser('~/.config/radio-gateway/link_secret'))
 

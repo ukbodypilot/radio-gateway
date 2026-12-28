@@ -147,7 +147,8 @@ radio-gateway/
 ├── manager_engine.py           Fleet Manager scheduler
 ├── email_notifier.py, alerts.py         email alerts; optional Prometheus-threshold alert engine
 ├── plugins/                    radio plugins (th9800, sdr, packet, usrp, usrp2), auto-discovered
-├── gateway_link.py             link endpoint protocol, server, client, WebSocket codec, PTT time-out timer
+├── gateway_link.py             link endpoint protocol, client, WebSocket codec (ships to endpoints)
+├── link_server.py              link server, endpoint keys, PTT time-out timer (gateway only)
 ├── kv4p_endpoints.py           helpers for the KV4P link endpoints (gateway_setup.py spawns one per [kv4p.<name>] section)
 ├── loop_recorder.py            per-bus continuous recording
 ├── packet_tnc.py, packet/      Direwolf TNC, APRS, Winlink (Pat), BBS

@@ -20,7 +20,8 @@ import link_endpoint  # noqa: E402
 import web_routes_get  # noqa: E402
 import web_routes_updates  # noqa: E402
 from display_link_plugin import DisplayPlugin, read_panel_status  # noqa: E402
-from gateway_link import AIOCPlugin, AudioPlugin, GatewayLinkClient, GatewayLinkServer  # noqa: E402
+from gateway_link import AIOCPlugin, AudioPlugin, GatewayLinkClient  # noqa: E402
+from link_server import GatewayLinkServer  # noqa: E402
 
 failures = []
 

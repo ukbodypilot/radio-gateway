@@ -112,7 +112,7 @@ earlier one, `/clear` rather than carrying the whole history forward.
   `ws_read_frame`, `ws_read_message`), shared by the browser handlers, the
   `/ws/link` bridge and the link client. `tests/test_ws_frames.py` covers it.
 - **PTT**: every manual key path goes through `PttTimeOutTimer`
-  (`gateway_link.py`, `PTT_TIMEOUT_SECONDS`). A new PTT path must too.
+  (`link_server.py`, `PTT_TIMEOUT_SECONDS`). A new PTT path must too.
 - **MCP tools**: the tool count in README.md, docs/mcp.md and docs/index.md is
   checked by `tests/test_mcp_tool_registry.py`; update all three.
 

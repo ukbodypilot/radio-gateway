@@ -32,7 +32,8 @@ Gateway (mixer + web UI + link server :9700)
 
 | File | Purpose |
 |------|---------|
-| `gateway_link.py` | Protocol, server, client, `EndpointPlugin` base, `AudioPlugin`, `AIOCPlugin`, `PttTimeOutTimer`, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
+| `gateway_link.py` | Protocol, client, `EndpointPlugin` base, `AudioPlugin`, `AIOCPlugin`, link keys and bundle signatures, the shared PCM helpers, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
+| `link_server.py` | The gateway's side: `GatewayLinkServer`, key enrollment, `PttTimeOutTimer`, `PttHolds`. Stays on the gateway; never in the update bundle (the bundle's file list must not grow, see `tests/test_endpoint_bundle.py`). |
 | `tools/link_endpoint.py` | The endpoint script: plugin registry, gain, status reporter, tunnel fallback, self-update. |
 | `tools/d75_link_plugin.py`, `tools/kv4p_link_plugin.py`, `tools/ic7100_link_plugin.py` | Hardware plugins loaded by the endpoint (`--plugin d75` etc.). |
 | `tools/log_shipper.py` | Ships the endpoint's stdout/stderr to the gateway (see [endpoint_logs_design.md](endpoint_logs_design.md)). |

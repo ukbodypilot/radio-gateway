@@ -35,9 +35,8 @@ sys.path.insert(0, REPO)
 import _hwstubs  # noqa: E402,F401
 import _tmpdirs  # noqa: E402
 import config_schema  # noqa: E402
-from gateway_link import (  # noqa: E402
-    GatewayLinkClient, GatewayLinkServer, bundle_signature, verify_bundle,
-)
+from gateway_link import GatewayLinkClient, bundle_signature, verify_bundle  # noqa: E402
+from link_server import GatewayLinkServer  # noqa: E402
 from web.handler import GatewayRequestHandler, ThreadedServer  # noqa: E402
 
 failed = 0
@@ -356,7 +355,7 @@ def link_auth():
     srv.stop()
 
     print("\n6b. the master secret file")
-    from gateway_link import load_or_create_master_secret
+    from link_server import load_or_create_master_secret
     path = os.path.join(tmp, 'cfg', 'link_secret')
     a = load_or_create_master_secret(path)
     check("generated on first use", len(a) == 64)

@@ -233,7 +233,7 @@ class TH9800Plugin:
 
         self._config = config
         self._gateway = gateway
-        from gateway_link import PttTimeOutTimer
+        from link_server import PttTimeOutTimer
         self._tot = PttTimeOutTimer(config.PTT_TIMEOUT_SECONDS,
                                     self._tot_expired)
         self._ptt_method = str(config.PTT_METHOD).lower()
@@ -962,7 +962,7 @@ class TH9800Plugin:
 
     def _holds(self):
         if self._ptt_holds is None:
-            from gateway_link import PttHolds
+            from link_server import PttHolds
             self._ptt_holds = PttHolds()
         return self._ptt_holds
 

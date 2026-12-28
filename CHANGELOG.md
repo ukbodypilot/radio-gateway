@@ -4,6 +4,10 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Gateway link split**: the gateway's half of `gateway_link.py` (`GatewayLinkServer`, key enrollment,
+  `PttTimeOutTimer`, `PttHolds`, about 900 lines) is now `link_server.py`. `gateway_link.py`, the file every endpoint
+  downloads, keeps only what endpoints use, so endpoint updates are smaller. The update bundle's file list is
+  unchanged, and `tests/test_endpoint_bundle.py` fails if it grows or if `gateway_link.py` stops importing on its own.
 - **Web backend**: every JSON reply that was written out by hand (61 of them) goes through `web/reply.send_json()`; a
   client that hangs up mid-reply no longer raises. `tests/test_route_table.py` resolves every route in the dispatch
   tables, so a typo or a moved handler fails a test instead of a page. `web_routes_get.py` lost the proxies

@@ -23,7 +23,8 @@ from cat_client import RadioCATClient                                # noqa: E40
 from core.ptt import _PTTMixin                                       # noqa: E402
 import gateway_setup                                                 # noqa: E402
 import radio_gateway                                                 # noqa: E402
-from gateway_link import GatewayLinkClient, GatewayLinkServer        # noqa: E402
+from gateway_link import GatewayLinkClient  # noqa: E402
+from link_server import GatewayLinkServer  # noqa: E402
 from link_endpoint import PttLease                                   # noqa: E402
 from _cfg import stub_config                                         # noqa: E402
 from plugins.th9800 import TH9800Plugin                              # noqa: E402

@@ -27,7 +27,7 @@ from _gw import stub_gateway  # noqa: E402
 
 import web_routes_radio                              # noqa: E402
 from cat_client import RadioCATClient                # noqa: E402
-from gateway_link import PttTimeOutTimer             # noqa: E402
+from link_server import PttTimeOutTimer  # noqa: E402
 from plugins.th9800 import TH9800Plugin, _NoStream   # noqa: E402
 
 failed = 0
