@@ -65,7 +65,7 @@ def _gateway_files(exts, skip_dirs):
 
 
 def _hint_free(path):
-    """web_server.py without its _FIELD_HINTS / _SELECT_OPTIONS tables: a
+    """web/config_form.py without its _FIELD_HINTS / _SELECT_OPTIONS tables: a
     hint names a key without reading it."""
     text = open(path, encoding='utf-8', errors='ignore').read()
     lines = text.split('\n')
@@ -87,7 +87,7 @@ def unread_keys():
         name = os.path.basename(p)
         if name in ('config_schema.py', 'fix_config.sh'):
             continue
-        if p == os.path.join(REPO, 'web_server.py'):
+        if p == os.path.join(REPO, 'web', 'config_form.py'):
             parts.append(_hint_free(p))
         else:
             parts.append(open(p, encoding='utf-8', errors='ignore').read())

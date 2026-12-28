@@ -4,6 +4,7 @@
 
 from log_util import log_exc
 import json as json_mod
+from web.reply import send_json
 
 
 
@@ -215,8 +216,5 @@ def handle_transcribe_config(handler, parent):
             result = {'ok': False, 'error': f'unknown key: {key}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
+    send_json(handler, result)
     return

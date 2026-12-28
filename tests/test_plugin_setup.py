@@ -66,7 +66,10 @@ base = getattr(gateway_link, 'EndpointPlugin', None) or gateway_link.RadioPlugin
 classes = [v for v in vars(mod).values() if isinstance(v, type) and issubclass(v, base)
            and v is not base and v.__module__ == mod.__name__]
 p = classes[0]()
-print('SETUP', classes[0].__name__, p.setup({}))
+r = p.setup({})
+# One write: the plugin's threads print too, and print()'s separate writes
+# could be split by theirs.
+os.write(1, f'\nSETUP {classes[0].__name__} {r}\n'.encode())
 try:
     p.teardown()
 except Exception as e:

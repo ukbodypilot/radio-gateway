@@ -147,7 +147,7 @@ check("save_all strips retired sinks before the conflict check",
 check("connect refuses a retired sink", 'RETIRED_SINKS' in sink_branch.split('connections.append(conn)')[0])
 check("BusManager migration strips retired sinks on load",
       'strip_retired_sinks(connections)' in bm and 'RETIRED_SINKS' in bm)
-with open(os.path.join(ROOT, 'web_server.py')) as f:
+with open(os.path.join(ROOT, 'web', 'routing_status.py')) as f:
     check("the routing status no longer lists a 'nul' sink", "'id': 'nul'" not in f.read())
 with open(os.path.join(ROOT, 'web_pages', 'routing.html')) as f:
     _html = f.read()

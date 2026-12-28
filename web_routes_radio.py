@@ -8,6 +8,7 @@ import subprocess
 import threading
 
 from cat_client import RadioCATClient
+from web.reply import send_json
 
 
 # IC-7100 HF / DSP / FM-squelch panel commands (Phase C). The /ic7100 page
@@ -94,13 +95,7 @@ def handle_d75cmd(handler, parent):
             result = {'ok': False, 'error': 'D75 not connected (no link endpoint or plugin)'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 class _HoldTimer:
@@ -405,13 +400,7 @@ def handle_ic7100cmd(handler, parent):
             result = {'ok': False, 'error': f'unknown cmd: {cmd}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 
@@ -542,13 +531,7 @@ def handle_kv4pcmd(handler, parent):
                 result = {'ok': False, 'error': str(e)}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_linkcmd(handler, parent):
@@ -594,13 +577,7 @@ def handle_linkcmd(handler, parent):
                 result = {'ok': True, 'sent': data}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def _release_th9800(gw):
@@ -755,13 +732,7 @@ def handle_catcmd(handler, parent):
                     result = {'ok': bool(ret)}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_sdrcmd(handler, parent):
@@ -776,13 +747,7 @@ def handle_sdrcmd(handler, parent):
             result = _sdr_p.execute(data)
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_packet_cmd(handler, parent):
@@ -828,12 +793,7 @@ def handle_packet_cmd(handler, parent):
         else:
             result = {"ok": False, "error": f"unknown action: {action}"}
 
-    resp = _json.dumps(result).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(resp)))
-    handler.end_headers()
-    handler.wfile.write(resp)
+    send_json(handler, result)
 
 
 # ── Helpers for handle_packet_cmd ─────────────────────────

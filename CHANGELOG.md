@@ -4,6 +4,12 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Web backend**: every JSON reply that was written out by hand (61 of them) goes through `web/reply.send_json()`; a
+  client that hangs up mid-reply no longer raises. `tests/test_route_table.py` resolves every route in the dispatch
+  tables, so a typo or a moved handler fails a test instead of a page. `web_routes_get.py` lost the proxies
+  (`web_routes_proxy.py`), the self-update downloads (`web_routes_updates.py`) and the manager pages
+  (`web_routes_manager.py`); `web_server.py` lost the config form (`web/config_form.py`) and the routing page's status
+  (`web/routing_status.py`).
 - **Audio trace**: each row is a `TraceRow` built by field name from one list (`audio_trace.TRACE_FIELDS`), which the
   dump's columns follow, so the writer and the reader can no longer drift apart. The 755-line dump is eleven section
   functions; its output is unchanged.

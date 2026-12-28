@@ -296,7 +296,7 @@ def apply_gain(pcm, gain):
 # ---------------------------------------------------------------------------
 
 # The files the gateway's update bundle may contain. MUST stay identical to
-# _ENDPOINT_FILES in web_routes_get.py, in the same order (see below). The
+# _ENDPOINT_FILES in web_routes_updates.py, in the same order (see below). The
 # updater writes nothing else: a bundle entry outside this list, such as
 # "../../.bashrc", is ignored.
 _UPDATE_FILES = ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
@@ -315,7 +315,7 @@ def _update_files():
 def _compute_local_version():
     """Compute hash of local endpoint files.
 
-    This list MUST stay identical to _ENDPOINT_FILES in web_routes_get.py,
+    This list MUST stay identical to _ENDPOINT_FILES in web_routes_updates.py,
     in the same order — the gateway hashes its copies the same way and the
     two are compared directly. They had drifted (log_shipper.py was missing
     here), so the hashes could never match: every check logged "New version

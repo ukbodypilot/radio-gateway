@@ -4,20 +4,23 @@ from log_util import log_exc
 import json as json_mod
 import os
 import time
+from web.reply import send_json
+# Moved out, imported here so the 'g:' routes in web/handler.py still find them.
+from web_routes_proxy import (handle_prometheus_proxy, handle_grafana_proxy,  # noqa: F401
+                              handle_family_redirect, handle_family_proxy, handle_tesla_redirect,
+                              handle_tesla_proxy, handle_ring_redirect, handle_ring_proxy,
+                              handle_pat_proxy, handle_adsb_proxy, tesla_client_address)
+from web_routes_updates import (handle_endpoint_version, handle_endpoint_files,  # noqa: F401
+                                handle_winclient_version, handle_winclient_files)
+from web_routes_manager import (handle_manager_status, handle_manager_reports,  # noqa: F401
+                                handle_manager_doc, handle_manager_view, handle_manager_edit)
 
 
 def handle_status(handler, parent):
     """GET /status"""
     # JSON status endpoint for live dashboard
     data = parent.gateway.get_status_dict() if parent.gateway else {}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_metrics(handler, parent):
@@ -62,14 +65,7 @@ def handle_sourcestats(handler, parent):
     """GET /sourcestats — per-source get_audio() timing (v3.5-E.1)."""
     bm = parent.gateway.bus_manager if parent.gateway else None
     data = bm.get_source_stats() if bm else {}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_sinkstats(handler, parent):
@@ -82,14 +78,7 @@ def handle_sinkstats(handler, parent):
     """
     bm = parent.gateway.bus_manager if parent.gateway else None
     data = bm.get_sink_stats() if bm else {}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_theme(handler, parent):
@@ -99,14 +88,7 @@ def handle_theme(handler, parent):
     gw_name = str(parent.config.GATEWAY_NAME or '').strip()
     theme = str(parent.config.WEB_THEME).lower().strip()
     data = {**t, 'gateway_name': gw_name, 'theme': theme if theme in parent.THEMES else 'grey'}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'max-age=60')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='max-age=60')
 
 
 def handle_pages(handler, parent):
@@ -150,14 +132,7 @@ def handle_sysinfo(handler, parent):
     """GET /sysinfo"""
     # System status JSON endpoint
     data = parent._get_sysinfo()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_catstatus(handler, parent):
@@ -171,14 +146,7 @@ def handle_catstatus(handler, parent):
             data['cat_enabled'] = True
         if parent.gateway.th9800_plugin:
             data['ptt'] = parent.gateway.th9800_plugin.ptt_view()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_monitor_apk(handler, parent):
@@ -217,14 +185,7 @@ def handle_transcription_channels(handler, parent):
         pass
     tl = parent.gateway.transcription_log if parent.gateway else None
     chans = tl.get_channels(days) if tl else []
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps({'channels': chans}).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, {'channels': chans}, cache='no-cache')
 
 
 def handle_transcription_log(handler, parent):
@@ -245,14 +206,7 @@ def handle_transcription_log(handler, parent):
         rows = tl.get_recent(limit=limit, offset=offset, channels=_tx_channels(handler))
         from web_routes_speakers import annotate_tx_rows
         rows = annotate_tx_rows(parent.gateway, rows)
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps({'rows': rows}).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, {'rows': rows}, cache='no-cache')
 
 
 def handle_transcription_stats(handler, parent):
@@ -267,14 +221,7 @@ def handle_transcription_stats(handler, parent):
         log_exc()
     tl = parent.gateway.transcription_log if parent.gateway else None
     data = tl.get_hourly_stats(days, channels=_tx_channels(handler)) if tl else {'newest': 0, 'total': 0, 'bucket': 3600, 'buckets': []}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_loopaudio(handler, parent):
@@ -298,14 +245,7 @@ def handle_loopaudio(handler, parent):
     lr = parent.gateway.loop_recorder if parent.gateway else None
     seg = lr.find_segment(bus, ts) if (lr and bus and ts > 0) else None
     if not seg:
-        try:
-            handler.send_response(404)
-            handler.send_header('Content-Type', 'application/json')
-            handler.end_headers()
-            handler.wfile.write(json_mod.dumps(
-                {'error': 'no recording', 'bus': bus, 'ts': ts}).encode('utf-8'))
-        except BrokenPipeError:
-            pass
+        send_json(handler, {'error': 'no recording', 'bus': bus, 'ts': ts}, code=404)
         return
 
     path = seg['path']
@@ -401,14 +341,7 @@ def handle_transcript_search(handler, parent):
                 row['loop_start_epoch'] = seg['start_epoch']
             else:
                 row['loop_available'] = False
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(out).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, out, cache='no-cache')
 
 
 def handle_transcriptions(handler, parent):
@@ -432,14 +365,7 @@ def handle_transcriptions(handler, parent):
             # must never be written into the transcriber's stored results.
             data['results'] = _sid.chips_for([dict(r) for r in data['results']])
             data['speaker_id'] = _sid.get_status()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_d75status(handler, parent):
@@ -510,14 +436,7 @@ def handle_d75status(handler, parent):
                 data['status_detail'] = 'D75 disabled in config'
             else:
                 data['status_detail'] = 'D75 not connected (no link endpoint or plugin)'
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_ic7100status(handler, parent):
@@ -551,14 +470,7 @@ def handle_ic7100status(handler, parent):
                 data['tx_boost_pct']  = int(getattr(_src, 'tx_audio_boost', 1.0) * 100)
                 data['rx_muted']      = bool(getattr(_src, 'muted', False))
                 data['ptt_active']    = gw._link_ptt_active.get(ep_name, False)
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_api_processes(handler, parent):
@@ -607,14 +519,7 @@ def handle_kv4pstatus(handler, parent):
             data['connected'] = bool(getattr(ep, 'server_connected', False))
             data['instance'] = (instance or
                                 (ep_name[len('kv4p-'):] if ep_name and ep_name.startswith('kv4p-') else ''))
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_d75memlist(handler, parent):
@@ -662,24 +567,10 @@ def handle_d75memlist(handler, parent):
             _link._on_ack = _orig_on_ack
             gw._link_scan_ack = None
         data = channels
-        try:
-            handler.send_response(200)
-            handler.send_header('Content-Type', 'application/json')
-            handler.send_header('Cache-Control', 'no-cache')
-            handler.end_headers()
-            handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-        except BrokenPipeError:
-            pass
+        send_json(handler, data, cache='no-cache')
         return
     # No link endpoint — return empty channel list
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(channels).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, channels, cache='no-cache')
 
 
 def handle_sdrstatus(handler, parent):
@@ -691,14 +582,7 @@ def handle_sdrstatus(handler, parent):
         data = _sdr_p.get_status()
     else:
         data = {'error': 'SDR plugin not available', 'process_alive': False}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_automationstatus(handler, parent):
@@ -709,14 +593,7 @@ def handle_automationstatus(handler, parent):
         data = parent.gateway.automation_engine.get_status()
     else:
         data = {'enabled': False}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_adsbstatus(handler, parent):
@@ -757,14 +634,7 @@ def handle_adsbstatus(handler, parent):
             parent._adsb_prev_t = _now_t
         except Exception:
             log_exc()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_usbipstatus(handler, parent):
@@ -777,14 +647,7 @@ def handle_usbipstatus(handler, parent):
                 'server': str(parent.config.USBIP_SERVER),
                 'server_reachable': False, 'devices': [],
                 'last_error': '', 'last_check': None}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_gpsstatus(handler, parent):
@@ -796,14 +659,7 @@ def handle_gpsstatus(handler, parent):
     else:
         data = {'enabled': bool(parent.config.ENABLE_GPS),
                 'connected': False, 'fix': 0, 'satellites': []}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_repeaterstatus(handler, parent):
@@ -823,12 +679,7 @@ def handle_repeaterstatus(handler, parent):
     else:
         data = {'ok': True, 'status': {'enabled': False}, 'repeaters': []}
     try:
-        resp = json_mod.dumps(data).encode('utf-8')
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(resp)
+        send_json(handler, data, cache='no-cache')
     except BrokenPipeError:
         pass
 
@@ -839,14 +690,7 @@ def handle_automationhistory(handler, parent):
     data = []
     if parent.gateway and parent.gateway.automation_engine:
         data = parent.gateway.automation_engine.get_history()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_tracestatus(handler, parent):
@@ -856,13 +700,7 @@ def handle_tracestatus(handler, parent):
     if _gw:
         _ts['audio_trace'] = _gw._trace_recording
         _ts['watchdog_trace'] = _gw._watchdog_active
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(_ts).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, _ts)
 
 
 def handle_logdata(handler, parent):
@@ -878,14 +716,7 @@ def handle_logdata(handler, parent):
         for seq, text in writer.get_log_lines(after_seq=after, limit=500):
             lines.append(text)
             last_seq = seq
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps({'seq': last_seq, 'lines': lines}).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, {'seq': last_seq, 'lines': lines}, cache='no-cache')
 
 
 def handle_recordingslist(handler, parent):
@@ -922,14 +753,7 @@ def handle_recordingslist(handler, parent):
                 'label': label,
                 'ext': ext,
             })
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(files).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, files, cache='no-cache')
 
 
 def handle_recordingsdownload(handler, parent):
@@ -971,162 +795,6 @@ def handle_recordingsdownload(handler, parent):
         pass
 
 
-def _down_page(title, hint):
-    return (f'<html><body style="background:#1a1a1a;color:#888;font-family:sans-serif;'
-            f'text-align:center;padding-top:80px"><h3>{title}</h3><p>{hint}</p></body></html>').encode()
-
-
-def handle_prometheus_proxy(handler, parent):
-    """GET/POST /prometheus/* — reverse proxy to local Prometheus on :9090.
-
-    Prometheus runs with --web.route-prefix=/prometheus, so the path goes through
-    unchanged. Prometheus 3.x redirects /prometheus/ to /query (no prefix); the
-    proxy moves that Location back under /prometheus.
-    """
-    from web.proxy import reverse_proxy
-    reverse_proxy(handler, 9090, handler.path, prefix='/prometheus',
-                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie'),
-                  down_page=_down_page('Prometheus not running', 'systemctl status prometheus'))
-
-
-def handle_grafana_proxy(handler, parent):
-    """GET/POST /grafana/* — reverse proxy to local Grafana on :3000.
-
-    Grafana is configured with `serve_from_sub_path = true` and
-    `root_url = .../grafana/`, so it natively expects the /grafana prefix.
-    This lets the embedded dashboard work over the Cloudflare tunnel and any
-    other route that only exposes the gateway port.
-    """
-    from web.proxy import reverse_proxy
-    reverse_proxy(handler, 3000, handler.path, prefix='/grafana',
-                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'Authorization'),
-                  down_page=_down_page('Grafana not running', 'systemctl status grafana'))
-
-
-FAMILY_LOCATOR_PORT = 8790
-
-
-def handle_family_redirect(handler, parent):
-    """GET /family -> /family/ so the app's relative asset and API URLs resolve under the prefix."""
-    handler.send_response(301)
-    handler.send_header('Location', '/family/')
-    handler.send_header('Content-Length', '0')
-    handler.end_headers()
-
-def handle_family_proxy(handler, parent):
-    """GET/POST /family/* — reverse proxy to the Family Locator app (~/Downloads/family-locator, :8790).
-
-    Lets the app work from a phone over the Cloudflare tunnel. The gateway's own login applies first
-    (_check_access runs before dispatch); the app then asks for its own password. The prefix is
-    stripped, the real client address is passed in X-Forwarded-For (the app throttles failed logins
-    per client), and Set-Cookie headers are passed back. The app tunnels PUT/PATCH/DELETE as POST with
-    X-HTTP-Method-Override because this server only implements GET and POST.
-    """
-    from web.proxy import reverse_proxy
-    client = (handler.headers.get('Cf-Connecting-Ip')
-              or (handler.client_address[0] if handler.client_address else ''))
-    # "Locate now" waits up to ~40 s for a device to answer.
-    reverse_proxy(handler, FAMILY_LOCATOR_PORT, handler.path[len('/family'):], prefix='/family',
-                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent',
-                           'X-HTTP-Method-Override'),
-                  extra_headers={'X-Forwarded-For': client}, timeout=90,
-                  down_page=_down_page('Family Locator is not running',
-                                       'systemctl --user status family-locator'))
-
-
-TESLA_PORT = 9877
-
-
-def handle_tesla_redirect(handler, parent):
-    """GET /tesla -> /tesla/ so the app's relative asset and API URLs resolve under the prefix."""
-    handler.send_response(301)
-    handler.send_header('Location', '/tesla/')
-    handler.send_header('Content-Length', '0')
-    handler.end_headers()
-
-
-def tesla_client_address(handler):
-    """The address the Tesla app judges LAN-vs-outside by (outside needs the app's own password).
-
-    Over the Cloudflare tunnel the TCP peer is the local cloudflared, so the visitor is
-    Cf-Connecting-Ip; a tunnel request without it is reported as 'unknown' (never local).
-    """
-    if handler.headers.get('Cf-Connecting-Ip') or handler.headers.get('Cf-Ray'):
-        return handler.headers.get('Cf-Connecting-Ip') or 'unknown'
-    return handler.client_address[0] if handler.client_address else 'unknown'
-
-def handle_tesla_proxy(handler, parent):
-    """GET/POST /tesla/* — reverse proxy to the Tesla page (~/tesla-tools, tesla-poller user service, :9877).
-
-    The gateway login applies first. The Tesla app then lets LAN/Tailscale clients straight in and
-    asks everyone else for its own password, judged from X-Forwarded-For (tesla_client_address).
-    """
-    from web.proxy import reverse_proxy
-    reverse_proxy(handler, TESLA_PORT, handler.path[len('/tesla'):], prefix='/tesla',
-                  forward=('Accept', 'Accept-Language', 'Content-Type', 'Cookie', 'User-Agent',
-                           'X-Requested-With'),
-                  extra_headers={'X-Forwarded-For': tesla_client_address(handler)}, timeout=40,
-                  down_page=_down_page('The Tesla page is not running',
-                                       'systemctl --user status tesla-poller'))
-
-
-RING_PORT = 9878
-
-
-def handle_ring_redirect(handler, parent):
-    """GET /ring -> /ring/ so the app's relative asset and API URLs resolve under the prefix."""
-    handler.send_response(301)
-    handler.send_header('Location', '/ring/')
-    handler.send_header('Content-Length', '0')
-    handler.end_headers()
-
-def handle_ring_proxy(handler, parent):
-    """GET /ring/* — reverse proxy to the Ring timeline (~/ring-timeline, ring-timeline user service, :9878).
-
-    Read-only page; the gateway login is its only login. Only page/JSON traffic passes through here:
-    the clips themselves are signed URLs on Ring's CDN that the browser fetches directly.
-    """
-    from web.proxy import reverse_proxy
-    # A 24 h window pages through Ring's history (up to ~2 min worst case in the app).
-    reverse_proxy(handler, RING_PORT, handler.path[len('/ring'):], prefix='/ring',
-                  forward=('Accept', 'Accept-Language', 'User-Agent'), timeout=130, allow_body=False,
-                  down_page=_down_page('The Ring timeline is not running',
-                                       'systemctl --user status ring-timeline'))
-
-
-def _pat_base_href(body, ctype):
-    """Inject <base href="/pat/"> so relative asset paths resolve through the proxy."""
-    if 'text/html' in ctype and b'<head>' in body:
-        return body.replace(b'<head>', b'<head><base href="/pat/">', 1)
-    return body
-
-
-def handle_pat_proxy(handler, parent):
-    """GET/POST /pat or /pat/* — reverse proxy to Pat Winlink web UI."""
-    from web.proxy import reverse_proxy
-    port = 8082
-    if parent.gateway and parent.gateway.packet_plugin:
-        port = getattr(parent.gateway.packet_plugin, '_pat_port', 8082)
-    # Strip /pat prefix — /pat → /ui, /pat/ui → /ui, /pat/dist/x → /dist/x; keep the query.
-    path, _, qs = handler.path[4:].partition('?')
-    if path in ('', '/'):
-        path = '/ui'
-    reverse_proxy(handler, port, path + ('?' + qs if qs else ''), prefix='/pat',
-                  forward=('Accept', 'Accept-Language', 'Content-Type'), timeout=10,
-                  rewrite_body=_pat_base_href,
-                  down_page=_down_page('Pat not running', 'Switch to Winlink mode to start Pat.'))
-
-
-def handle_adsb_proxy(handler, parent):
-    """GET /adsb or /adsb/* — reverse proxy to the dump1090-fa web interface."""
-    from web.proxy import reverse_proxy
-    port = int(parent.config.ADSB_PORT) if parent.config else 30080
-    reverse_proxy(handler, port, handler.path[5:] or '/', prefix='/adsb',
-                  forward=('Accept', 'Accept-Language', 'If-Modified-Since', 'If-None-Match'),
-                  timeout=10, allow_body=False,
-                  down_page=_down_page('ADS-B unavailable',
-                                       f'dump1090-fa is not running on port {port}. '
-                                       'Start it with: sudo systemctl start dump1090-fa'))
 
 
 def handle_config(handler, parent):
@@ -1143,14 +811,7 @@ def handle_routing_status(handler, parent):
     """GET /routing/status"""
     # Return current routing state for the UI
     data = parent._get_routing_status()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_routing_client(handler, parent):
@@ -1166,16 +827,7 @@ def handle_desk_state(handler, parent):
 
 
 def _send_state(handler, data):
-    body = json_mod.dumps(data).encode('utf-8')
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 def handle_routing_levels(handler, parent):
@@ -1290,14 +942,7 @@ def handle_routing_levels(handler, parent):
         if gw.th9800_plugin and hasattr(gw.th9800_plugin, 'ptt_active'):
             _ptt['aioc_tx'] = gw.th9800_plugin.ptt_active
         data['_ptt'] = _ptt
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 
 # ── Packet Radio GET handlers ──
@@ -1310,128 +955,6 @@ from web_routes_packet import handle_packet_bbs_buffer, handle_packet_log
 from web_routes_loop import handle_loop_api, handle_loop_post
 
 
-# ── Endpoint self-update API ──
-
-_ENDPOINT_FILES = [
-    'gateway_link.py',
-    'link_endpoint.py',
-    'log_shipper.py',
-    'd75_link_plugin.py',
-    'remote_bt_proxy.py',
-]
-
-# Extra files for display endpoints only, asked for with X-Endpoint-Kind.
-# NEVER grow the list above lightly: endpoints already deployed check the
-# bundle signature after dropping names they don't know, so one new name
-# there makes every one of them refuse all further updates.
-_DISPLAY_FILES = [
-    'display_link_plugin.py',
-    'rgpanel.py',
-    'listen.py',
-]
-
-
-def _endpoint_manifest(handler):
-    if handler.headers.get('X-Endpoint-Kind', '') == 'display':
-        return _ENDPOINT_FILES + _DISPLAY_FILES
-    return _ENDPOINT_FILES
-
-
-def handle_endpoint_version(handler, parent):
-    """GET /api/endpoint/version — hash of endpoint files for update check."""
-    import hashlib
-    _dir = os.path.dirname(os.path.abspath(__file__))
-    h = hashlib.sha256()
-    files = {}
-    for fname in _endpoint_manifest(handler):
-        for path in [os.path.join(_dir, fname),
-                     os.path.join(_dir, 'tools', fname),
-                     os.path.join(_dir, 'tools', 'pi_panel', fname),
-                     os.path.join(_dir, 'scripts', fname)]:
-            if os.path.isfile(path):
-                with open(path, 'rb') as f:
-                    content = f.read()
-                h.update(content)
-                files[fname] = len(content)
-                break
-    data = {'version': h.hexdigest()[:16], 'files': files}
-    body = json_mod.dumps(data).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-def handle_endpoint_files(handler, parent):
-    """GET /api/endpoint/files — download all endpoint files as JSON bundle."""
-    import base64
-    _dir = os.path.dirname(os.path.abspath(__file__))
-    files = {}
-    for fname in _endpoint_manifest(handler):
-        for path in [os.path.join(_dir, fname),
-                     os.path.join(_dir, 'tools', fname),
-                     os.path.join(_dir, 'tools', 'pi_panel', fname),
-                     os.path.join(_dir, 'scripts', fname)]:
-            if os.path.isfile(path):
-                with open(path, 'rb') as f:
-                    files[fname] = f.read()
-                break
-    bundle = {k: base64.b64encode(v).decode() for k, v in files.items()}
-
-    # Signed with the requesting endpoint's own key, which only the gateway
-    # and that endpoint hold. The signature rides in a header, not the JSON,
-    # because older endpoints write every JSON key out as a file.
-    from gateway_link import BUNDLE_SIG_HEADER, ENDPOINT_NAME_HEADER, bundle_signature
-    name = handler.headers.get(ENDPOINT_NAME_HEADER, '')
-    ls = getattr(getattr(parent, 'gateway', None), 'link_server', None)
-    key = ls.key_for(name) if (ls and name) else ''
-    body = json_mod.dumps(bundle).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    if key:
-        handler.send_header(BUNDLE_SIG_HEADER, bundle_signature(key, files))
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-# ── Windows audio client self-update API ──
-
-# Not part of _ENDPOINT_FILES: that list is hashed as a unit, so adding these
-# would make every Linux endpoint download a client it has no use for.
-
-def _winclient_bundle():
-    """({path: bytes}, version) of the Windows client."""
-    import importlib.util
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'windows_client', 'bundle.py')
-    spec = importlib.util.spec_from_file_location('windows_client_bundle', path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.files()
-
-
-def _winclient_reply(handler, data):
-    body = json_mod.dumps(data).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-def handle_winclient_version(handler, parent):
-    """GET /api/winclient/version: what the Windows client should be running."""
-    files, version = _winclient_bundle()
-    _winclient_reply(handler, {'format': 2, 'version': version, 'files': len(files)})
-
-
-def handle_winclient_files(handler, parent):
-    """GET /api/winclient/files: {path: base64}. Clients from before format 2
-    look for their own two file names, find neither, and start as they are."""
-    import base64
-    files, _version = _winclient_bundle()
-    _winclient_reply(handler, {name: base64.b64encode(data).decode() for name, data in files.items()})
 
 
 # ── Google Drive + Tunnel URL API ──
@@ -1448,12 +971,7 @@ def handle_tunnel_link_url(handler, parent):
     else:
         data['url'] = None
         data['ws_link'] = None
-    body = json_mod.dumps(data).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, data)
 
 
 def handle_gdrive_status(handler, parent):
@@ -1464,12 +982,7 @@ def handle_gdrive_status(handler, parent):
         data = gdrive.get_status()
     else:
         data = {'configured': False}
-    body = json_mod.dumps(data).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, data)
 
 
 def handle_gdrive_files(handler, parent):
@@ -1477,258 +990,17 @@ def handle_gdrive_files(handler, parent):
     gw = parent.gateway if parent else None
     gdrive = gw.gdrive if gw else None
     if not gdrive:
-        body = json_mod.dumps({'files': [], 'error': 'not configured'}).encode()
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
+        send_json(handler, {'files': [], 'error': 'not configured'})
         return
     try:
         files = gdrive.list_files()
     except Exception:
         log_exc()
         files = []
-    body = json_mod.dumps({'files': files}).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, {'files': files})
 
 
 
-def handle_manager_status(handler, parent):
-    """GET /manager/status"""
-    import json as json_mod
-    gw = parent.gateway if parent else None
-    eng = gw.manager_engine if gw else None
-    if eng:
-        data = eng.get_status()
-    else:
-        data = {'enabled': False, 'daily_time': '06:00', 'check_interval_hours': 1,
-                'unread_alerts': False, 'running': False, 'last_run_type': None,
-                'last_run_ts': None, 'last_check': None, 'last_daily': None}
-    body = json_mod.dumps(data).encode()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
-
-
-def handle_manager_reports(handler, parent):
-    """GET /manager/reports"""
-    import json as json_mod
-    gw = parent.gateway if parent else None
-    eng = gw.manager_engine if gw else None
-    reports = eng.get_reports(100) if eng else []
-    body = json_mod.dumps(reports).encode()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
-
-
-def handle_manager_doc(handler, parent):
-    """GET /manager/doc?name=constitution|hourly|daily  — raw text"""
-    import json as json_mod
-    from urllib.parse import urlparse, parse_qs
-    qs = parse_qs(urlparse(handler.path).query)
-    name = (qs.get('name') or [''])[0]
-    gw = parent.gateway if parent else None
-    eng = gw.manager_engine if gw else None
-    content = eng.read_doc(name) if eng else None
-    if content is None:
-        handler.send_response(404)
-        handler.end_headers()
-        return
-    body = content.encode()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'text/plain; charset=utf-8')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
-
-
-def handle_manager_view(handler, parent):
-    """GET /manager/view?doc=constitution|hourly|daily  — read-only rendered page"""
-    import json as json_mod
-    from urllib.parse import urlparse, parse_qs
-    qs = parse_qs(urlparse(handler.path).query)
-    doc = (qs.get('doc') or [''])[0]
-    titles = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
-    title = titles.get(doc, doc)
-    gw = parent.gateway if parent else None
-    eng = gw.manager_engine if gw else None
-    content = eng.read_doc(doc) if eng else None
-    if content is None:
-        handler.send_response(404)
-        handler.end_headers()
-        return
-    import html as html_mod
-    # Very light markdown → HTML: headings, bold, code, lists, horizontal rules
-    def md_to_html(text):
-        import re
-        lines = text.split('\n')
-        out = []
-        in_code = False
-        for line in lines:
-            if line.startswith('```'):
-                if in_code:
-                    out.append('</code></pre>')
-                    in_code = False
-                else:
-                    out.append('<pre><code>')
-                    in_code = True
-                continue
-            if in_code:
-                out.append(html_mod.escape(line))
-                continue
-            esc = html_mod.escape(line)
-            if re.match(r'^### ', line):
-                out.append(f'<h3>{html_mod.escape(line[4:])}</h3>')
-            elif re.match(r'^## ', line):
-                out.append(f'<h2>{html_mod.escape(line[3:])}</h2>')
-            elif re.match(r'^# ', line):
-                out.append(f'<h1>{html_mod.escape(line[2:])}</h1>')
-            elif re.match(r'^---+$', line):
-                out.append('<hr>')
-            elif re.match(r'^\d+\.', line) or line.startswith('- ') or line.startswith('* '):
-                inner = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', esc)
-                inner = re.sub(r'`(.+?)`', r'<code>\1</code>', inner)
-                out.append(f'<li>{inner}</li>')
-            elif line.strip() == '':
-                out.append('<br>')
-            else:
-                inner = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', esc)
-                inner = re.sub(r'`(.+?)`', r'<code>\1</code>', inner)
-                out.append(f'<p>{inner}</p>')
-        if in_code:
-            out.append('</code></pre>')
-        return '\n'.join(out)
-    body_html = md_to_html(content)
-    html = f"""<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>{title}</title>
-<link rel="stylesheet" href="/pages/rig.css">
-<link rel="stylesheet" href="/pages/common.css">
-<style>
-  body {{ padding: var(--s-4); max-width: 860px; margin: 0 auto; line-height: 1.6; }}
-  h1,h2,h3 {{ color: var(--t-accent); margin: var(--s-4) 0 var(--s-2); }}
-  h1 {{ font-size: 1.4em; }} h2 {{ font-size: 1.15em; }} h3 {{ font-size: 1em; }}
-  p {{ color: var(--t-text); margin: var(--s-1) 0; font-size: var(--f-sm); }}
-  li {{ color: var(--t-text); font-size: var(--f-sm); margin: 2px 0; }}
-  ul,ol {{ padding-left: 1.4em; margin: var(--s-1) 0; }}
-  pre {{ background: var(--t-bg); border: 1px solid var(--t-border); border-radius: var(--r-sm);
-        padding: var(--s-2); overflow-x: auto; margin: var(--s-2) 0; }}
-  code {{ font-family: monospace; font-size: 0.9em; color: var(--t-accent); }}
-  pre code {{ color: var(--t-text); }}
-  hr {{ border: none; border-top: 1px solid var(--t-border); margin: var(--s-3) 0; }}
-  .toolbar {{ display: flex; gap: var(--s-2); margin-bottom: var(--s-3); }}
-</style>
-</head>
-<body>
-<div class="toolbar">
-  <a href="/manager/edit?doc={doc}" target="_blank" class="rb rb-sm">Edit</a>
-</div>
-{body_html}
-</body>
-</html>"""
-    body = html.encode()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'text/html; charset=utf-8')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
-
-
-def handle_manager_edit(handler, parent):
-    """GET /manager/edit?doc=constitution|hourly|daily  — editor page"""
-    import json as json_mod
-    from urllib.parse import urlparse, parse_qs
-    qs = parse_qs(urlparse(handler.path).query)
-    doc = (qs.get('doc') or [''])[0]
-    titles = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
-    title = titles.get(doc, doc)
-    html = f"""<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Manager — {title}</title>
-<link rel="stylesheet" href="/pages/rig.css">
-<link rel="stylesheet" href="/pages/common.css">
-<style>
-  body {{ padding: var(--s-4); max-width: 900px; margin: 0 auto; }}
-  h2 {{ color: var(--t-accent); margin-bottom: var(--s-3); }}
-  textarea {{ width: 100%; height: calc(100vh - 160px); box-sizing: border-box;
-              font-family: monospace; font-size: 13px; resize: vertical;
-              background: var(--t-panel); color: var(--t-text);
-              border: 1px solid var(--t-border); border-radius: var(--r-sm);
-              padding: var(--s-2); }}
-  .toolbar {{ display: flex; gap: var(--s-2); align-items: center; margin-bottom: var(--s-2); }}
-  .st-line {{ font-size: var(--f-xs); color: var(--t-text-dim); }}
-  .st-line.ok {{ color: var(--t-ok); }}
-  .st-line.err {{ color: var(--t-err); }}
-</style>
-</head>
-<body>
-<h2>{title}</h2>
-<div class="toolbar">
-  <button class="rb" onclick="save()">Save</button>
-  <span id="status" class="st-line"></span>
-</div>
-<textarea id="editor" spellcheck="false"></textarea>
-<script>
-fetch('/manager/doc?name={doc}').then(r=>r.text()).then(t=>{{
-  document.getElementById('editor').value = t;
-}});
-function save() {{
-  var st = document.getElementById('status');
-  st.textContent = 'Saving...'; st.className = 'st-line';
-  fetch('/manager/save', {{
-    method: 'POST',
-    headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{doc: '{doc}', content: document.getElementById('editor').value}})
-  }}).then(r=>r.json()).then(d=>{{
-    if (d.ok) {{ st.textContent = 'Saved'; st.className = 'st-line ok'; }}
-    else       {{ st.textContent = 'Error: ' + (d.error||'unknown'); st.className = 'st-line err'; }}
-    setTimeout(()=>{{ st.textContent=''; st.className='st-line'; }}, 3000);
-  }}).catch(e=>{{ st.textContent='Error: '+e; st.className='st-line err'; }});
-}}
-document.addEventListener('keydown', function(e) {{
-  if ((e.ctrlKey || e.metaKey) && e.key === 's') {{ e.preventDefault(); save(); }}
-}});
-</script>
-</body>
-</html>"""
-    body = html.encode()
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'text/html; charset=utf-8')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
 
 
 def handle_endpoint_logs(handler, parent):
@@ -1764,13 +1036,6 @@ def handle_endpoint_logs(handler, parent):
             'lines': n_lines,
             'content': store.tail(name, lines=n_lines),
         }
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(data).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, data, cache='no-cache')
 
 

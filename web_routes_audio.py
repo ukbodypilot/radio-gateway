@@ -7,6 +7,7 @@ import json as json_mod
 import os
 import time
 import threading as _thr
+from web.reply import send_json
 
 
 
@@ -37,10 +38,7 @@ def handle_testloop(handler, parent):
         action = 'toggle'   # unreadable body behaves like the old endpoint
     if parent.gateway and parent.gateway.playback_source:
         result = parent.gateway.playback_source.toggle_test_loop(action)
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
+    send_json(handler, result)
     return
 
 def handle_bgm(handler, parent):
@@ -83,13 +81,7 @@ def handle_bgm(handler, parent):
 
 
 def _json_reply(handler, result, code=200):
-    handler.send_response(code)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    try:
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result, code=code)
 
 
 def handle_netplayer(handler, parent):
@@ -533,13 +525,7 @@ def handle_mixer(handler, parent):
 
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_proc_toggle(handler, parent):
@@ -608,13 +594,7 @@ def handle_tracecmd(handler, parent):
         else:
             print(f"\n[Watchdog] Trace STOPPED (via web UI)")
         result = {'ok': True, 'active': _gw._watchdog_active}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_routing_cmd(handler, parent):
@@ -636,10 +616,7 @@ def _json_command(handler, run):
     except Exception as e:
         log_exc()
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode())
+    send_json(handler, result)
 
 
 def handle_loop_export(handler, parent):
@@ -709,10 +686,7 @@ def handle_loop_export(handler, parent):
         pass
     except Exception as e:
         try:
-            handler.send_response(500)
-            handler.send_header('Content-Type', 'application/json')
-            handler.end_headers()
-            handler.wfile.write(json_mod.dumps({"ok": False, "error": str(e)}).encode('utf-8'))
+            send_json(handler, {'ok': False, 'error': str(e)}, code=500)
         except Exception:
             log_exc()
     finally:
@@ -753,8 +727,5 @@ def handle_recordingsdelete(handler, parent):
                         deleted += 1
                     except OSError:
                         pass
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps({'deleted': deleted}).encode('utf-8'))
+    send_json(handler, {'deleted': deleted})
     return

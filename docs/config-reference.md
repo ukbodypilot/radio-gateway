@@ -213,7 +213,7 @@ default, a default that is neither on the form nor in `NOT_IN_FORM`).
    type is the key's type, so write `180`, not `'180'`, for a number.
 2. Put it on the form by adding it to the right `LAYOUT` section, **or** add it
    to `NOT_IN_FORM` with the reason it is file-only. Optionally give it a hint
-   (units, range) in `_FIELD_HINTS` in `web_server.py`.
+   (units, range) in `_FIELD_HINTS` in `web/config_form.py`.
 3. Add it to `examples/gateway_config.txt` in the matching section, with a
    comment saying what it does and what `0`/blank means.
 4. Read it in code as `self.config.MY_KEY`. `Config` sets every default as an

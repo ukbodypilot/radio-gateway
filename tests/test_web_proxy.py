@@ -17,6 +17,7 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import web_routes_get  # noqa: E402
+import web_routes_proxy  # noqa: E402
 from web.proxy import reverse_proxy  # noqa: E402
 
 FAIL = []
@@ -150,11 +151,11 @@ check('/pat HTML gets its <base href>', b'<base href="/pat/">' in h.wfile.getval
 h = FakeHandler('/adsb/v/abc/')
 web_routes_get.handle_adsb_proxy(h, parent)
 check('/adsb strips its prefix', SEEN['path'] == '/v/abc/' and h.wfile.getvalue() == b'viewer page')
-old = web_routes_get.FAMILY_LOCATOR_PORT
-web_routes_get.FAMILY_LOCATOR_PORT = PORT
+old = web_routes_proxy.FAMILY_LOCATOR_PORT
+web_routes_proxy.FAMILY_LOCATOR_PORT = PORT
 h = FakeHandler('/family/v/abc', headers={'Cf-Connecting-Ip': '198.51.100.7', 'Cf-Ray': 'x'})
 web_routes_get.handle_family_proxy(h, parent)
-web_routes_get.FAMILY_LOCATOR_PORT = old
+web_routes_proxy.FAMILY_LOCATOR_PORT = old
 check('/family passes the tunnel client in X-Forwarded-For',
       SEEN['headers'].get('X-Forwarded-For') == '198.51.100.7')
 check('/family/v/<token> redirect reaches the browser', h.status == 307 and h.hdr('Location') == ['abc/'])

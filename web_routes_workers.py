@@ -1,6 +1,7 @@
 """Routes for the offload worker pool (remote TTS + remote denoise)."""
 
 import json as json_mod
+from web.reply import send_json
 import threading
 import time
 import urllib.request
@@ -14,13 +15,7 @@ _META_KEYS = ('version', 'proto', 'engine', 'streams', 'max_streams', 'cpus',
 
 
 def _send_json(handler, obj, code=200):
-    handler.send_response(code)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    try:
-        handler.wfile.write(json_mod.dumps(obj).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, obj, code=code)
 
 
 def handle_worker_register(handler, parent):

@@ -481,8 +481,8 @@ def signed_updates():
 
 def family_user_pages():
     print("\n10. Family Locator user pages skip the gateway login, nothing else does")
-    import web_routes_get
-    web_routes_get.FAMILY_LOCATOR_PORT = free_port()   # never reach the real app on :8790
+    import web_routes_proxy
+    web_routes_proxy.FAMILY_LOCATOR_PORT = free_port()   # never reach the real app on :8790
     srv = start_web(password='pw')
     tun = {'Cf-Connecting-Ip': '203.0.113.9', 'Cf-Ray': 'abc'}
     # Past access control the proxy answers 502/504 (no app on the port in this test); 401 = login asked.
@@ -508,7 +508,7 @@ def family_user_pages():
 
 def tesla_proxy():
     print("\n11. /tesla/ proxy: gateway login first, then the real visitor address for the Tesla app")
-    import web_routes_get
+    import web_routes_proxy
     seen = {}
 
     class Echo(BaseHTTPRequestHandler):
@@ -527,7 +527,7 @@ def tesla_proxy():
 
     app = ThreadingHTTPServer(('127.0.0.1', free_port()), Echo)
     threading.Thread(target=app.serve_forever, daemon=True).start()
-    web_routes_get.TESLA_PORT = app.server_address[1]
+    web_routes_proxy.TESLA_PORT = app.server_address[1]
     srv = start_web(password='pw')
     tun = {'Cf-Connecting-Ip': '8.8.8.8', 'Cf-Ray': 'abc'}
     st, _, _ = req(srv, 'GET', '/tesla/api/status', tun)

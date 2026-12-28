@@ -9,6 +9,7 @@ except ImportError:   # file used on its own (worker copy, self-test run)
         pass
 import json as json_mod
 import threading as _thr
+from web.reply import send_json
 
 
 
@@ -56,12 +57,7 @@ def handle_gpscmd(handler, parent):
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
     try:
-        resp = json_mod.dumps(result).encode('utf-8')
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Content-Length', str(len(resp)))
-        handler.end_headers()
-        handler.wfile.write(resp)
+        send_json(handler, result)
     except BrokenPipeError:
         pass
 
@@ -74,23 +70,14 @@ def handle_reboothost(handler, parent):
         result = {'ok': True}
     except Exception as _e:
         result = {'ok': False, 'error': str(_e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_restartgateway(handler, parent):
     """POST /restartgateway — restart the radio-gateway systemd service."""
     import subprocess as _sp
     try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps({'ok': True}).encode('utf-8'))
+        send_json(handler, {'ok': True})
         try:
             handler.wfile.flush()
         except Exception:

@@ -7,7 +7,7 @@ Each call picks a fresh random fart (mash the button for variety). Plays through
 the same priority-0, PTT-keying playback path as the soundboard.
 """
 
-import json as _json
+from web.reply import send_json
 
 import fart_player
 
@@ -24,12 +24,7 @@ def _drain(handler):
 
 
 def _send_json(handler, obj, code=200):
-    body = _json.dumps(obj).encode()
-    handler.send_response(code)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, obj, code=code)
 
 
 def handle_fart_preview(handler, parent):

@@ -11,6 +11,7 @@ Behind the same auth as every page. Embeddings never leave the box: no
 response carries one.
 """
 import json as json_mod
+from web.reply import send_json
 import os
 import urllib.parse as _up
 
@@ -22,16 +23,7 @@ except Exception:  # pragma: no cover
 
 
 def _send(handler, code, obj):
-    body = json_mod.dumps(obj).encode('utf-8')
-    try:
-        handler.send_response(code)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
+    send_json(handler, obj, code=code, cache='no-cache')
 
 
 def _sid(parent):

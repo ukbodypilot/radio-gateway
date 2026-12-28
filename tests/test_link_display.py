@@ -18,6 +18,7 @@ import _hwstubs  # noqa: F401,E402
 import gateway_setup  # noqa: E402
 import link_endpoint  # noqa: E402
 import web_routes_get  # noqa: E402
+import web_routes_updates  # noqa: E402
 from display_link_plugin import DisplayPlugin, read_panel_status  # noqa: E402
 from gateway_link import AIOCPlugin, AudioPlugin, GatewayLinkClient, GatewayLinkServer  # noqa: E402
 
@@ -47,17 +48,17 @@ for cap in ('audio_rx', 'audio_tx', 'ptt'):
           not gateway_setup._is_display({'display': True, cap: True}))
 
 check('endpoint and gateway agree on the update file list',
-      link_endpoint._UPDATE_FILES == web_routes_get._ENDPOINT_FILES)
+      link_endpoint._UPDATE_FILES == web_routes_updates._ENDPOINT_FILES)
 check('and on the display extras',
-      link_endpoint._DISPLAY_FILES == web_routes_get._DISPLAY_FILES)
+      link_endpoint._DISPLAY_FILES == web_routes_updates._DISPLAY_FILES)
 # Deployed endpoints refuse a bundle holding names they don't know, so the
 # radio list is frozen: new files for one kind of endpoint go in its own list.
 check('radio endpoints are offered only the original files',
-      web_routes_get._ENDPOINT_FILES == ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
+      web_routes_updates._ENDPOINT_FILES == ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
                                          'd75_link_plugin.py', 'remote_bt_proxy.py'])
 dirs = [ROOT, os.path.join(ROOT, 'tools'), os.path.join(ROOT, 'tools', 'pi_panel'),
         os.path.join(ROOT, 'scripts')]
-missing = [f for f in web_routes_get._ENDPOINT_FILES + web_routes_get._DISPLAY_FILES
+missing = [f for f in web_routes_updates._ENDPOINT_FILES + web_routes_updates._DISPLAY_FILES
            if not any(os.path.isfile(os.path.join(d, f)) for d in dirs)]
 check('every update file exists where the gateway looks', not missing, missing)
 
@@ -96,8 +97,8 @@ url = f'http://127.0.0.1:{httpd.server_address[1]}'
 link_endpoint._link_secret = lambda: KEY
 link_endpoint._ENDPOINT_NAME = 'test'
 real_file = link_endpoint.__file__
-for kind, want in (('', web_routes_get._ENDPOINT_FILES),
-                   ('display', web_routes_get._ENDPOINT_FILES + web_routes_get._DISPLAY_FILES)):
+for kind, want in (('', web_routes_updates._ENDPOINT_FILES),
+                   ('display', web_routes_updates._ENDPOINT_FILES + web_routes_updates._DISPLAY_FILES)):
     with tempfile.TemporaryDirectory() as tmp:
         link_endpoint.__file__ = os.path.join(tmp, 'link_endpoint.py')
         link_endpoint._ENDPOINT_KIND = kind

@@ -5,6 +5,7 @@
 from log_util import log_exc
 import json as json_mod
 import os
+from web.reply import send_json
 
 
 
@@ -35,10 +36,7 @@ def handle_automationcmd(handler, parent):
             result = {'ok': False, 'error': f'Unknown command: {cmd}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode())
+    send_json(handler, result)
     return
 
 def handle_tts_engine(handler, parent):
