@@ -16,7 +16,7 @@ js = open(os.path.join(ROOT, 'web_pages', 'shell.js')).read()
 consts = '\n'.join(re.findall(r'^  var PCM_[A-Z_]+ = \d+;', js, re.M))
 code = re.search(r"^    (var workletCode = '.*';)$", js, re.M)[1]
 prog = consts + '\n' + code + r"""
-let P; class AudioWorkletProcessor { constructor() { this.port = {}; } }
+let P, gaps = 0; class AudioWorkletProcessor { constructor() { this.port = {postMessage: g => { gaps = g; }}; } }
 new Function('AudioWorkletProcessor', 'registerProcessor', workletCode)(AudioWorkletProcessor, (n, c) => { P = c; });
 function run(overs) {                 // overs: [start s, chunks]; every 5th chunk is 90 ms late
   const p = new P(), arr = [], res = [];
@@ -24,7 +24,7 @@ function run(overs) {                 // overs: [start s, chunks]; every 5th chu
   let a = 0;
   const heard = [];
   for (let k = 0; k * 128 / 48000 < 12; k++) {
-    const T = k * 128 / 48000;
+    const T = k * 128 / 48000; globalThis.currentTime = T;
     while (a < arr.length && arr[a] <= T) { p.port.onmessage({data: new Float32Array(2400).fill(1)}); a++; }
     const o = new Float32Array(128); p.process([], [[o]]); heard.push(o);
   }
@@ -36,19 +36,22 @@ function run(overs) {                 // overs: [start s, chunks]; every 5th chu
   }
   return res;
 }
-console.log(JSON.stringify(run([[0.5, 40], [4, 40], [8, 2]])));
+const r = run([[0.5, 40], [4, 40], [8, 2]]), quiet = gaps;
+run([[0.5, 20], [1.75, 20]]);      // 250 ms missing in the middle
+console.log(JSON.stringify([...r, quiet, gaps]));
 """
 r = subprocess.run(['node', '-e', prog], capture_output=True, text=True, timeout=60)
 if r.returncode:
     print(r.stderr)
     sys.exit(1)
 import json  # noqa: E402
-first, second, short = json.loads(r.stdout)
+first, second, short, quiet, gaps = json.loads(r.stdout)
 bad = 0
 for name, ok in (('first over: no holes, all 40 chunks', first[0] == 0 and first[1] == 40),
                  ('an over after a pause: no holes, all 40 chunks', second[0] == 0 and second[1] == 40),
-                 ('a 0.1 s over is still played', short[1] == 2 and short[2] < 400)):
+                 ('a 0.1 s over is still played', short[1] == 2 and short[2] < 400),
+                 ('pauses are not counted as gaps', quiet == 0), ('a real gap is counted', gaps == 1)):
     print(('PASS ' if ok else 'FAIL ') + name)
     bad += not ok
-print(first, second, short)
+print(first, second, short, quiet, gaps)
 sys.exit(1 if bad else 0)

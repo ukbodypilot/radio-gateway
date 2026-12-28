@@ -458,6 +458,7 @@ class UsrpPlugin:
                 # No traffic: decay COS and level so status reflects an idle link.
                 if self.rx_keyed and (time.monotonic() - self._last_rx_mono) > 0.5:
                     self.rx_keyed = False
+                    self._end_rx()      # the unkey packet was lost
                 self.audio_level = max(0, int(self.audio_level * 0.7))
                 continue
             except OSError:
@@ -479,6 +480,8 @@ class UsrpPlugin:
                     self.pkts_dropped += gap
             self._rx_seq_last = seq
 
+            if not keyup:
+                self._end_rx()
             if ptype != USRP_TYPE_VOICE:
                 continue  # ignore text/ping for now
 
@@ -493,9 +496,20 @@ class UsrpPlugin:
             s8k = np.frombuffer(payload, dtype='<i2')
             self._feed_rx(s8k)
 
+    def _end_rx(self):
+        """End of an over: play the unfinished chunk now, padded with silence.
+
+        Left where it was, it came out as a blip in front of the next over.
+        """
+        if len(self._rx48k):
+            self._emit_rx(np.zeros(BUS_CHUNK_SAMPLES - len(self._rx48k), dtype=np.int16))
+        self._rx_rs.reset()
+
     def _feed_rx(self, s8k):
         """Upsample one 8 kHz frame to 48 kHz and emit whole bus chunks."""
-        up = np.clip(self._rx_rs.process(s8k), -32768, 32767).astype(np.int16)
+        self._emit_rx(np.clip(self._rx_rs.process(s8k), -32768, 32767).astype(np.int16))
+
+    def _emit_rx(self, up):
         self._rx48k = np.concatenate((self._rx48k, up))
         while len(self._rx48k) >= BUS_CHUNK_SAMPLES:
             chunk = self._rx48k[:BUS_CHUNK_SAMPLES]

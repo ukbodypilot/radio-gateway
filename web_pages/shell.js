@@ -392,13 +392,19 @@ function startWS() {
     // Thresholds interpolated from the consts above so the worklet and the
     // ScriptProcessor fallback can't drift. PREFILL / DROP_CEILING / DROP_TARGET
     // match the same names in _drainPCM.
-    var workletCode = 'class P extends AudioWorkletProcessor{constructor(){super();this.b=[];this.p=0;this.tot=0;this.k=0;this.ready=false;this.port.onmessage=e=>{this.b.push(e.data);this.tot+=e.data.length;if(!this.ready&&this.tot>=' + PCM_PREFILL + '){this.ready=true;this.k=0}if(this.tot>' + PCM_DROP_CEILING + '){while(this.tot>' + PCM_DROP_TARGET + '&&this.b.length>1){this.tot-=this.b[0].length;this.b.shift()}this.p=0}}}process(i,o){var c=o[0][0];if(!c)return true;var n=c.length,w=0;if(!this.ready){if(this.tot>0)this.k+=n;if(this.k<' + PCM_PREFILL_WAIT + '){for(w=0;w<n;w++)c[w]=0;return true}this.ready=true;this.k=0}while(w<n){if(!this.b.length){this.ready=false;for(;w<n;w++)c[w]=0;break}var r=this.b[0],a=r.length-this.p,t=Math.min(a,n-w);for(var j=0;j<t;j++)c[w++]=r[this.p++];if(this.p>=r.length){this.b.shift();this.p=0;this.tot-=r.length}}return true}}registerProcessor("p",P)';
+    var workletCode = 'class P extends AudioWorkletProcessor{constructor(){super();this.b=[];this.p=0;this.tot=0;this.k=0;this.d=0;this.g=0;this.ready=false;this.port.onmessage=e=>{if(this.d&&currentTime-this.d<0.4){this.g++;this.port.postMessage(this.g)}this.d=0;this.b.push(e.data);this.tot+=e.data.length;if(!this.ready&&this.tot>=' + PCM_PREFILL + '){this.ready=true;this.k=0}if(this.tot>' + PCM_DROP_CEILING + '){while(this.tot>' + PCM_DROP_TARGET + '&&this.b.length>1){this.tot-=this.b[0].length;this.b.shift()}this.p=0}}}process(i,o){var c=o[0][0];if(!c)return true;var n=c.length,w=0;if(!this.ready){if(this.tot>0)this.k+=n;if(this.k<' + PCM_PREFILL_WAIT + '){for(w=0;w<n;w++)c[w]=0;return true}this.ready=true;this.k=0}while(w<n){if(!this.b.length){this.ready=false;this.d=currentTime;for(;w<n;w++)c[w]=0;break}var r=this.b[0],a=r.length-this.p,t=Math.min(a,n-w);for(var j=0;j<t;j++)c[w++]=r[this.p++];if(this.p>=r.length){this.b.shift();this.p=0;this.tot-=r.length}}return true}}registerProcessor("p",P)';
     var blob = new Blob([workletCode], {type: 'application/javascript'});
     var blobURL = URL.createObjectURL(blob);
     _wsCtx.audioWorklet.addModule(blobURL).then(function() {
       URL.revokeObjectURL(blobURL);
       _wsWorklet = new AudioWorkletNode(_wsCtx, 'p', {outputChannelCount:[1], numberOfOutputs:1});
       _wsWorklet.connect(_wsGain);
+      // Ran dry and then got more within 0.4 s: a gap that was heard, not the
+      // end of an over. Shown on the button, to tell player from source.
+      btn.title = 'PCM player: no gaps since play was pressed';
+      _wsWorklet.port.onmessage = function(ev) {
+        btn.title = 'PCM player: ' + ev.data + ' gap(s) since play was pressed, last ' + new Date().toLocaleTimeString();
+      };
       _connectWS();
     }).catch(function(e) {
       URL.revokeObjectURL(blobURL);

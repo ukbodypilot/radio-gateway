@@ -7,6 +7,8 @@ All notable changes to Radio Gateway.
 - **No stutter at the start of an over in the browser**: the PCM player filled its 200 ms cushion only once, after
   pressing play. After any pause it played with none, so each slightly late chunk was a gap. It now fills it again.
 - **AllStar receive has a cushion** of one 50 ms chunk per over: 20 ms frames into 50 ms ticks could leave a hole.
+  The last scrap of an over (up to 50 ms) is played with it; it used to come out as a blip in front of the next one.
+- **The PCM button's tooltip counts gaps** heard in the browser, to tell a late network from bad audio.
 - **KV4P settings survive a quick reconnect**: a KV4P reports its config defaults until the gateway has sent the saved
   settings back. If it dropped and reconnected within that time, as after an update, the defaults were saved and the
   tones and boost were lost. Its reports are now saved only once the restore is done.
