@@ -324,9 +324,22 @@ Kv4pCtrl.prototype._setupHandlers = function() {
       var kind = btn.dataset.set;
       if (btn.dataset.from) {
         var input = self._q(btn.dataset.from);
-        self.cmd(kind, input ? input.value : '');
+        self.cmd(kind, input ? input.value : '').then(function(d) {
+          if (input && d.ok) { delete input.dataset.typed; self._editLock(3000); }
+        });
       }
     });
+    // What you typed stays until it is set (Set or Enter); Escape drops it.
+    // The poll used to put the old value back 5 s after the click into the
+    // box, so Set could send the old frequency.
+    var box = btn.dataset.from && self._q(btn.dataset.from);
+    if (box) {
+      box.addEventListener('input', function() { box.dataset.typed = '1'; });
+      box.addEventListener('keydown', function(ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); btn.click(); }
+        if (ev.key === 'Escape') { delete box.dataset.typed; self._editUntil = 0; box.blur(); }
+      });
+    }
   });
   // Inputs that should lock the field briefly so the next poll doesn't
   // yank a value the user is mid-edit on.
@@ -426,7 +439,7 @@ Kv4pCtrl.prototype._update = function(d) {
   // Editable controls — skip if user is actively editing
   if (Date.now() > this._editUntil) {
     var af = document.activeElement;
-    var skip = function(el) { return el === af; };
+    var skip = function(el) { return el === af || el.dataset.typed; };
     var set = function(sel, val) {
       var el = this._q(sel);
       if (el && !skip(el)) el.value = val;

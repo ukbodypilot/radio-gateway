@@ -26,6 +26,8 @@ All notable changes to Radio Gateway.
   every transmitting endpoint on the Endpoints page. Five seconds, press again to stop. One player for all of them
   (`tone_player.py`): it refuses a radio that is already transmitting or TX-muted, says why a radio didn't key, and always
   releases it. The KV4P page's old Stop button started a 440 Hz tone; it is gone.
+- **KV4P page**: a typed frequency stays until you press Set or Enter (the page put the old one back after 5 s, and Enter
+  did nothing), and setting RX no longer moves a separate TX frequency.
 - **SDR watchdog**: nothing restarted rtl_airband or a tuner's parec if one died while running. Now a dead parec is
   restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
   5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold

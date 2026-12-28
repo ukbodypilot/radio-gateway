@@ -457,22 +457,21 @@ def handle_kv4pcmd(handler, parent):
             if cmd == 'freq':
                 try:
                     freq_val = _as_float(args, 'frequency')
-                    result = _send({'cmd': 'freq', 'frequency': freq_val})
+                    cmd_dict = {'cmd': 'freq', 'frequency': freq_val}
+                    # A separate TX frequency stays: only TX 0 (same) ends a split.
+                    _st = next((gw._link_last_status.get(n) or {} for n, s in list(gw.link_endpoints.items())
+                                if s is _ep_src), {})
+                    rx_now, tx_now = float(_st.get('frequency') or 0), float(_st.get('tx_frequency') or 0)
+                    if tx_now > 0 and abs(tx_now - rx_now) > 1e-6:
+                        cmd_dict['tx_frequency'] = tx_now
+                    result = _send(cmd_dict)
                 except ValueError as ve:
                     result = {'ok': False, 'error': str(ve)}
             elif cmd == 'txfreq':
                 try:
                     tx_freq_val = _as_float(args, 'tx_frequency')
-                    # Only include RX frequency if we have a valid cached value.
-                    # Otherwise let the plugin use its current RX freq.
-                    cmd_dict = {'cmd': 'freq', 'tx_frequency': tx_freq_val}
-                    try:
-                        current_rx = float(cached_status.get('frequency', 0))
-                        if current_rx > 0:
-                            cmd_dict['frequency'] = current_rx
-                    except (TypeError, ValueError):
-                        pass
-                    result = _send(cmd_dict)
+                    # No RX here: the radio keeps its own, a cached one may be old.
+                    result = _send({'cmd': 'freq', 'tx_frequency': tx_freq_val})
                 except ValueError as ve:
                     result = {'ok': False, 'error': str(ve)}
             elif cmd == 'squelch':
