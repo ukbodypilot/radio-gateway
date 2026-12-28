@@ -603,7 +603,12 @@ def config_read(section: str | None = None) -> str:
     if not os.path.isfile(cfg_path):
         return 'Error: gateway_config.txt not found'
 
-    sensitive = {'PASSWORD', 'TOKEN', 'SECRET', 'KEY', 'MOUNT', 'STREAM_PASSWORD'}
+    # config_schema.secret_keys() is the one list the web form also masks;
+    # the name pattern below catches keys in [plugin.instance] sections and
+    # unknown keys. WEB_EXTRA_USERS holds password hashes (missed before).
+    import config_schema
+    secret = set(config_schema.secret_keys()) | {'WEB_EXTRA_USERS'}
+    sensitive = {'PASSWORD', 'TOKEN', 'SECRET', 'PASSCODE', 'KEY', 'MOUNT', 'HASH', 'USERS'}
 
     lines = []
     current_section = ''
@@ -624,7 +629,7 @@ def config_read(section: str | None = None) -> str:
             if '=' in stripped:
                 k, _, v = stripped.partition('=')
                 k_upper = k.strip().upper()
-                if any(s in k_upper for s in sensitive) and v.strip():
+                if (k_upper in secret or any(s in k_upper for s in sensitive)) and v.strip():
                     lines.append(f'{k.strip()} = ****')
                     continue
             lines.append(line)

@@ -960,6 +960,10 @@ WEB_LAN_NO_LOGIN = false
 # no entry. Any other name gets "421 Unknown host name": a guard against DNS rebinding, where
 # a website on your Wi-Fi points its own name at the gateway. "*" turns the check off.
 WEB_ALLOWED_HOSTS =
+# Content-Security-Policy on the gateway's own pages: blank = built-in loose policy (inline
+# scripts allowed, scripts only from here and unpkg.com, no framing by other sites),
+# off = none, or write your own. Proxied apps (/grafana/, /family/ ...) keep their own headers.
+WEB_CSP =
 WEB_CONFIG_HTTPS = false           # false, self-signed, or letsencrypt (uses DDNS_HOSTNAME)
 ENABLE_CLOUDFLARE_TUNNEL = false   # free public HTTPS via *.trycloudflare.com (no port fwd needed)
 # Through the tunnel the web UI needs WEB_CONFIG_PASSWORD: without one it

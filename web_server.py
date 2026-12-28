@@ -136,6 +136,7 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _RoutingStatusMixin, _De
             'tunnel_allow_open': bool(self.config.WEB_TUNNEL_ALLOW_NO_PASSWORD),
             'allowed_hosts': __import__('web.host_check', fromlist=['x']).parse_allowed(
                 f"{self.config.WEB_ALLOWED_HOSTS},{self.config.DDNS_HOSTNAME}"),
+            'csp': str(self.config.WEB_CSP or ''),
         })
 
         try:
@@ -157,7 +158,9 @@ class WebConfigServer(_SysinfoMixin, _RoutingCmdsMixin, _RoutingStatusMixin, _De
                 if cert_file and key_file:
                     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                     ctx.load_cert_chain(cert_file, key_file)
-                    self._server.socket = ctx.wrap_socket(self._server.socket, server_side=True)
+                    # Handshake on the request thread (handler.setup), not in accept().
+                    self._server.socket = ctx.wrap_socket(self._server.socket, server_side=True,
+                                                          do_handshake_on_connect=False)
                     scheme = 'https'
                 else:
                     print(f"  [WebConfig] HTTPS failed, falling back to HTTP")

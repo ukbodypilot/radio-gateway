@@ -66,8 +66,28 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     tunnel_allow_open = False  # WEB_TUNNEL_ALLOW_NO_PASSWORD
     lan_no_login = False       # WEB_LAN_NO_LOGIN
     allowed_hosts = ()         # WEB_ALLOWED_HOSTS, parsed by host_check.parse_allowed
+    csp = ''                   # WEB_CSP: '' = DEFAULT_CSP, 'off', or a policy of your own
 
     protocol_version = "HTTP/1.1"  # Required for WebSocket upgrade
+
+    # Socket timeout for reading the request line, headers and body, and for
+    # writes to a client that stopped reading. A client that went quiet used
+    # to hold its thread forever. WebSocket and stream handlers set their own.
+    timeout = 60
+
+    # Loose on purpose: the pages use inline scripts and handlers, Leaflet from
+    # unpkg, OSM tiles, and the shell frames APP_LINKS on other hosts. What it
+    # still stops: scripts from anywhere else, plugins, <base> and form
+    # hijacking, and other sites framing the UI (clickjacking /desk or /radio).
+    # {ws} becomes this request's own ws:// and wss:// origins.
+    DEFAULT_CSP = ("default-src 'self'; "
+                   "script-src 'self' 'unsafe-inline' https://unpkg.com; "
+                   "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+                   "img-src 'self' data: blob: https:; font-src 'self' data:; "
+                   "connect-src 'self' {ws}; media-src 'self' blob: data:; "
+                   "worker-src 'self' blob:; frame-src 'self' http: https:; "
+                   "object-src 'none'; base-uri 'self'; form-action 'self'; "
+                   "frame-ancestors 'self'")
 
     def end_headers(self):
         # For non-WebSocket responses, close connection to avoid
@@ -75,11 +95,40 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         if not self._upgrading_ws:
             self.send_header('Connection', 'close')
             self.close_connection = True
+            self._security_headers()
         super().end_headers()
+
+    def _security_headers(self):
+        """nosniff, framing and CSP on everything the gateway itself serves.
+        Proxied apps (Grafana, Family Locator ...) keep their own headers: a
+        policy written for these pages would break theirs."""
+        if self._proxied or getattr(self, 'headers', None) is None:
+            return
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'same-origin')
+        policy = (self.csp or '').strip()
+        if policy.lower() == 'off':
+            return
+        if not policy:
+            host = ''.join(ch for ch in self.headers.get('Host', '') if ch.isalnum() or ch in '.-:[]')
+            ws = f'ws://{host} wss://{host}' if host else ''
+            policy = self.DEFAULT_CSP.replace('{ws}', ws)
+        if 'frame-ancestors' not in (self.csp or ''):
+            # A frame-ancestors list of your own in WEB_CSP replaces this.
+            self.send_header('X-Frame-Options', 'SAMEORIGIN')
+        self.send_header('Content-Security-Policy', policy)
 
     def setup(self):
         super().setup()
         self._upgrading_ws = False
+        self._proxied = False
+        # HTTPS: the TLS handshake runs here, on this request's own thread and
+        # under the timeout above. It used to run in accept(), on the one
+        # thread that takes new connections, so one stalled client blocked
+        # everyone (the socket is wrapped with do_handshake_on_connect=False).
+        do_hs = getattr(self.connection, 'do_handshake', None)
+        if do_hs is not None:
+            do_hs()
 
     def log_message(self, format, *args):
         pass  # Suppress request logging
@@ -636,8 +685,50 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         ('/speakers/',   'k:handle_speakers_post'),
     )
 
+    # Request bodies: 1 MB unless the route takes more. Handlers read
+    # Content-Length bytes as given, so this is where a 4 GB claim, a negative
+    # one (rfile.read(-1) waits for EOF) or a non-number is turned away.
+    BODY_LIMIT = 1024 * 1024
+    _BODY_LIMITS = (
+        ('/netplayer/upload', 61 * 1024 * 1024),   # sources.netplayer.MAX_UPLOAD_BYTES + form overhead
+        ('/pat/', 64 * 1024 * 1024),               # Winlink attachments
+        ('/family/', 64 * 1024 * 1024),
+        ('/grafana/', 16 * 1024 * 1024),
+        ('/tesla/', 16 * 1024 * 1024),
+        ('/prometheus/', 16 * 1024 * 1024),
+    )
+
+    def _body_ok(self):
+        raw = self.headers.get('Content-Length')
+        if raw is None:
+            return True
+        try:
+            n = int(raw)
+        except ValueError:
+            n = -1
+        path = self.path.split('?', 1)[0]
+        limit = next((lim for pfx, lim in self._BODY_LIMITS if path.startswith(pfx)), self.BODY_LIMIT)
+        if 0 <= n <= limit:
+            return True
+        code, msg = (413, f'Request body over {limit // 1024} KB.') if n > limit else \
+            (400, 'Bad Content-Length.')
+        print(f"  [WebConfig] {code} {self.command} {path[:60]} from {self.client_address[0]}: "
+              f"Content-Length {raw[:20]!r}")
+        try:
+            body = msg.encode()
+            self.send_response(code)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return False
+
     def do_POST(self):
         if not self._check_access():
+            return
+        if not self._body_ok():
             return
         if self._dispatch(self._POST_EXACT, self._POST_QEXACT, self._POST_PREFIX):
             return
@@ -674,6 +765,10 @@ class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         # unreadable noise. Swallow that one; defer everything
         # else to the base implementation.
         _et, _ev, _ = sys.exc_info()
-        if isinstance(_ev, (BrokenPipeError, ConnectionResetError)):
+        import ssl
+        # ssl.SSLError / timeouts: a client that failed or stalled the TLS
+        # handshake (now done on the request thread, see setup()).
+        if isinstance(_ev, (BrokenPipeError, ConnectionResetError, ssl.SSLError,
+                            TimeoutError)):
             return
         super().handle_error(request, client_address)

@@ -120,6 +120,21 @@ def handle_manager_reports(handler, parent):
     send_json(handler, reports, cache='no-cache')
 
 
+# The three manager documents. /manager/view and /manager/edit used to put
+# any ?doc= value into the page (title, heading, two JS strings): a reflected
+# XSS on a page that can save the manager prompt. Unknown names are now 404.
+_DOC_TITLES = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
+
+
+def _not_found(handler):
+    try:
+        handler.send_response(404)
+        handler.send_header('Content-Length', '0')
+        handler.end_headers()
+    except BrokenPipeError:
+        pass
+
+
 def handle_manager_doc(handler, parent):
     """GET /manager/doc?name=constitution|hourly|daily  — raw text"""
     from urllib.parse import urlparse, parse_qs
@@ -149,8 +164,10 @@ def handle_manager_view(handler, parent):
     from urllib.parse import urlparse, parse_qs
     qs = parse_qs(urlparse(handler.path).query)
     doc = (qs.get('doc') or [''])[0]
-    titles = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
-    title = titles.get(doc, doc)
+    if doc not in _DOC_TITLES:
+        _not_found(handler)
+        return
+    title = _DOC_TITLES[doc]
     gw = parent.gateway if parent else None
     eng = gw.manager_engine if gw else None
     content = eng.read_doc(doc) if eng else None
@@ -245,8 +262,13 @@ def handle_manager_edit(handler, parent):
     from urllib.parse import urlparse, parse_qs
     qs = parse_qs(urlparse(handler.path).query)
     doc = (qs.get('doc') or [''])[0]
-    titles = {'constitution': 'System Manifest', 'hourly': 'Hourly Tasks', 'daily': 'Daily Tasks'}
-    title = titles.get(doc, doc)
+    if doc not in _DOC_TITLES:
+        _not_found(handler)
+        return
+    import json as _json
+    title = _DOC_TITLES[doc]
+    doc_url_js = _json.dumps('/manager/doc?name=' + doc)
+    doc_js = _json.dumps(doc)
     html = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -276,7 +298,7 @@ def handle_manager_edit(handler, parent):
 </div>
 <textarea id="editor" spellcheck="false"></textarea>
 <script>
-fetch('/manager/doc?name={doc}').then(r=>r.text()).then(t=>{{
+fetch({doc_url_js}).then(r=>r.text()).then(t=>{{
   document.getElementById('editor').value = t;
 }});
 function save() {{
@@ -285,7 +307,7 @@ function save() {{
   fetch('/manager/save', {{
     method: 'POST',
     headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{doc: '{doc}', content: document.getElementById('editor').value}})
+    body: JSON.stringify({{doc: {doc_js}, content: document.getElementById('editor').value}})
   }}).then(r=>r.json()).then(d=>{{
     if (d.ok) {{ st.textContent = 'Saved'; st.className = 'st-line ok'; }}
     else       {{ st.textContent = 'Error: ' + (d.error||'unknown'); st.className = 'st-line err'; }}

@@ -155,10 +155,250 @@ def container_nets():
           nets == {'172.17.0.0/16', '172.18.0.0/16'}, nets)
 
 
+def security_headers():
+    print("\n4. security headers on the gateway's own responses")
+    srv = start_web()
+    st, _, r = req(srv, 'GET', '/dashboard')
+    csp = r.getheader('Content-Security-Policy') or ''
+    check("page served", st == 200, st)
+    check("nosniff", r.getheader('X-Content-Type-Options') == 'nosniff')
+    check("X-Frame-Options SAMEORIGIN", r.getheader('X-Frame-Options') == 'SAMEORIGIN')
+    check("CSP frame-ancestors 'self'", "frame-ancestors 'self'" in csp, csp)
+    check("CSP allows this host's WebSocket", f"ws://127.0.0.1:{srv.server_address[1]}" in csp, csp)
+    check("CSP blocks plugins", "object-src 'none'" in csp, csp)
+    st, _, r = req(srv, 'GET', '/nope')
+    check("404s carry them too", r.getheader('X-Content-Type-Options') == 'nosniff')
+    srv.shutdown()
+    srv = start_web(csp='off')
+    _, _, r = req(srv, 'GET', '/dashboard')
+    check("WEB_CSP = off drops CSP and framing header",
+          r.getheader('Content-Security-Policy') is None and r.getheader('X-Frame-Options') is None)
+    srv.shutdown()
+    srv = start_web(csp="default-src *; frame-ancestors https://ha.example")
+    _, _, r = req(srv, 'GET', '/dashboard')
+    check("own policy with frame-ancestors replaces X-Frame-Options",
+          r.getheader('X-Frame-Options') is None
+          and 'ha.example' in (r.getheader('Content-Security-Policy') or ''))
+    srv.shutdown()
+    # Proxied apps keep their own headers.
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class App(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header('Content-Length', '2')
+            self.end_headers()
+            self.wfile.write(b'ok')
+    app = ThreadingHTTPServer(('127.0.0.1', 0), App)
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    from web import proxy
+    srv = start_web()
+    srv.RequestHandlerClass._GET_EXACT = dict(GatewayRequestHandler._GET_EXACT)
+    import web_routes_get
+    web_routes_get._test_app = lambda h, p: proxy.reverse_proxy(h, app.server_address[1], '/', prefix='/t')
+    srv.RequestHandlerClass._GET_EXACT['/t/'] = 'g:_test_app'
+    st, data, r = req(srv, 'GET', '/t/')
+    check("proxied app answers", st == 200 and data == b'ok', (st, data))
+    check("...without the gateway's CSP", r.getheader('Content-Security-Policy') is None)
+    srv.shutdown()
+    app.shutdown()
+
+
+def body_limits():
+    print("\n5. request body size and idle clients")
+    srv = start_web()
+    st, _, _ = req(srv, 'POST', '/nope', body=b'{}')
+    check("small body passes", st == 404, st)
+    port = srv.server_address[1]
+    import socket
+    s = socket.create_connection(('127.0.0.1', port), timeout=5)
+    s.sendall(b'POST /key HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4000000000\r\n\r\n')
+    resp = s.recv(200)
+    s.close()
+    check("4 GB Content-Length gets 413 without reading", resp.startswith(b'HTTP/1.1 413'), resp[:40])
+    s = socket.create_connection(('127.0.0.1', port), timeout=5)
+    s.sendall(b'POST /key HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: -1\r\n\r\n')
+    resp = s.recv(200)
+    s.close()
+    check("negative Content-Length gets 400", resp.startswith(b'HTTP/1.1 400'), resp[:40])
+    check("upload route has a bigger limit",
+          next(lim for p, lim in GatewayRequestHandler._BODY_LIMITS if p == '/netplayer/upload')
+          > 60 * 1024 * 1024)
+    srv.shutdown()
+    H = type('Hq', (GatewayRequestHandler,), {'timeout': 0.5})
+    gw = types.SimpleNamespace(cloudflare_tunnel=None, _plugin_web_routes={}, link_server=None)
+    H.parent = types.SimpleNamespace(gateway=gw)
+    srv = ThreadedServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    import time
+    s = socket.create_connection(('127.0.0.1', srv.server_address[1]), timeout=5)
+    s.sendall(b'GET /dashboard HTTP/1.1\r\n')     # then goes quiet
+    t0 = time.monotonic()
+    try:
+        gone = s.recv(100) == b''
+    except OSError:
+        gone = True
+    check("a client that goes quiet is dropped after the timeout",
+          gone and time.monotonic() - t0 < 4, time.monotonic() - t0)
+    s.close()
+    srv.shutdown()
+
+
+def tls_handshake_off_accept_loop():
+    print("\n6. HTTPS: a stalled TLS handshake doesn't block other clients")
+    import shutil
+    import ssl
+    import socket
+    import subprocess
+    import tempfile
+    if not shutil.which('openssl'):
+        print("  SKIP  no openssl")
+        return
+    d = tempfile.mkdtemp(prefix='rg_tls_')
+    crt, key = os.path.join(d, 'c.pem'), os.path.join(d, 'k.pem')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                    '-subj', '/CN=localhost', '-keyout', key, '-out', crt],
+                   capture_output=True, check=True)
+    H = type('Ht', (GatewayRequestHandler,), {'timeout': 3})
+    gw = types.SimpleNamespace(cloudflare_tunnel=None, _plugin_web_routes={}, link_server=None)
+    H.parent = types.SimpleNamespace(gateway=gw)
+    H.password = ''
+    srv = ThreadedServer(('127.0.0.1', 0), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(crt, key)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    staller = socket.create_connection(('127.0.0.1', port))   # connects, never says hello
+    cctx = ssl._create_unverified_context()
+    c = http.client.HTTPSConnection('127.0.0.1', port, timeout=3, context=cctx)
+    try:
+        c.request('GET', '/dashboard')
+        st = c.getresponse().status
+    except Exception as e:
+        st = repr(e)
+    check("second client is served while the first stalls its handshake", st == 200, st)
+    staller.close()
+    c.close()
+    srv.shutdown()
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def manager_edit_xss():
+    print("\n7. /manager/edit and /manager/view take only the three doc names")
+    import web_routes_manager as wm
+
+    class H:
+        def __init__(self, path):
+            self.path, self.out, self.code = path, [], None
+            self.wfile = types.SimpleNamespace(write=self.out.append)
+
+        def send_response(self, c):
+            self.code = c
+
+        def send_header(self, *a):
+            pass
+
+        def end_headers(self):
+            pass
+    eng = types.SimpleNamespace(read_doc=lambda n: '# hi' if n in ('hourly', 'daily', 'constitution') else None)
+    parent = types.SimpleNamespace(gateway=types.SimpleNamespace(manager_engine=eng))
+    h = H("/manager/edit?doc=%27%29%3Balert(1)%2F%2F<script>")
+    wm.handle_manager_edit(h, parent)
+    check("unknown doc on /manager/edit is 404", h.code == 404 and not b''.join(h.out), h.code)
+    h = H("/manager/view?doc=<script>alert(1)</script>")
+    wm.handle_manager_view(h, parent)
+    check("unknown doc on /manager/view is 404", h.code == 404, h.code)
+    h = H("/manager/edit?doc=hourly")
+    wm.handle_manager_edit(h, parent)
+    page = b''.join(h.out).decode()
+    check("known doc still renders", h.code == 200 and 'Hourly Tasks' in page, h.code)
+    check("doc name reaches the script as a JSON string", 'doc: "hourly"' in page)
+
+
+def installer_sudoers():
+    print("\n8. install.sh grants tee only on the SDR config files")
+    text = open(os.path.join(REPO, 'scripts', 'install.sh'), encoding='utf-8').read()
+    import re
+    tee_lines = [ln for ln in text.splitlines() if 'NOPASSWD:' in ln and 'TEE_BIN' in ln]
+    check("no wildcard in a tee rule", tee_lines and not any('*' in ln for ln in tee_lines), tee_lines)
+    import plugins.sdr as sdr
+    cls = next(c for c in vars(sdr).values() if isinstance(c, type) and hasattr(c, 'CONFIG_PATH_SDR2'))
+    granted = {re.sub(r'.*\$TEE_BIN ', '', ln).strip() for ln in tee_lines}
+    paths = {cls.CONFIG_PATH, cls.CONFIG_PATH_SDR2, cls.CONFIG_PATH_SINGLE}
+    check("every file the SDR plugin writes is granted, nothing else", granted == paths, (granted, paths))
+
+
+def fleet_tools():
+    print("\n9. fleet MCP tools: SSH keys, no loopback targets, config redaction")
+    from mcp_server.tools import fleet
+    src = open(fleet.__file__, encoding='utf-8').read()
+    check("no sshpass -p (password in ps)", "'-p', password" not in src and "sshpass', '-p'" not in src)
+    check("no StrictHostKeyChecking=no", 'StrictHostKeyChecking=no' not in src)
+    status = {'link_endpoints': [{'name': 'd75-pi', 'addr': '192.168.2.40:51234'},
+                                 {'name': 'kv4p-remote', 'addr': '127.0.0.1:40122'}]}
+    real = fleet._get
+    fleet._get = lambda path, *a, **k: status
+    try:
+        check("LAN endpoint resolves to its address",
+              fleet._resolve_endpoint_host('d75-pi') == ('192.168.2.40', fleet.ENDPOINT_SSH_USER))
+        try:
+            fleet._resolve_endpoint_host('kv4p-remote')
+            refused = False
+        except ValueError as e:
+            refused = 'tunnel' in str(e)
+        check("tunnel endpoint (127.0.0.1) is refused", refused)
+    finally:
+        fleet._get = real
+    calls = []
+    import subprocess
+    real_run = subprocess.run
+    subprocess.run = lambda argv, **k: calls.append((argv, k)) or types.SimpleNamespace(
+        returncode=0, stdout='up', stderr='')
+    try:
+        os.environ.pop('RG_ENDPOINT_SSH_PASSWORD', None)
+        fleet._ssh_cmd('192.168.2.40', 'user', 'uptime')
+        argv = calls[-1][0]
+        check("key login: BatchMode, accept-new", argv[0] == 'ssh' and 'BatchMode=yes' in argv
+              and 'StrictHostKeyChecking=accept-new' in argv, argv)
+        os.environ['RG_ENDPOINT_SSH_PASSWORD'] = 'pw123'
+        fleet._ssh_cmd('192.168.2.40', 'user', 'uptime')
+        argv, kw = calls[-1]
+        check("password fallback goes through the environment, not argv",
+              'pw123' not in ' '.join(argv) and kw['env'].get('SSHPASS') == 'pw123', argv)
+    finally:
+        subprocess.run = real_run
+        os.environ.pop('RG_ENDPOINT_SSH_PASSWORD', None)
+    from mcp_server.tools import radios
+    import tempfile
+    d = tempfile.mkdtemp(prefix='rg_cfgread_')
+    with open(os.path.join(d, 'gateway_config.txt'), 'w') as f:
+        f.write("WEB_EXTRA_USERS = bob:pbkdf2_sha256$1$abc$def\nCAT_PASSWORD = x\n"
+                "PACKET_APRS_IS_PASSCODE = 12345\nGATEWAY_NAME = Shack\n")
+    saved = radios.GW_ROOT
+    radios.GW_ROOT = d
+    try:
+        out = radios.config_read.fn() if hasattr(radios.config_read, 'fn') else radios.config_read()
+    finally:
+        radios.GW_ROOT = saved
+    check("WEB_EXTRA_USERS hashes redacted", 'pbkdf2' not in out, out)
+    check("passcode redacted", '12345' not in out, out)
+    check("ordinary values still shown", 'Shack' in out, out)
+
+
 def main():
     host_rules()
     host_http()
     container_nets()
+    security_headers()
+    body_limits()
+    tls_handshake_off_accept_loop()
+    manager_edit_xss()
+    installer_sudoers()
+    fleet_tools()
     print("\nALL PASS" if not failed else f"\n{failed} FAILED")
     return 1 if failed else 0
 

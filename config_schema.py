@@ -350,6 +350,9 @@ DEFAULTS = {
     # addresses, localhost, this machine's hostname (also under .local/.lan/.home/.ts.net),
     # DDNS_HOSTNAME and the Cloudflare tunnel. Any other name gets 421: a guard against DNS rebinding.
     'WEB_ALLOWED_HOSTS': '',
+    # Content-Security-Policy on the gateway's own pages. Blank = the built-in loose policy
+    # (web/handler.py DEFAULT_CSP), "off" = no CSP and no X-Frame-Options, or a policy of your own.
+    'WEB_CSP': '',
     'WEB_CONFIG_HTTPS': 'false',  # false, self-signed, or letsencrypt (a string: a bool default coerced 'self-signed' to False)
     'GATEWAY_NAME': '',           # Display name shown at top of dashboard (blank = none)
     'WEB_THEME': 'grey',          # Dashboard color theme: grey, blue, red, green, purple, amber, teal, pink
@@ -877,6 +880,7 @@ NOT_IN_FORM = {
     'MANAGER_CLAUDE_MODEL': 'file only',
     'MANAGER_MAX_TURNS': 'file only',
     'MANAGER_ALLOWED_TOOLS': 'file only',
+    'WEB_CSP': 'file only; blank is right unless a page breaks',
     'PACKET_PAT_PORT': 'file only',
     'PACKET_RADIO_ENDPOINT': 'file only',
     'SDR_MODE': 'file only; the SDR page persists its own mode',

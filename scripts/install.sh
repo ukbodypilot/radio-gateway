@@ -1216,7 +1216,12 @@ TEE_BIN=$(which tee 2>/dev/null || echo /usr/bin/tee)
 if [ -n "$ACTUAL_USER" ]; then
     cat > /tmp/_sudoers_sdr <<SUDOERS_EOF
 # Radio Gateway — SDR operations (passwordless)
-$ACTUAL_USER ALL=(ALL) NOPASSWD: $TEE_BIN /etc/rtl_airband/*
+# The three config files plugins/sdr.py writes, by exact name. A wildcard
+# (tee /etc/rtl_airband/*) also matched ../sudoers.d/x, i.e. root for anything
+# running as this user.
+$ACTUAL_USER ALL=(ALL) NOPASSWD: $TEE_BIN /etc/rtl_airband/rspduo_gateway.conf
+$ACTUAL_USER ALL=(ALL) NOPASSWD: $TEE_BIN /etc/rtl_airband/rspduo_gateway2.conf
+$ACTUAL_USER ALL=(ALL) NOPASSWD: $TEE_BIN /etc/rtl_airband/rspduo_single.conf
 $ACTUAL_USER ALL=(ALL) NOPASSWD: $KILLALL_BIN rtl_airband
 $ACTUAL_USER ALL=(ALL) NOPASSWD: $KILLALL_BIN -9 rtl_airband
 $ACTUAL_USER ALL=(ALL) NOPASSWD: $KILLALL_BIN -9 sdrplay_apiService
