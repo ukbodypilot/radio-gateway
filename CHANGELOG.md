@@ -4,6 +4,8 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **Audio activity is a setting** (`WEB_AUDIO_ACTIVITY`, Settings > Web): off, glow (amber/red, the default), glow (amber
+  only) or bar. It replaces the System menu item, applies as soon as you save, and is the same in every browser.
 - **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
   and then drive the dashboard from a browser on your Wi-Fi, because Origin and Host both carry its name. Requests
   naming a host the gateway doesn't know now get 421. IP addresses, localhost, names without a dot, `*.ts.net`,

@@ -356,6 +356,7 @@ DEFAULTS = {
     'WEB_CONFIG_HTTPS': 'false',  # false, self-signed, or letsencrypt (a string: a bool default coerced 'self-signed' to False)
     'GATEWAY_NAME': '',           # Display name shown at top of dashboard (blank = none)
     'WEB_THEME': 'grey',          # Dashboard color theme: grey, blue, red, green, purple, amber, teal, pink
+    'WEB_AUDIO_ACTIVITY': 'glow',  # Audio level in the title bar: glow (red near clipping), glow-amber, bar, off
     # "Apps" menu in the top bar linking to your other apps, as Name=URL pairs separated by commas, e.g.
     # Tesla=/tesla/, Family Locator=/family/, LAN Console=http://192.168.1.10:8480/
     # Entries open inside the gateway; a leading ^ on the URL (Globe=^http://host:4173/) opens a
@@ -841,7 +842,8 @@ LAYOUT = [
     ]),
     ('web', 'Web Configuration', [
         'ENABLE_WEB_CONFIG', 'WEB_CONFIG_PORT', 'WEB_CONFIG_USERNAME', 'WEB_CONFIG_PASSWORD',
-        'WEB_LAN_NO_LOGIN', 'WEB_ALLOWED_HOSTS', 'WEB_CONFIG_HTTPS', 'GATEWAY_NAME', 'WEB_THEME', 'APP_LINKS',
+        'WEB_LAN_NO_LOGIN', 'WEB_ALLOWED_HOSTS', 'WEB_CONFIG_HTTPS', 'GATEWAY_NAME', 'WEB_THEME',
+        'WEB_AUDIO_ACTIVITY', 'APP_LINKS',
         'ENABLE_WEB_MIC', 'WEB_MIC_VOLUME',
         'WEB_MIC_KEY_TIMEOUT', 'WEB_MIC_MAX_TX',
         'ENABLE_WEB_MONITOR', 'WEB_MONITOR_VOLUME', 'MONITOR_VAD_THRESHOLD',

@@ -21,6 +21,9 @@ def handle_status(handler, parent):
     """GET /status"""
     # JSON status endpoint for live dashboard
     data = parent.gateway.get_status_dict() if parent.gateway else {}
+    # How the title bar shows audio: here, so a saved setting shows at once.
+    style = str(parent.config.WEB_AUDIO_ACTIVITY).lower().strip()
+    data['audio_activity'] = style if style in ('glow', 'glow-amber', 'bar', 'off') else 'glow'
     send_json(handler, data, cache='no-cache')
 
 

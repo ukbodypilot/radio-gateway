@@ -17,23 +17,15 @@ function toggleLevels() {
   _lvlApply(pref === null ? !window.matchMedia('(max-width: 900px)').matches : pref === '1');
 })();
 
-// Overall activity display: glow behind the title bar (default) or the
-// bar meter. A per-browser preference, like the level strip.
-function _actApply(glow) {
-  document.body.classList.toggle('act-glow', glow);
-  document.getElementById('act-style-val').textContent = glow ? 'Glow' : 'Bar';
+// Overall activity display, set on the Settings page (WEB_AUDIO_ACTIVITY) and
+// sent with every /status: glow (red near clipping), glow-amber, bar or off.
+var _actStyle = '';
+function _actApply(style) {
+  if (style === _actStyle) return;
+  _actStyle = style;
+  document.body.classList.toggle('act-glow', style === 'glow' || style === 'glow-amber');
+  document.body.classList.toggle('act-bar', style === 'bar');
 }
-function toggleActStyle(ev) {
-  ev.stopPropagation();  // keep the menu open so the change is visible
-  var glow = !document.body.classList.contains('act-glow');
-  _actApply(glow);
-  try { localStorage.setItem('rg.actStyle', glow ? 'glow' : 'bar'); } catch (e) {}
-}
-(function() {
-  var pref = null;
-  try { pref = localStorage.getItem('rg.actStyle'); } catch (e) {}
-  _actApply(pref !== 'bar');
-})();
 
 function setActive(el) {
   document.querySelectorAll('.shell-nav a').forEach(function(a){ a.classList.remove('active'); });
@@ -822,6 +814,7 @@ createPoller('/status', 1000, function(s) {
       try { _fr.contentWindow.postMessage({type: 'rg-status', status: s}, location.origin); } catch(e) {}
     }
     _lastStatusAt = Date.now();
+    _actApply(s.audio_activity || 'glow');
     updateActivity(s);
     updateNavFromStatus(s);
     _sbOrder = [];
@@ -887,7 +880,7 @@ function updateActivity(s) {
   document.getElementById('id-act-bar').style.clipPath = 'inset(0 ' + (100 - _actHold) + '% 0 0)';
   var hdr = document.getElementById('shell-bar');
   hdr.style.setProperty('--act', (_actHold / 100).toFixed(2));
-  hdr.classList.toggle('hot', _actHold >= 95);
+  hdr.classList.toggle('hot', _actHold >= 95 && _actStyle !== 'glow-amber');
 }
 var _navSeen = {};
 function _navShow(id, on) {

@@ -90,15 +90,6 @@
     color: var(--t-text) !important;
   }
   .nav-drop a:hover { background: var(--t-btn-hover); }
-  /* A setting inside a menu: flips in place, doesn't navigate. */
-  .nav-drop .nav-set {
-    display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
-    width: 100%; min-height: 36px; padding: 0 var(--s-4) 0 calc(var(--s-4) + 3px);
-    background: none; border: 0; border-top: 1px solid var(--t-border);
-    color: var(--t-text); font: inherit; font-size: var(--f-base); white-space: nowrap; cursor: pointer;
-  }
-  .nav-drop .nav-set:hover { background: var(--t-btn-hover); }
-  .nav-drop .nav-set b { color: var(--t-accent); font-weight: 500; }
   .nav-drop a.active { background: var(--t-btn-active); color: var(--t-accent) !important; border-left-color: var(--t-accent) !important; }
   .nav-drop a.active::after { display: none; }
 
@@ -263,7 +254,7 @@
   /* Glow style: the same level as light behind the whole title bar.
      --act is 0..1, set by updateActivity(). Kept weak enough that the amber
      active-menu text stays readable at full level. */
-  body.act-glow .id-cluster.shell-id .id-act { display: none; }
+  body:not(.act-bar) .id-cluster.shell-id .id-act { display: none; }
   body.act-glow #shell-bar { position: relative; }
   body.act-glow #shell-bar::before {
     content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
@@ -309,7 +300,7 @@
     }
     .nav-group > .nav-label::after { display: none; }
     .nav-drop { min-width: 190px; }
-    .nav-drop a, .nav-drop .nav-set { min-height: 44px; }
+    .nav-drop a { min-height: 44px; }
     /* Right-hand menus open leftwards so they stay on screen. */
     .shell-nav > .nav-group:nth-of-type(n+4) > .nav-drop { left: auto; right: 0; }
     .shell-pcm {
@@ -366,7 +357,6 @@
       <a href="/grafana" target="content" onclick="setActive(this)">Metrics</a>
       <a href="/logs" target="content" onclick="setActive(this)">Logs</a>
       <a href="/processes" target="content" onclick="setActive(this)">Processes</a>
-      <button id="act-style" type="button" class="nav-set" title="How the header shows overall audio activity (saved in this browser)" onclick="toggleActStyle(event)">Audio activity <b id="act-style-val"></b></button>
     </div></div>
     <span class="shell-pcm">
       <button id="lvl-toggle" type="button" class="rb rb-sm" aria-pressed="true" aria-controls="shell-bars" title="Show or hide the level meters" onclick="toggleLevels()">Levels</button>

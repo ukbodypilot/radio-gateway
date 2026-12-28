@@ -1015,6 +1015,9 @@ GATEWAY_NAME =
 # Dashboard colour theme: grey, blue, red, green, purple, amber, teal, pink
 WEB_THEME = grey
 
+# Overall audio level in the title bar: glow (amber, red near clipping), glow-amber, bar, off
+WEB_AUDIO_ACTIVITY = glow
+
 
 # Volume applied to the browser monitor player
 WEB_MONITOR_VOLUME = 1.0

@@ -202,6 +202,7 @@ class _ConfigFormMixin:
         'LINK_ENROLL_NEW': 'new endpoint names get their key on first connect; turn off once all are enrolled',
         'WEB_CONFIG_HTTPS': 'letsencrypt uses DDNS_HOSTNAME; restart to apply',
         'GATEWAY_NAME': 'shown at top of dashboard (blank = none)',
+        'WEB_AUDIO_ACTIVITY': 'overall audio level in the title bar; applies as soon as you save',
         'WEB_MIC_VOLUME': 'multiplier',
         'WEB_MIC_KEY_TIMEOUT': 'seconds — hold-to-talk dead-man',
         'WEB_MIC_MAX_TX': 'seconds — max single transmission (TOT)',
@@ -248,6 +249,7 @@ class _ConfigFormMixin:
         'TTS_ENGINE': [('kokoro', 'kokoro — Kokoro ONNX (offline, high quality)'), ('edge', 'edge — Microsoft Neural (natural)'), ('gtts', 'gtts — Google Translate (robotic)')],
         'WEB_CONFIG_HTTPS': ['false', 'self-signed', 'letsencrypt'],
         'WEB_THEME': ['grey', 'blue', 'red', 'green', 'purple', 'amber', 'teal', 'pink'],
+        'WEB_AUDIO_ACTIVITY': [('off', 'off'), ('glow', 'glow (amber/red)'), ('glow-amber', 'glow (amber only)'), ('bar', 'bar')],
         'CAT_LEFT_POWER': ['', 'L', 'M', 'H'],
         'CAT_RIGHT_POWER': ['', 'L', 'M', 'H'],
         'KV4P_CTCSS_TX': [('0', 'None')] + [(str(i+1), f'{t} Hz') for i, t in enumerate([
