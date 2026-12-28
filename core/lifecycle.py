@@ -350,6 +350,31 @@ class _LifecycleMixin:
         if took > 0.5:
             print(f"  [Shutdown] {what} took {took:.1f}s")
 
+    # Seconds each parallel shutdown job may take before cleanup() moves on
+    # without it. The supervisor's own stop waits up to 5 s per child.
+    SHUTDOWN_JOB_LIMIT = 4.0
+    SUPERVISOR_SHUTDOWN_LIMIT = 8.0
+
+    def _shutdown_parallel(self, jobs):
+        """Run independent shutdown jobs side by side and wait for them.
+
+        jobs: (what, fn, quiet, limit) tuples; fn runs through _shutdown_step,
+        so a failure is reported and never stops the others. Each job gets
+        its own time limit; one that overruns is named and left behind (its
+        thread is a daemon), so one stuck part can't hold the rest up.
+        """
+        started = []
+        for what, fn, quiet, limit in jobs:
+            t = threading.Thread(target=self._shutdown_step, args=(what, fn),
+                                 kwargs={'quiet': quiet}, daemon=True,
+                                 name=f'shutdown-{what}')
+            t.start()
+            started.append((what, t, time.monotonic() + limit))
+        for what, t, deadline in started:
+            t.join(max(0.0, deadline - time.monotonic()))
+            if t.is_alive():
+                print(f"  [Shutdown] {what} still stopping; going on without it")
+
     def _close_stream(self, stream, settle):
         # Stop before close (prevents ALSA mmap errors), then let ALSA settle.
         if stream.is_active():
@@ -386,11 +411,13 @@ class _LifecycleMixin:
     def cleanup(self):
         """Clean up resources.
 
-        The ORDER is load-bearing (tests/test_lifecycle_ordering.py): the
-        supervisor is reaped first, the stream closes before ALSA, Mumble
-        stops before the audio streams it calls back into. Every step runs
-        through _shutdown_step, so one that raises can no longer skip the
-        rest: an exception from the loop recorder used to leave PTT keyed.
+        The ORDER is load-bearing (tests/test_lifecycle_ordering.py): radios
+        are unkeyed first, then the independent parts stop side by side
+        (supervisor, plugins, background services, each with its own time
+        limit), then the stream closes before ALSA and Mumble stops before
+        the audio streams it calls back into. Every step runs through
+        _shutdown_step, so one that raises can no longer skip the rest: an
+        exception from the loop recorder used to leave PTT keyed.
         """
         # Each step is a lambda so that even the attribute lookup happens
         # inside _shutdown_step's try, as it did inside the old try blocks.
@@ -411,11 +438,10 @@ class _LifecycleMixin:
         if self.link_server:
             step('endpoint PTT release', lambda: self.link_server.release_all_ptt())
 
-        # Reap supervised child processes first (respects per-entry
-        # persist_across_restart so cloudflared stays running)
-        if self.process_supervisor:
-            step('process supervisor', lambda: self.process_supervisor.shutdown_all(timeout=5.0))
-
+        # Signal threads to stop. The signal handler and !restart have
+        # usually done this already; loops that reconnect things (TH-9800
+        # reader, Broadcastify) stand down on it.
+        self.running = False
 
         # Restore original stdout/stderr before cleanup prints
         self._restore_stdio()
@@ -430,15 +456,43 @@ class _LifecycleMixin:
         if self.config.VERBOSE_LOGGING:
             print("\nCleaning up...")
 
+        # Independent parts, side by side: one after another these took
+        # ~8 s (supervisor 4.5, each AllStar plugin 1.5, speaker ID 1.1).
+        # The supervised child processes (respecting persist_across_restart
+        # so cloudflared stays running) are reaped before anything below.
+        # Transcriber, speaker ID and transcription log stay one chain: the
+        # transcriber feeds the other two.
+        limit = self.SHUTDOWN_JOB_LIMIT
+        jobs = []
+        if self.process_supervisor:
+            jobs.append(('process supervisor',
+                         lambda: self.process_supervisor.shutdown_all(timeout=5.0),
+                         False, self.SUPERVISOR_SHUTDOWN_LIMIT))
         if self.loop_recorder:
-            step('loop recorder', lambda: self.loop_recorder.stop())
-
+            jobs.append(('loop recorder', lambda: self.loop_recorder.stop(), False, limit))
         for pid, plugin in self._external_plugins.items():
-            step(f'plugin {pid}', lambda p=plugin: p.cleanup(), quiet=True)
+            jobs.append((f'plugin {pid}', lambda p=plugin: p.cleanup(), True, limit))
 
-        # Signal threads to stop, and give them time to finish current operations
-        self.running = False
-        time.sleep(0.2)
+        def _transcription_chain():
+            for obj, what, method in ((self.transcriber, 'transcriber', 'stop'),
+                                      (self.speaker_id, 'speaker ID', 'stop'),
+                                      (self.transcription_log, 'transcription log', 'close')):
+                if obj:
+                    step(what, lambda o=obj, m=method: getattr(o, m)(), quiet=True)
+        jobs.append(('transcription', _transcription_chain, True, limit))
+        for obj, what, method in (
+            (self.automation_engine, 'automation', 'stop'),
+            (self.smart_announce, 'smart announce', 'stop'),
+            (self.manager_engine, 'manager', 'stop'),
+            (self.alert_engine, 'alerts', 'stop'),
+            (self.gps_manager, 'GPS', 'stop'),
+            (self.repeater_manager, 'repeater manager', 'stop'),
+            (self.ddns_updater, 'DDNS', 'stop'),
+            (self.cloudflare_tunnel, 'Cloudflare tunnel', 'stop'),
+        ):
+            if obj:
+                jobs.append((what, lambda o=obj, m=method: getattr(o, m)(), True, limit))
+        self._shutdown_parallel(jobs)
 
         # Close stream output pipe first (before stopping other things)
         if self.stream_output:
@@ -468,23 +522,8 @@ class _LifecycleMixin:
         if self.relay_charger:
             step('charger relay', lambda: self.relay_charger.close(), done='Charger relay port closed')
 
-        # Background services, in this order
-        for obj, what, method in (
-            (self.automation_engine, 'automation', 'stop'),
-            (self.transcriber, 'transcriber', 'stop'),
-            (self.speaker_id, 'speaker ID', 'stop'),
-            (self.transcription_log, 'transcription log', 'close'),
-            (self.smart_announce, 'smart announce', 'stop'),
-            (self.manager_engine, 'manager', 'stop'),
-            (self.alert_engine, 'alerts', 'stop'),
-            (self.web_config_server, 'web server', 'stop'),
-            (self.gps_manager, 'GPS', 'stop'),
-            (self.repeater_manager, 'repeater manager', 'stop'),
-            (self.ddns_updater, 'DDNS', 'stop'),
-            (self.cloudflare_tunnel, 'Cloudflare tunnel', 'stop'),
-        ):
-            if obj:
-                step(what, lambda o=obj, m=method: getattr(o, m)(), quiet=True)
+        if self.web_config_server:
+            step('web server', lambda: self.web_config_server.stop(), quiet=True)
 
         if self.relay_ptt:
             def _ptt_relay_off():
