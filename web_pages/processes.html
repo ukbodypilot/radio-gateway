@@ -26,11 +26,18 @@
   }
   .empty { padding: var(--s-4); text-align: center; color: var(--t-text-dim); }
   .meta  { color: var(--t-text-dim); font-size: var(--f-xs); margin-top: var(--s-2); }
+  h3 { margin: var(--s-4) 0 var(--s-1); font-size: var(--f-md); }
+  .state-active    { color: var(--t-ok); }
+  .state-inactive  { color: var(--t-text-dim); }
+  .state-zombie    { color: var(--t-err); }
+  td.detail { color: var(--t-text-dim); font-size: var(--f-xs); max-width: 28em;
+              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body class="theme-dark">
 <div class="container">
-  <h2>Supervised Processes</h2>
+  <h2>Processes</h2>
+  <h3>Supervised by the gateway (ProcessSupervisor restarts these)</h3>
   <p class="meta">Auto-refresh every 5s. Source: /api/processes</p>
   <table class="proc">
     <thead>
@@ -44,6 +51,24 @@
   <div id="empty" class="empty" style="display:none">
     No ProcessSupervisor attached — nothing to show.
   </div>
+
+  <h3>Other gateway child processes</h3>
+  <p class="meta">View only. Started by the gateway but not by ProcessSupervisor.</p>
+  <table class="proc"><thead><tr>
+    <th>Name</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>Command</th>
+  </tr></thead><tbody id="rows-children"></tbody></table>
+
+  <h3>Related systemd services</h3>
+  <p class="meta">View only. These stay under systemd; services that aren't installed are left out.</p>
+  <table class="proc"><thead><tr>
+    <th>Unit</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>What it is</th>
+  </tr></thead><tbody id="rows-services"></tbody></table>
+
+  <h3>Offload workers</h3>
+  <p class="meta">View only. Other machines that registered to take TTS, denoise or transcription work.</p>
+  <table class="proc"><thead><tr>
+    <th>Name</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>Address</th>
+  </tr></thead><tbody id="rows-workers"></tbody></table>
 </div>
 <script>
 function fmtUptime(s) {
@@ -53,6 +78,31 @@ function fmtUptime(s) {
   if (s < 86400) return (s / 3600).toFixed(1) + 'h';
   return (s / 86400).toFixed(1) + 'd';
 }
+function esc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g,
+    c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+function stateClass(st) {
+  st = String(st || '');
+  if (st.startsWith('active') || st === 'running' || st.startsWith('registered')) return 'state-running';
+  if (st.startsWith('failed') || st === 'zombie') return 'state-failed';
+  return 'state-stopped';
+}
+function fillGroup(id, rows, empty) {
+  const tb = document.getElementById(id);
+  if (!rows || !rows.length) {
+    tb.innerHTML = `<tr><td colspan="6" class="empty">${esc(empty)}</td></tr>`;
+    return;
+  }
+  tb.innerHTML = rows.map(r => `<tr>
+      <td><code>${esc(r.name)}</code></td>
+      <td class="${stateClass(r.state)}">${esc(r.state)}</td>
+      <td>${esc(r.pid || '–')}</td>
+      <td>${fmtUptime(r.uptime)}</td>
+      <td>${esc(r.managed_by)}</td>
+      <td class="detail" title="${esc(r.detail)}">${esc(r.detail)}</td>
+    </tr>`).join('');
+}
 async function refresh() {
   let data;
   try {
@@ -61,6 +111,9 @@ async function refresh() {
   } catch (e) {
     return;
   }
+  fillGroup('rows-children', data.children, 'No other child processes.');
+  fillGroup('rows-services', data.services, 'None of the related services are installed here.');
+  fillGroup('rows-workers', data.workers, 'No offload workers registered.');
   const tbody = document.getElementById('rows');
   const empty = document.getElementById('empty');
   const procs = data.processes || {};
@@ -79,8 +132,8 @@ async function refresh() {
     const stateClass = 'state-' + (p.state || 'pending');
     const adopted = p.adopted ? '<span class="adopted-tag">adopted</span>' : '';
     return `<tr>
-      <td><code>${name}</code>${adopted}</td>
-      <td class="${stateClass}">${p.state || ''}</td>
+      <td><code>${esc(name)}</code>${adopted}</td>
+      <td class="${stateClass}">${esc(p.state || '')}</td>
       <td>${p.pid || '–'}</td>
       <td>${fmtUptime(p.uptime)}</td>
       <td>${p.restart_count || 0}</td>

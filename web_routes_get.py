@@ -475,7 +475,9 @@ def handle_ic7100status(handler, parent):
 
 
 def handle_api_processes(handler, parent):
-    """GET /api/processes — every ProcessSupervisor entry's state."""
+    """GET /api/processes — ProcessSupervisor's entries, plus (view-only) the
+    gateway's other child processes, related systemd units and offload
+    workers (process_inventory.py)."""
     data = {'supervisor': False, 'processes': {}}
     gw = parent.gateway
     if gw and gw.process_supervisor:
@@ -484,6 +486,11 @@ def handle_api_processes(handler, parent):
             data['processes'] = gw.process_supervisor.status_all()
         except Exception as e:
             data['error'] = str(e)
+    try:
+        import process_inventory
+        data.update(process_inventory.inventory(gw))
+    except Exception:
+        log_exc()
     try:
         handler.send_response(200)
         handler.send_header('Content-Type', 'application/json')
