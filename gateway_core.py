@@ -57,6 +57,15 @@ class LogWriter:
         self._log_keep_days = int(keep_days)
         import datetime as _dt
         self._log_date = _dt.date.today()
+        # The log file is written by a thread of its own: print() runs on the
+        # realtime bus tick too, and a locked write + flush there could stall
+        # the tick behind a slow disk. Lines queue here (bounded; if the disk
+        # falls that far behind, the oldest unwritten lines are dropped and
+        # counted rather than the tick waiting).
+        import queue as _queue
+        self._file_q = _queue.Queue(maxsize=20000)
+        self._file_dropped = 0
+        self._file_thread = None
         for attr in ('encoding', 'errors', 'mode', 'name', 'newlines',
                      'fileno', 'isatty', 'readable', 'seekable', 'writable'):
             if hasattr(original, attr):
@@ -75,12 +84,57 @@ class LogWriter:
         self._log_seq += 1
         self._log_buffer.append((self._log_seq, timestamped_line))
         if self._log_file:
+            self._queue_file_line(timestamped_line)
+
+    def _queue_file_line(self, line):
+        import queue as _queue
+        if self._file_thread is None:
+            self._file_thread = threading.Thread(target=self._file_writer, name='LogFileWriter',
+                                                 daemon=True)
+            self._file_thread.start()
+        try:
+            self._file_q.put_nowait(line)
+        except _queue.Full:
+            self._file_dropped += 1
+
+    def _file_writer(self):
+        """Drain queued lines to the log file; flush once the queue is empty."""
+        import queue as _queue
+        while True:
+            line = self._file_q.get()
+            if line is None:
+                break
+            batch = [line]
+            try:
+                while len(batch) < 500:
+                    nxt = self._file_q.get_nowait()
+                    if nxt is None:
+                        self._file_q.put(None)   # finish this batch, then stop
+                        break
+                    batch.append(nxt)
+            except _queue.Empty:
+                pass
             self._maybe_roll_log()
             try:
-                self._log_file.write(timestamped_line + '\n')
+                if self._file_dropped:
+                    n, self._file_dropped = self._file_dropped, 0
+                    self._log_file.write(f"[log] {n} lines not written: log file writer fell behind\n")
+                self._log_file.write('\n'.join(batch) + '\n')
                 self._log_file.flush()
             except Exception:
                 log_exc()
+
+    def close(self, timeout=2.0):
+        """Write out queued lines and stop the file writer (gateway shutdown)."""
+        t = self._file_thread
+        if t is None:
+            return
+        try:
+            self._file_q.put(None, timeout=timeout)
+        except Exception:
+            return
+        t.join(timeout)
+        self._file_thread = None
 
     def _maybe_roll_log(self):
         """Roll to a new dated log file when the calendar day changes."""

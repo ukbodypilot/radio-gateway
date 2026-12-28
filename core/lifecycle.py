@@ -375,6 +375,12 @@ class _LifecycleMixin:
                     pass
         if self._status_writer:
             sys.stdout = self._status_writer._orig
+            _close = getattr(self._status_writer, 'close', None)
+            if _close:
+                try:
+                    _close()   # queued log-file lines
+                except Exception:
+                    log_exc()
             self._status_writer = None
 
     def cleanup(self):
