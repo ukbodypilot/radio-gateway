@@ -559,8 +559,7 @@ def _make_link_callbacks(gw):
             return None
         if _is_display(info.get('capabilities') or {}):
             # A screen, not a radio: no audio source, routing nodes or bus reload.
-            gw.link_displays[name] = info
-            gw._link_last_status[name] = {}
+            gw.link.display_registered(name, info)
             print(f"  [Link] {name} registered as a display")
             return None
         src = LinkAudioSource(gw.config, gw, endpoint_name=name)
@@ -610,11 +609,8 @@ def _make_link_callbacks(gw):
         src.server_connected = True
         src._stream_trace = gw._stream_trace
         src._endpoint_caps = info.get('capabilities', {})
-        gw.link_endpoints[name] = src
+        gw.link.endpoint_registered(name, src)
         print(f"  [Link] {name} registered (routing managed by BusManager)")
-        gw._link_ptt_active[name] = False
-        gw._link_last_status[name] = {}
-        gw._link_tx_levels[name] = 0
         if _is_kv4p(name):
             _push_restore(name)
         if gw.bus_manager:
@@ -635,39 +631,19 @@ def _make_link_callbacks(gw):
         return src
 
     def on_disconnect(name):
-        gw.link_displays.pop(name, None)
-        src = gw.link_endpoints.pop(name, None)
+        src = gw.link.forget(name)
         if src:
             src.server_connected = False
             if gw.bus_manager and gw.bus_manager.listen_bus:
                 gw.bus_manager.listen_bus.remove_source(src.name)
-        gw._link_ptt_active.pop(name, None)
-        gw._link_last_status.pop(name, None)
-        gw._link_tx_levels.pop(name, None)
 
     def on_ack(name, ack):
         cmd = ack.get('cmd', '')
         result = ack.get('result', {})
         if not isinstance(result, dict):
             return
-        if cmd == 'ptt':
-            gw._link_ptt_active[name] = result.get('ptt', False)
-            return
-        if name not in gw._link_last_status:
-            gw._link_last_status[name] = {}
-        if cmd == 'status':
-            gw._link_last_status[name].update(result.get('status', result))
-            if _is_kv4p(name):
-                _persist_kv4p(name, result.get('status', result))
-            return
-        # Any other command — merge its result fields (squelch, rf_power,
-        # rit_hz, agc, rx_gain_db, ...) straight into the cached endpoint
-        # status. Without this the cache only refreshes on the endpoint's
-        # periodic status push (up to _POLL_INTERVAL seconds away), so a
-        # web knob/slider snaps back to the stale value in the meantime.
-        gw._link_last_status[name].update(
-            {k: v for k, v in result.items()
-             if k not in ('ok', 'error', 'response')})
+        if gw.link.note_ack(name, cmd, result) and _is_kv4p(name):
+            _persist_kv4p(name, result.get('status', result))
 
     def on_endpoint_status(name, status):
         if not isinstance(status, dict) or status.get('type') == 'heartbeat':
@@ -675,11 +651,7 @@ def _make_link_callbacks(gw):
         # Forward Direwolf log lines to packet plugin
         # direwolf_log status frames are no longer sent — direwolf is a
         # gateway-side process now (packet_tnc.py captures its stdout).
-        if name not in gw._link_last_status:
-            gw._link_last_status[name] = {}
-        gw._link_last_status[name].update(status)
-        if 'ptt_active' in status:
-            gw._link_ptt_active[name] = status['ptt_active']
+        gw.link.note_status(name, status)
         if _is_kv4p(name):
             _persist_kv4p(name, status)
 

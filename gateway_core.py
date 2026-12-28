@@ -228,6 +228,7 @@ class LogWriter:
         return getattr(self._orig, name)
 
 
+from core.link_state import LinkAttr, LinkState
 from core.audio_proc import _AudioProcMixin
 from core.ptt import _PTTMixin
 from core.usb_audio import _USBAudioMixin
@@ -244,6 +245,18 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
                    _TransmitMixin, _StreamMixin,
                    _MumbleIOMixin, _SetupAudioMumbleMixin, _USBAudioMixin,
                    _PTTMixin, _AudioProcMixin, _StatusMixin):
+    # Link endpoint state lives in self.link (core/link_state.py). These are
+    # its old names, kept as read/write aliases for existing callers.
+    link_server = LinkAttr('server')
+    link_endpoints = LinkAttr('endpoints')
+    link_displays = LinkAttr('displays')
+    link_endpoint_settings = LinkAttr('settings')
+    _link_ptt_active = LinkAttr('ptt_active')
+    _link_last_status = LinkAttr('last_status')
+    _link_tx_levels = LinkAttr('tx_levels')
+    _link_settings_path = LinkAttr('settings_path')
+    _link_scan_ack = LinkAttr('scan_ack')
+
     def __init__(self, config):
         self.config = config
         self.start_time = time.time()  # Track gateway start time for uptime
@@ -334,15 +347,19 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self.announce_input_muted = False # Announcement input: mute toggle
         self.web_mic_source = None        # WebMicSource (browser mic → radio TX)
         self.web_monitor_source = None    # WebMonitorSource (room monitor, no PTT)
-        self.link_server = None           # GatewayLinkServer (multi-endpoint)
         self.endpoint_log_store = None    # EndpointLogStore — per-endpoint log files
-        self.link_endpoints = {}          # {name: LinkAudioSource}
-        self.link_displays = {}           # {name: register info}; screens, no audio
-        self.link_endpoint_settings = {}  # {name: {rx_muted, tx_muted}} — persisted
-        self._link_ptt_active = {}        # {name: bool}
-        self._link_last_status = {}       # {name: dict}
-        self._link_tx_levels = {}         # {name: int}
-        self._link_settings_path = os.path.expanduser('~/.config/radio-gateway/link_endpoints.json')
+        # Link endpoints: one LinkState (core/link_state.py). The assignments
+        # after it go through the LinkAttr aliases above into self.link; they
+        # are here so tests/_gw.py's stand-in gateway knows the names.
+        self.link = LinkState()
+        self.link_server = None
+        self.link_endpoints = {}
+        self.link_displays = {}
+        self.link_endpoint_settings = {}
+        self._link_ptt_active = {}
+        self._link_last_status = {}
+        self._link_tx_levels = {}
+        self._link_settings_path = self.link.settings_path
         self._source_gains = {}     # {source_id: gain_pct} — persisted
         self._source_gains_path = os.path.expanduser('~/.config/radio-gateway/source_gains.json')
         self._sink_gains = {}       # {sink_id: float} — runtime only for now
@@ -494,7 +511,7 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         self._srh_max_ms = 0.0
         self._srh_total_ms = 0.0
         self._last_published_tunnel_url = None
-        self._link_scan_ack = None
+        self._link_scan_ack = None        # LinkAttr alias of link.scan_ack
 
     def _get_tts_voices(self):
         """Return voice list for the active TTS backend as [{value, label}]."""

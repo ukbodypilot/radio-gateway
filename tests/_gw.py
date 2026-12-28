@@ -62,6 +62,11 @@ def _value(node):
         return collections.deque(maxlen=200)
     if s.endswith('Lock()'):
         return threading.Lock()
+    if s == 'LinkState()':
+        import sys
+        sys.path.insert(0, _ROOT)
+        from core.link_state import LinkState
+        return LinkState()
     return None
 
 
@@ -71,6 +76,15 @@ _NODES = _defaults()
 def stub_gateway(**overrides):
     """A SimpleNamespace with every declared gateway attribute, then overrides."""
     attrs = {k: _value(v) for k, v in _NODES.items()}
+    # The stand-in's old link names share their objects with its LinkState,
+    # as RadioGateway's LinkAttr aliases do.
+    from core.link_state import LINK_ALIASES
+    link = attrs.get('link')
+    if link is not None:
+        for old, field in LINK_ALIASES.items():
+            if old in overrides:
+                setattr(link, field, overrides[old])
+            attrs[old] = getattr(link, field)
     attrs.update(overrides)
     return types.SimpleNamespace(**attrs)
 

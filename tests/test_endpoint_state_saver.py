@@ -53,7 +53,9 @@ es.save_state = spy_save
 es.StateSaver.RETRY_S = 0.05
 es.StateSaver.__init__.__defaults__ = (path,)   # the gateway's own callbacks, on a scratch file
 
-gw = types.SimpleNamespace(_link_last_status={}, _link_ptt_active={})
+from core.link_state import LinkState  # noqa: E402
+_ls0 = LinkState()
+gw = types.SimpleNamespace(link=_ls0, _link_last_status=_ls0.last_status, _link_ptt_active=_ls0.ptt_active)
 on_status = gateway_setup._make_link_callbacks(gw)[3]
 status = {'frequency': '146.520000', 'tx_frequency': 0, 'squelch': 4, 'ctcss_tx': 0,
           'high_power': True, 'audio_boost': 1.0, 'smeter': 3}
@@ -127,10 +129,13 @@ class FakeSource:
 
 import audio_sources  # noqa: E402
 audio_sources.LinkAudioSource = FakeSource
+_ls = LinkState()
+_ls.server = types.SimpleNamespace(send_command_to=lambda name, c: sent.append(c))
 gw = types.SimpleNamespace(
-    config=None, _link_last_status={}, _link_ptt_active={}, _link_tx_levels={}, link_endpoints={},
-    link_displays={}, link_endpoint_settings={}, _stream_trace=None, bus_manager=None, packet_plugin=None,
-    link_server=types.SimpleNamespace(send_command_to=lambda name, c: sent.append(c)))
+    config=None, link=_ls, _link_last_status=_ls.last_status, _link_ptt_active=_ls.ptt_active,
+    _link_tx_levels=_ls.tx_levels, link_endpoints=_ls.endpoints,
+    link_displays=_ls.displays, link_endpoint_settings=_ls.settings, _stream_trace=None, bus_manager=None,
+    packet_plugin=None, link_server=_ls.server)
 on_register, on_disconnect, _, on_status = gateway_setup._make_link_callbacks(gw)
 info = {'name': 'kv4p-v', 'plugin': 'kv4p', 'capabilities': {'audio_rx': True}}
 on_register(info)

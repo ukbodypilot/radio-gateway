@@ -122,8 +122,11 @@ link_endpoint._ENDPOINT_KIND = ''
 httpd.shutdown()
 
 # A real link round trip against the gateway's own register callbacks
-gw = types.SimpleNamespace(link_endpoints={}, link_displays={}, _link_last_status={},
-                           _link_ptt_active={}, _link_tx_levels={}, config=None,
+from core.link_state import LinkState  # noqa: E402
+_ls = LinkState()
+gw = types.SimpleNamespace(link=_ls, link_endpoints=_ls.endpoints, link_displays=_ls.displays,
+                           _link_last_status=_ls.last_status, _link_ptt_active=_ls.ptt_active,
+                           _link_tx_levels=_ls.tx_levels, config=None,
                            bus_manager=None, packet_plugin=None)
 on_register, on_disconnect, on_ack, on_status = gateway_setup._make_link_callbacks(gw)
 with socket.socket() as s:

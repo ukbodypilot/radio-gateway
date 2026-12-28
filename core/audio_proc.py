@@ -48,21 +48,11 @@ class _AudioProcMixin:
 
     def _load_link_settings(self):
         """Load saved per-endpoint settings (rx_muted, tx_muted) from JSON."""
-        try:
-            with open(self._link_settings_path) as f:
-                import json as _json
-                self.link_endpoint_settings = _json.load(f)
-        except (FileNotFoundError, ValueError):
-            self.link_endpoint_settings = {}
+        self.link.load_settings()
 
     def _save_link_settings(self):
         """Persist per-endpoint settings to JSON."""
-        try:
-            os.makedirs(os.path.dirname(self._link_settings_path), exist_ok=True)
-            from atomic_json import save_json
-            save_json(self._link_settings_path, self.link_endpoint_settings)
-        except Exception as e:
-            print(f"  [Link] Failed to save settings: {e}")
+        self.link.save_settings()
 
     def _load_source_gains(self):
         """Load saved source/sink gain overrides from JSON."""
