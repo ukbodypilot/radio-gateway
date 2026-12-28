@@ -328,10 +328,6 @@ DEFAULTS = {
     'PACKET_RADIO_ENDPOINT': '',     # Link-endpoint name to use for packet; blank = first capable
     'PACKET_KISS_PORT': 8001,
     'PACKET_PAT_PORT': 8082,
-    'PACKET_APRS_COMMENT': 'Radio Gateway',
-    'PACKET_APRS_SYMBOL': '/#',
-    'PACKET_APRS_BEACON_INTERVAL': 600,
-    'PACKET_DIGIPEAT': True,
     # Dynamic DNS (No-IP compatible)
     # Web Configuration UI
     'ENABLE_WEB_CONFIG': True,
@@ -616,6 +612,13 @@ RETIRED = {
     'PACKET_APRS_IS': 'APRS-IS was never implemented',
     'PACKET_APRS_IS_SERVER': 'APRS-IS was never implemented',
     'PACKET_APRS_IS_PASSCODE': 'APRS-IS was never implemented',
+    # Retired 2026-12-28: read into the packet plugin and used by nothing.
+    # The live TNC (direwolf on the IC-7100 endpoint) sends no beacon and
+    # does not digipeat; wiring them up would start transmitting.
+    'PACKET_APRS_COMMENT': 'APRS beaconing was never implemented',
+    'PACKET_APRS_SYMBOL': 'APRS beaconing was never implemented',
+    'PACKET_APRS_BEACON_INTERVAL': 'APRS beaconing was never implemented',
+    'PACKET_DIGIPEAT': 'never read: the live TNC does not digipeat',
     'SDR_INTERNAL_AUTOSTART': 'no longer read',
     'SDR_INTERNAL_AUTOSTART_CHANNEL': 'no longer read',
     'SDR_MIX_RATIO': 'no longer read (from the old ALSA SDR input)',
@@ -727,8 +730,6 @@ LAYOUT = [
         'ENABLE_PACKET', 'PACKET_CALLSIGN', 'PACKET_SSID', 'PACKET_MODEM',
         'PACKET_REMOTE_TNC', 'PACKET_DIREWOLF_PATH',
         'PACKET_KISS_PORT',
-        'PACKET_APRS_COMMENT', 'PACKET_APRS_SYMBOL',
-        'PACKET_APRS_BEACON_INTERVAL', 'PACKET_DIGIPEAT',
     ]),
     ('ptt', 'PTT (Push-to-Talk)', [
         'TX_RADIO', 'PTT_METHOD', 'PTT_RELAY_DEVICE', 'PTT_RELAY_BAUD',

@@ -107,10 +107,6 @@ class PacketRadioPlugin(_AGWPEProxyMixin, _EndpointMixin, _PatMixin,
         self._cached_endpoint = None    # Cached endpoint name (avoid repeated getpeername)
         self._kiss_port = 8001
         self._pat_port = 8082
-        self._aprs_comment = 'Radio Gateway'
-        self._aprs_symbol = '/#'
-        self._aprs_beacon_interval = 600
-        self._digipeat = True
 
     # ── Setup / Teardown ──────────────────────────────────────────────
 
@@ -131,10 +127,6 @@ class PacketRadioPlugin(_AGWPEProxyMixin, _EndpointMixin, _PatMixin,
         self._endpoint_pref = str(config.PACKET_RADIO_ENDPOINT).strip()
         self._kiss_port = int(config.PACKET_KISS_PORT)
         self._pat_port = int(config.PACKET_PAT_PORT)
-        self._aprs_comment = str(config.PACKET_APRS_COMMENT)
-        self._aprs_symbol = str(config.PACKET_APRS_SYMBOL)
-        self._aprs_beacon_interval = int(config.PACKET_APRS_BEACON_INTERVAL)
-        self._digipeat = bool(config.PACKET_DIGIPEAT)
 
         if not self._remote_tnc:
             print(f"  [Packet] PACKET_REMOTE_TNC not set — will auto-discover AIOC endpoint")
