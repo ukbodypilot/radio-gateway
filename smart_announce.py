@@ -131,7 +131,7 @@ class SmartAnnouncementManager:
             for e in self._entries:
                 mode_str = 'manual' if e['mode'] == 'manual' else f"every {e['interval']}s"
                 print(f"    #{e['id']}: {mode_str}, voice {e['voice']}, "
-                      f"~{e['target_secs']}s, prompt: {e['prompt'][:60]}...")
+                      f"~{e['target_secs']}s")
         except Exception as e:
             print(f"  [SmartAnnounce] Init error: {e}")
             return
@@ -300,7 +300,6 @@ class SmartAnnouncementManager:
 
             self._set_activity(eid, f'Generating TTS ({len(text.split())}w)')
             print(f"[SmartAnnounce] #{entry['id']}: ── SENDING TO TTS ({len(text.split())} words, voice {entry['voice']}) ──")
-            print(f"  {text}")
 
             # Wait for radio to be free before transmitting
             self._set_activity(eid, 'Waiting for radio')

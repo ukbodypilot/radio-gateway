@@ -183,7 +183,9 @@ class KV4PPlugin(EndpointPlugin):
                         if not k.startswith('_')}
 
         self._cfg_dict = cfg_dict
-        self._config = SimpleNamespace(**cfg_dict)
+        # AudioProcessor reads AUDIO_RATE; without it the HPF raised on every
+        # chunk and passed the audio through unfiltered.
+        self._config = SimpleNamespace(**{**cfg_dict, 'AUDIO_RATE': 48000})
         self._verbose = bool(_cfg(cfg_dict, 'verbose', False))
         self._port = str(_cfg(cfg_dict, 'port', _cfg(cfg_dict, 'device', '/dev/ttyUSB0')))
 

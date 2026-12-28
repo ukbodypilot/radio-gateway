@@ -40,7 +40,6 @@ updateTraceButtons();
 function classifyLine(t) {
   if (t.indexOf('error') >= 0 || t.indexOf('Error') >= 0 || t.indexOf('ERROR') >= 0) return 'err';
   if (t.indexOf('Warning') >= 0 || t.indexOf('warning') >= 0) return 'warn';
-  if (t.indexOf('[CAT]') >= 0 || t.indexOf('CAT') >= 0) return 'cat';
   return '';
 }
 

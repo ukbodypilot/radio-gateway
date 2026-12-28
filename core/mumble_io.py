@@ -67,7 +67,7 @@ class _MumbleIOMixin:
         """
         try:
             if self.config.VERBOSE_LOGGING:
-                print(f"\n[Mumble Text] Attempting to send: {message[:100]}...")
+                print(f"\n[Mumble Text] Attempting to send ({len(message)} chars)")
             if self.mumble and hasattr(self.mumble, 'users') and hasattr(self.mumble.users, 'myself'):
                 if self.config.VERBOSE_LOGGING:
                     print(f"[Mumble Text] Mumble object exists, calling send_message...")

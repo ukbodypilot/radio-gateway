@@ -306,7 +306,7 @@ def speak_text_report(gw, text, voice=None):
         return report
 
     if gw.config.VERBOSE_LOGGING:
-        print(f"\n[TTS] Generating speech: {text[:50]}...")
+        print(f"\n[TTS] Generating speech ({len(text)} chars)")
     r = render_tts(gw, text, voice, _backend, _engine, prefix='tts_')
     report.update(engine=r.engine, seconds=round(r.seconds, 2), fallback=r.fallback_reason)
     if r.path is None:
@@ -734,7 +734,9 @@ def on_text_message(gw, text_message):
         message = unescape(re.sub(r'<[^>]+>', '', raw_msg)).strip()
 
         if gw.config.VERBOSE_LOGGING:
-            print(f"[Mumble Text] {sender_name}: {message}")
+            # The command word only: what follows !speak or !cw is private.
+            what = message.split(None, 1)[0] if message.startswith('!') else 'chat'
+            print(f"[Mumble Text] {sender_name}: {what} ({len(message)} chars)")
 
         # Ignore if not a command
         if not message.startswith('!'):

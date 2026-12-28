@@ -25,6 +25,12 @@ All notable changes to Radio Gateway.
   (`link_endpoint.py` changed).
 - **Windows client**: a device that needs resampling and finds soxr missing now says so.
 
+- **Speech, CW and chat text stays out of the log**: detailed logging printed what was sent, and scheduled announcements
+  printed theirs always. The log now has the engine, time and length only.
+- **KV4P high-pass filter works**: it failed on every chunk and passed the audio through unfiltered, unnoticed until
+  swallowed errors were logged.
+- **Log page**: lines that mention CAT are no longer coloured like warnings.
+
 - **Audio activity is a setting** (`WEB_AUDIO_ACTIVITY`, Settings > Web): off, glow (amber/red, the default), glow (amber
   only) or bar. It replaces the System menu item, applies as soon as you save, and is the same in every browser.
 - **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
