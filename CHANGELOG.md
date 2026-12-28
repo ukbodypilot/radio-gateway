@@ -4,6 +4,27 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **TTS falls back to Kokoro when Edge fails or is slow**: Microsoft drops Edge connections and edge-tts retries
+  quietly, so a send took 4-13 s or failed. Edge now gets `TTS_EDGE_WAIT_SECS` (3 s) to produce its first audio,
+  then Kokoro speaks with its default voice (`TTS_EDGE_FALLBACK`, on). `/tts` answers once the speech is made, with
+  the engine that spoke, how long it took and why it fell back, and the Operate page and `radio_tts` show that
+  instead of "Sent — playing". Every speak logs engine and time. `tts_*` temp files are deleted (every successful
+  speak used to leave one in /tmp).
+- **Faster, quieter shutdown**: radios are unkeyed first as before, then the supervisor's children, plugins
+  (AllStar x2), speaker ID / transcription and the background services stop side by side, each with its own time
+  limit. The TH-9800 audio reader and Broadcastify no longer reconnect while the gateway is stopping.
+- **Mumble VAD gate per bus**, and the release tail is kept after a second pause in speech (it used to close at
+  once, clipping the end of an over). The gateway's own gate no longer starts open.
+- **Faults that were swallowed now log** (once per place per 5 minutes): HPF/LPF/gate errors, TH-9800 AIOC write
+  errors, AllStar sends, the loop recorder's encoder, endpoint status frames, bad saved SDR settings and more.
+- **APRS settings retired**: `PACKET_APRS_COMMENT`, `PACKET_APRS_SYMBOL`, `PACKET_APRS_BEACON_INTERVAL` and
+  `PACKET_DIGIPEAT` did nothing (no beacon or digipeat is sent). Gone from the form; old configs still load.
+- **Code**: the four longest functions are split (bus tick loop, `/mixer`, Broadcastify connect, endpoint `main`);
+  page scripts live in `web_pages/<page>.js`; pages use the common.js helpers (`esc`, `toast`, `fmtBytes` /
+  `fmtRate`, `themeColor`, `MAP_START`) instead of their own copies. Endpoints update themselves once
+  (`link_endpoint.py` changed).
+- **Windows client**: a device that needs resampling and finds soxr missing now says so.
+
 - **Audio activity is a setting** (`WEB_AUDIO_ACTIVITY`, Settings > Web): off, glow (amber/red, the default), glow (amber
   only) or bar. It replaces the System menu item, applies as soon as you save, and is the same in every browser.
 - **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
