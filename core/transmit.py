@@ -269,7 +269,7 @@ class _TransmitMixin:
                         self.announcement_delay_active and not (
                             (str(self.config.TX_RADIO).lower() == 'kv4p'
                              or str(self.config.TX_RADIO).lower().startswith('kv4p-'))
-                            and bool(self.kv4p_plugin)),  # 47: TX to KV4P silenced by PTT settle delay (False when TX_RADIO=kv4p*, fix in place)
+                            and bool(__import__('kv4p_endpoints').first_endpoint(self))),  # 47: TX to KV4P silenced by PTT settle delay (False when TX_RADIO=kv4p*, fix in place)
                         0.0,  # 48: SDR2 sample discontinuity (abs delta)
                         -1,  # 49: SDR2 sub-buffer bytes after serve
                         # === Audio quality diagnostics (50+) ===

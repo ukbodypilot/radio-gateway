@@ -365,22 +365,6 @@ class RadioGateway(_LifecycleMixin, _MonitorMixin,
         from process_supervisor import ProcessSupervisor
         self.process_supervisor = ProcessSupervisor()
 
-        # KV4P endpoints — live entries arrive in self.link_endpoints as the
-        # supervised loopback endpoints connect. gw.kv4p_plugin below is a
-        # live proxy that quacks like the old in-core KV4PPlugin and routes
-        # to the first connected kv4p endpoint; legacy callers can keep
-        # using it. New code should use the helpers in kv4p_endpoints.py.
-        from kv4p_endpoints import install_proxy as _install_kv4p_proxy
-        self.kv4p_plugin = None
-        _install_kv4p_proxy(self)
-
-        # Stub processor object for web_routes_audio.py which still asks
-        # for `gw.kv4p_processor.get_active_list()`. Processing is now
-        # owned by the endpoint plugin, so the gateway-side view is empty.
-        class _NullProc:
-            def get_active_list(self): return []
-        self.kv4p_processor = _NullProc()
-
         # PacketTNC owns direwolf via the ProcessSupervisor. Constructed
         # here so packet_radio.py / web handlers can reach it via gw.packet_tnc.
         from packet_tnc import PacketTNC

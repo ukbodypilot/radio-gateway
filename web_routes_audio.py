@@ -11,18 +11,16 @@ import threading as _thr
 
 
 def _resolve_source(gw, source_id):
-    """Resolve a source ID to the source object, checking plugins then link endpoints."""
-    _plugin_map = {
-        'sdr': 'sdr_plugin', 'kv4p': 'kv4p_plugin',
-        'remote': 'remote_audio_source', 'announce': 'announce_input_source',
-    }
-    if source_id in _plugin_map:
-        return getattr(gw, _plugin_map[source_id], None)
-    # Link endpoint lookup by source_id
-    for name, src in getattr(gw, 'link_endpoints', {}).items():
-        if getattr(src, 'source_id', None) == source_id:
-            return src
-    return None
+    """The source object for a mixer id. The mixer's own short ids: 'sdr' is
+    the SDR plugin, 'kv4p' the first KV4P endpoint, 'remote' the remote
+    audio client; anything else is a routing id (audio_registry)."""
+    import audio_registry
+    import kv4p_endpoints
+    aliases = {'sdr': lambda: gw.sdr_plugin, 'kv4p': lambda: kv4p_endpoints.first_endpoint(gw),
+               'remote': lambda: gw.remote_audio_source}
+    if source_id in aliases:
+        return aliases[source_id]()
+    return audio_registry.get_source(gw, source_id)
 
 
 def handle_testloop(handler, parent):
@@ -320,17 +318,19 @@ def handle_mixer(handler, parent):
                 'radio': gw.radio_processor.get_active_list(),
                 'sdr': gw.sdr_processor.get_active_list(),
                 'd75': gw.d75_processor.get_active_list(),
-                'kv4p': gw.kv4p_processor.get_active_list(),
+                'kv4p': [],    # the KV4P endpoints filter their own audio
             }}
 
         elif action in ('mute', 'unmute', 'toggle'):
             # Mute control for a specific source
+            # mixer id: (gateway flag, source to mirror .muted to). KV4P has no
+            # gateway flag: its endpoint's own .muted is the state.
             _mute_map = {
                 'tx':       ('tx_muted', None),
                 'rx':       ('rx_muted', None),
                 'sdr1':     ('sdr_muted', 'sdr_plugin'),
                 'sdr2':     ('sdr2_muted', 'sdr_plugin'),
-                'kv4p':     ('kv4p_muted', 'kv4p_plugin'),
+                'kv4p':     (None, 'kv4p'),
                 'remote':   ('remote_audio_muted', 'remote_audio_source'),
                 'announce': ('announce_input_muted', 'announce_input_source'),
                 'speaker':  ('speaker_muted', None),
@@ -348,19 +348,24 @@ def handle_mixer(handler, parent):
                 result = {'ok': True, 'muted': want}
             elif source in _mute_map:
                 attr, src_attr = _mute_map[source]
-                current = getattr(gw, attr, False)
+                src_obj = None
+                if src_attr == 'kv4p':
+                    import kv4p_endpoints
+                    src_obj = kv4p_endpoints.first_endpoint(gw)
+                elif src_attr:
+                    src_obj = getattr(gw, src_attr)
+                current = getattr(gw, attr) if attr else bool(getattr(src_obj, 'muted', False))
                 if action == 'toggle':
                     want = not current
                 elif action == 'mute':
                     want = True
                 else:
                     want = False
-                setattr(gw, attr, want)
+                if attr:
+                    setattr(gw, attr, want)
                 # Sync to source object if it has .muted
-                if src_attr:
-                    src_obj = getattr(gw, src_attr, None)
-                    if src_obj:
-                        src_obj.muted = want
+                if src_obj:
+                    src_obj.muted = want
                 result = {'ok': True, 'source': source, 'muted': want}
             elif source.startswith('link_rx:') or source.startswith('link_tx:'):
                 parts = source.split(':', 1)
@@ -517,7 +522,7 @@ def handle_mixer(handler, parent):
                     'radio': gw.radio_processor,
                     'sdr': gw.sdr_processor,
                     'd75': gw.d75_processor,
-                    'kv4p': gw.kv4p_processor,
+                    # 'kv4p': none here; the endpoints filter their own audio
                 }
                 proc_obj = _proc_map.get(source)
                 active = proc_obj.get_active_list() if proc_obj else []

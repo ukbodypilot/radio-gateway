@@ -201,8 +201,6 @@ class _RoutingCmdsMixin:
             self.gateway.mumble_tx_level = 0
             if self.gateway.th9800_plugin:
                 self.gateway.th9800_plugin.tx_audio_level = 0
-            if self.gateway.kv4p_plugin:
-                self.gateway.kv4p_plugin.tx_audio_level = 0
         if self.gateway and self.gateway.bus_manager:
             try:
                 self.gateway.bus_manager.sync_listen_bus()
@@ -465,47 +463,15 @@ class _RoutingCmdsMixin:
     }
 
     def _get_plugin_by_id(self, id):
-        """Resolve a source/sink ID to the corresponding plugin/source object."""
+        """The source or radio a routing id names (see audio_registry);
+        'sdr' is the SDR plugin itself."""
         gw = self.gateway
         if not gw:
             return None
-        _sdr = gw.sdr_plugin
-        _map = {
-            'sdr': _sdr,
-            'sdr1': getattr(_sdr, '_tuner1', None) if _sdr else None,
-            'sdr2': getattr(_sdr, '_tuner2', None) if _sdr else None,
-            # kv4p endpoints are looked up via gw.link_endpoints (kv4p_vhf,
-            # kv4p_uhf, ...) — the legacy bare 'kv4p' id is gone.
-            'aioc': gw.th9800_plugin,
-            'aioc_tx': gw.th9800_plugin,
-            'playback': gw.playback_source,
-            'bgm': gw.bgm_source,
-            'announcer': gw.announcer_source,
-            'netplayer': gw.netplayer_source,
-            'loop_playback': gw.loop_playback_source,
-            'webmic': gw.web_mic_source,
-            'announce': gw.announce_input_source,
-            'monitor': gw.web_monitor_source,
-            'mumble_rx': gw.mumble_source,
-            'remote_audio': gw.remote_audio_source,
-        }
-        result = _map.get(id)
-        # Discovered plugins (usrp, usrp2, ...): 'usrp' is the RX source and
-        # 'usrp_tx' its sink. Without this the routing gain slider and mute
-        # silently did nothing for every plugin (bus_manager._get_source and
-        # _apply_source_gains already resolved them, so a saved gain worked
-        # after a restart but the slider never moved the live value).
-        if result is None:
-            _ext = gw._external_plugins or {}
-            result = _ext.get(id)
-            if result is None and id.endswith('_tx'):
-                result = _ext.get(id[:-3])
-        # Link endpoint lookup by source_id or sink_id
-        if result is None:
-            for name, src in list(gw.link_endpoints.items()):
-                if getattr(src, 'source_id', None) == id or getattr(src, 'sink_id', None) == id:
-                    return src
-        return result
+        if id == 'sdr':
+            return gw.sdr_plugin
+        import audio_registry
+        return audio_registry.get_object(gw, id)
 
     _ROUTING_CONFIG_PATH = None
 

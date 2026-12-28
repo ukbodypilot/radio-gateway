@@ -820,10 +820,12 @@ def handle_key(gw, char):
             gw.speaker_muted = not gw.speaker_muted
             gw._trace_events.append((time.monotonic(), 'spk_mute', 'on' if gw.speaker_muted else 'off'))
     elif char == 'y':
-        if gw.kv4p_plugin:
-            # Toggle mute on the first connected kv4p endpoint via the proxy
-            new_state = not gw.kv4p_plugin.muted
-            gw.kv4p_plugin.muted = new_state
+        import kv4p_endpoints
+        kv4p = kv4p_endpoints.first_endpoint(gw)
+        if kv4p:
+            # Toggle mute on the first connected kv4p endpoint
+            new_state = not kv4p.muted
+            kv4p.muted = new_state
             gw._trace_events.append((time.monotonic(), 'kv4p_mute', 'on' if new_state else 'off'))
     elif char == 'l':
         if gw.cat_client:

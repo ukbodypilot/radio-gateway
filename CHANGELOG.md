@@ -4,6 +4,11 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+- **One lookup for every source and radio by routing id** (`audio_registry.py`), used by the bus manager, the routing
+  page's gain and mute controls and the mixer. The routing page can now reach EchoLink's gain and mute, and the mixer
+  resolves any routing id. The `gw.kv4p_plugin` stand-in for the old in-core KV4P is gone: the `y` key, the mixer's
+  KV4P mute and the trace use the first KV4P endpoint directly, and the routing levels no longer send the unused
+  `kv4p` / `kv4p_tx` entries.
 - **BusManager**: `routing_config.json` is parsed once per change instead of on every read (six places opened it
   themselves); one `source_registry()` lists every audio source with its listen-bus priority, replacing two separate
   lists (an EchoLink source could be on the primary listen bus but not on any other bus); each passive sink is a

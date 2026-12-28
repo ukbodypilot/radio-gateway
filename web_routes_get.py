@@ -1192,8 +1192,6 @@ def handle_routing_levels(handler, parent):
                 data['sdr1'] = _sdr._tuner1.audio_level
             if getattr(_sdr, '_tuner2', None):
                 data['sdr2'] = _sdr._tuner2.audio_level
-        if gw.kv4p_plugin:
-            data['kv4p'] = gw.kv4p_plugin.audio_level
         if gw.th9800_plugin:
             data['aioc'] = gw.th9800_plugin.audio_level
         if gw.playback_source:
@@ -1231,8 +1229,6 @@ def handle_routing_levels(handler, parent):
             if _sink_id:
                 data[_sink_id] = gw._link_tx_levels.get(_ln, 0)
         # TX levels (built-in radios)
-        if gw.kv4p_plugin:
-            data['kv4p_tx'] = getattr(gw.kv4p_plugin, 'tx_audio_level', 0)
         if gw.th9800_plugin:
             data['aioc_tx'] = getattr(gw.th9800_plugin, 'tx_audio_level', 0)
         # External plugins (auto-discovered) — RX ('<pid>') + TX ('<pid>_tx') meters
@@ -1255,8 +1251,6 @@ def handle_routing_levels(handler, parent):
         gw.mumble_tx_level = max(0, int(gw.mumble_tx_level * 0.8))
         if gw.mumble_source:
             gw.mumble_source.audio_level = max(0, int(gw.mumble_source.audio_level * 0.8))
-        if gw.kv4p_plugin:
-            gw.kv4p_plugin.tx_audio_level = max(0, int(getattr(gw.kv4p_plugin, 'tx_audio_level', 0) * 0.8))
         # Decay link endpoint TX levels
         for _ln, _ls in list(gw.link_endpoints.items()):
             _ls.tx_audio_level = max(0, int(getattr(_ls, 'tx_audio_level', 0) * 0.8))
@@ -1293,8 +1287,6 @@ def handle_routing_levels(handler, parent):
             _sink_id = getattr(_ep_src, 'sink_id', None) if _ep_src else None
             if _sink_id:
                 _ptt[_sink_id] = _pa
-        if gw.kv4p_plugin and hasattr(gw.kv4p_plugin, 'ptt_active'):
-            _ptt['kv4p_tx'] = gw.kv4p_plugin.ptt_active
         if gw.th9800_plugin and hasattr(gw.th9800_plugin, 'ptt_active'):
             _ptt['aioc_tx'] = gw.th9800_plugin.ptt_active
         data['_ptt'] = _ptt

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BusManager: one source registry, sinks by table, routing config parsed once.
+"""BusManager: one source registry (audio_registry), sinks by table, routing config parsed once.
 
 1. source_registry() lists every source with the listen-bus priority and
    duck flag it had when sync_listen_bus built its own map; _get_source()
@@ -24,6 +24,7 @@ import _hwstubs  # noqa: E402,F401
 from _cfg import stub_config  # noqa: E402
 from _gw import stub_gateway  # noqa: E402
 from bus_manager import BusManager  # noqa: E402
+import audio_registry  # noqa: E402
 
 FAIL = []
 NS = types.SimpleNamespace
@@ -42,7 +43,7 @@ def src(name, **k):
 cfg = stub_config(SDR_DUCK=True, SDR2_DUCK=False, REMOTE_AUDIO_PRIORITY=3, REMOTE_AUDIO_DUCK=True,
                   LINK_AUDIO_PRIORITY=2, LINK_AUDIO_DUCK=True)
 sdr = NS(_tuner1=src('t1', sdr_priority=1), _tuner2=src('t2', sdr_priority=1.5))
-attrs = {attr: src(sid) for sid, attr, _, _ in BusManager.GATEWAY_SOURCES}
+attrs = {attr: src(sid) for sid, attr, _, _ in audio_registry.GATEWAY_SOURCES}
 gw = stub_gateway(config=cfg, sdr_plugin=sdr, **attrs,
                   link_endpoints={'D75': src('d75ep', source_id='d75')},
                   _external_plugins={'usrp': src('usrp', priority=4, duck=True, ptt_control=True)})
@@ -66,8 +67,11 @@ check("legacy 'sdr' is tuner 1", bm._get_source('sdr') is sdr._tuner1)
 gw.sdr_plugin = NS(_tuner1=None, _tuner2=None)
 check("combined 'sdr' only without tuners", 'sdr' in bm.source_registry() and 'sdr1' not in bm.source_registry())
 gw.sdr_plugin = sdr
-check('an absent source is not listed', 'playback' not in BusManager.source_registry(
-    NS(gateway=stub_gateway(config=cfg), GATEWAY_SOURCES=BusManager.GATEWAY_SOURCES)))
+check('an absent source is not listed', 'playback' not in audio_registry.source_registry(stub_gateway(config=cfg)))
+check('a TX sink id finds its radio', audio_registry.get_radio(gw, 'usrp_tx') is gw._external_plugins['usrp']
+      and audio_registry.get_radio(gw, 'aioc_tx') is gw.th9800_plugin)
+check('get_object finds sources and sinks', audio_registry.get_object(gw, 'echolink') is gw.echolink_source
+      and audio_registry.get_object(gw, 'usrp_tx') is gw._external_plugins['usrp'])
 
 print("\n2. sinks")
 for sink in ('mumble', 'speaker', 'broadcastify', 'broadcastify_l', 'broadcastify_r',

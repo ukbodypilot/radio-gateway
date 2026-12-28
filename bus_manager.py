@@ -12,12 +12,12 @@ import dataclasses
 import gc
 import json
 import os
-import re
 import threading
 import time
 
 import numpy as np
 
+import audio_registry
 from routing_rules import find_sink_conflicts, strip_retired_sinks, RETIRED_SINKS
 from pcm_taps import tap_sources, take_chunk as take_tap_chunk
 from audio_bus import SoloBus, DuplexRepeaterBus, SimplexRepeaterBus, ListenBus, additive_mix
@@ -1093,88 +1093,15 @@ class BusManager:
                 print(f"  [BusManager] {bus_name}: processing [{' '.join(_tags)}]")
 
     def _get_radio_plugin(self, sink_id):
-        """Get a radio plugin by its sink ID (e.g. 'kv4p_vhf_tx' → endpoint)."""
-        gw = self.gateway
-        if sink_id in ('aioc_tx', 'aioc') and gw.th9800_plugin:
-            return gw.th9800_plugin
-        # External plugins (auto-discovered): TX sink is '<pid>_tx', RX is '<pid>'.
-        _ext = gw._external_plugins
-        if sink_id.endswith('_tx') and sink_id[:-3] in _ext:
-            return _ext[sink_id[:-3]]
-        if sink_id in _ext:
-            return _ext[sink_id]
-        # Link endpoint lookup by source_id or sink_id (covers all kv4p
-        # endpoints as kv4p_vhf / kv4p_vhf_tx / kv4p_uhf / kv4p_uhf_tx)
-        for name, src in list(gw.link_endpoints.items()):  # link threads add/remove entries
-            if getattr(src, 'sink_id', None) == sink_id:
-                return src
-            if getattr(src, 'source_id', None) == sink_id:
-                return src
-        return None
-
-    # The audio sources the gateway itself owns: (routing id, gateway
-    # attribute, priority on the primary listen bus, duckable). BGM is the
-    # bed (duckable); the announcer and Net Player are duckers (higher
-    # priority, not duckable). remote_audio takes both from the config.
-    GATEWAY_SOURCES = (
-        ('aioc', 'th9800_plugin', 1, False),
-        ('playback', 'playback_source', 0, False),
-        ('bgm', 'bgm_source', 12, True),
-        ('announcer', 'announcer_source', 1, False),
-        ('netplayer', 'netplayer_source', 2, False),
-        ('loop_playback', 'loop_playback_source', 10, True),
-        ('webmic', 'web_mic_source', 0, False),
-        ('announce', 'announce_input_source', 0, False),
-        ('monitor', 'web_monitor_source', 5, False),
-        ('mumble_rx', 'mumble_source', 0, False),
-        ('remote_audio', 'remote_audio_source', None, None),
-        ('echolink', 'echolink_source', 2, False),
-    )
+        """The radio behind a source or TX sink id: see audio_registry."""
+        return audio_registry.get_radio(self.gateway, sink_id)
 
     def source_registry(self):
-        """Every audio source that exists now, by routing id:
-        {source_id: (source, listen_priority, duckable)}.
-
-        One list for the whole gateway: the SDR tuners, the gateway's own
-        sources (GATEWAY_SOURCES), link endpoints and plugins. A later entry
-        wins a clash, as before (plugins over endpoints)."""
-        gw = self.gateway
-        cfg = gw.config
-        out = {}
-        sdr = gw.sdr_plugin
-        if sdr:
-            # Each tuner is its own source; its sdr_priority comes from
-            # SDR_PRIORITY_ORDER (1 for the winner, 1.5 for the one it ducks).
-            t1, t2 = getattr(sdr, '_tuner1', None), getattr(sdr, '_tuner2', None)
-            if t1:
-                out['sdr1'] = (t1, 10 + getattr(t1, 'sdr_priority', 1), cfg.SDR_DUCK)
-            if t2:
-                out['sdr2'] = (t2, 10 + getattr(t2, 'sdr_priority', 1), cfg.SDR2_DUCK)
-            if not (t1 or t2):          # combined 'sdr' only without tuners
-                out['sdr'] = (sdr, 11, cfg.SDR_DUCK)
-        for sid, attr, prio, duck in self.GATEWAY_SOURCES:
-            src = getattr(gw, attr)
-            if not src:
-                continue
-            if sid == 'remote_audio':
-                prio, duck = int(cfg.REMOTE_AUDIO_PRIORITY) + 10, cfg.REMOTE_AUDIO_DUCK
-            out[sid] = (src, prio, duck)
-        for name, src in list(gw.link_endpoints.items()):   # link threads add/remove entries
-            sid = getattr(src, 'source_id', None) or re.sub(r'[^a-z0-9_]', '_', name.lower())
-            out[sid] = (src, int(cfg.LINK_AUDIO_PRIORITY) + 10, cfg.LINK_AUDIO_DUCK)
-        for pid, plugin in gw._external_plugins.items():
-            duck = False if getattr(plugin, 'ptt_control', False) else getattr(plugin, 'duck', True)
-            out[pid] = (plugin, getattr(plugin, 'priority', 5), duck)
-        return out
+        """{routing id: (source, listen_priority, duckable)}: see audio_registry."""
+        return audio_registry.source_registry(self.gateway)
 
     def _get_source(self, source_id):
-        """Get a source object by its routing id."""
-        sdr = self.gateway.sdr_plugin
-        if source_id == 'sdr' and sdr:
-            # Legacy id: tuner 1 when there is one, else the combined plugin
-            return getattr(sdr, '_tuner1', None) or sdr
-        entry = self.source_registry().get(source_id)
-        return entry[0] if entry else None
+        return audio_registry.get_source(self.gateway, source_id)
 
     def _deliver_audio(self, bus_output, bus_id, ctx):
         """Deliver a bus's audio output to connected sinks + PCM/MP3 streams.
