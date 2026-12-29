@@ -2,8 +2,65 @@
 
 All notable changes to Radio Gateway.
 
-## [Unreleased]
+## [9.1.0] -- 2026-12-28
 
+> **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves; old config files still load.
+> - **Transmit buttons are now press-and-hold** on every radio page, not toggles. The old toggle commands still work for scripts.
+> - **Opening the dashboard by a name the gateway doesn't know gives error 421.** IP addresses, localhost, this machine's
+>   name, `*.ts.net`, `DDNS_HOSTNAME` and the tunnel need nothing; add any other name to `WEB_ALLOWED_HOSTS`.
+> - **SDRplay RSPduo on Arch:** run `tools/soapysdrplay3/build.sh` to get the USB bulk-mode driver, then restart
+>   `sdrplay.service` and the gateway.
+> - **claude.ai connector:** `pip install -U "mcp>=1.30,<2" "starlette>=1.3.1" "python-multipart>=0.0.31"`, then
+>   `systemctl --user restart rg-remote-mcp`.
+> - **Fleet tools log in to endpoints with SSH keys.** Without keys, set `RG_ENDPOINT_SSH_PASSWORD` for the MCP server.
+> - **IC-7100 endpoint:** copy `tools/ic7100_link_plugin.py` to its computer by hand, as usual.
+> - Start-up names any retired settings still in your config file; those lines can be deleted.
+
+### Highlights
+
+**Radio and audio**
+- Transmit is hold-to-talk everywhere, and the gateway unkeys by itself 2.5 s after a page stops responding.
+- Tone 400 and Tone 1k buttons on every radio that can transmit.
+- SDR: a watchdog restarts the audio processes if one dies and recovers from an unplugged receiver. The new bulk-mode
+  driver ran a 4-hour test on an RSPduo without losing a sample; the default mode lost some every few hours.
+- KV4P: receive audio at the right pitch, settings that survive a reconnect, a high-pass filter that really filters,
+  tones sent when picked, a typed frequency that stays put, and recovery after a USB replug.
+- AllStar and browser audio: no more gaps at the start of an over, and the end of an over is no longer cut or late.
+- Speech: when Microsoft's Edge voices fail or take longer than 3 s, Kokoro speaks instead, and the page shows what
+  really happened. Temporary speech files no longer pile up in `/tmp`.
+- Mumble: one voice gate per bus, and the end of an over is no longer clipped after a pause.
+- Broadcastify reconnects are handled by one thread, so two recoveries can't collide.
+
+**Dashboard**
+- One card per device on the Endpoints page, a better phone layout, readable errors instead of silent failures, and no
+  polling from a hidden tab.
+- The Processes page also lists child processes, related services and the offload workers.
+- The audio activity glow is a setting: off, amber/red, amber only, or a bar.
+- Aircraft map: new installs leave out CARTO's base maps, which now need an API key.
+
+**Security and privacy**
+- Names and text received by radio are escaped on the web pages; a beacon could run script in the dashboard.
+- Host check against DNS rebinding, security headers, size and time limits, a script hole in the manager pages closed,
+  a stricter claude.ai connector, SSH keys for the fleet tools and an exact sudoers list.
+- The text of speech, CW and chat messages is no longer written to the log.
+
+**Reliability**
+- The gateway stops in about 4 s instead of 10, with no reconnect attempts on the way down.
+- Start-up is a list of steps and the status page is built in parts, so one broken part no longer takes down the rest.
+- Faults that used to be swallowed silently are logged.
+- New tests found and fixed three bugs: APRS stations sending compressed positions between about 40 and 60 degrees north
+  were dropped, some packet bytes were decoded wrong, and daily jobs ran about 6 minutes early.
+
+**Code**
+- 49 settings that did nothing are retired, and about 500 lines of unused code are gone, including an `/exit` route that
+  could stop the service for good.
+- Large files and the four longest functions are split, copies merged into shared helpers, page scripts moved into their
+  own files, and endpoints download less. The test files went from 94 to 142.
+
+### Details
+
+- **Aircraft map without CARTO**: CARTO's base maps now need an API key and stamp that over every tile. `install.sh` removes
+  them from SkyAware (`scripts/skyaware_drop_carto.py`, which also fixes an existing install); OpenStreetMap is the default.
 - **TTS falls back to Kokoro when Edge fails or is slow**: Microsoft drops Edge connections and edge-tts retries
   quietly, so a send took 4-13 s or failed. Edge now gets `TTS_EDGE_WAIT_SECS` (3 s) to produce its first audio,
   then Kokoro speaks with its default voice (`TTS_EDGE_FALLBACK`, on). `/tts` answers once the speech is made, with

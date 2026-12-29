@@ -52,6 +52,7 @@ Taken from a running gateway on 2026-12-21. Private details are masked with gray
 
 See [CHANGELOG.md](CHANGELOG.md) for the detailed release history. Highlights:
 
+- **v9.1.0** (2026-12-28) — Hold-to-talk on every radio page with a 2.5 s dead-man release, and test tone buttons on every radio that can transmit. The SDR recovers by itself from a crash or an unplugged receiver, and an RSPduo gets a driver mode that ended the choppy audio in testing. Speech falls back to Kokoro when Edge is slow or fails. Security hardening throughout, message text stays out of the log, and the gateway stops in about 4 s.
 - **v9.0.0** (2026-12-21) — Radio desk (`/desk`): pick what each radio does and what goes on air, and the busses are made for you, with undo and scenes. A routing change restarts only the busses it touches. TX mute now really stops link radios transmitting. Level meters update five times a second. The UV-32 pages are removed.
 - **v8.5.0** (2026-12-17) — IC-7100 hold-to-talk with a dead-man release: the endpoint unkeys by itself 2 s after the page stops answering.
 - **v8.4.0** (2026-12-16) — Transmit safety: an endpoint radio unkeys when its link drops, failed unkeys are retried, and manual PTT and busses no longer cut each other off. New Windows client, KV4P firmware 2.x support, a touchscreen panel for a Raspberry Pi, and a gateway restart takes about 20 s instead of 46.
