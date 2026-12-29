@@ -1,6 +1,8 @@
 // Script for gps.html (moved out of the page, 2026-12).
 var _map = L.map('gps-map').setView(MAP_START, 14);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  // OpenStreetMap refuses tiles without a Referer, and our pages send none to other sites.
+  referrerPolicy: 'strict-origin-when-cross-origin',
   attribution: '&copy; OpenStreetMap', maxZoom: 19
 }).addTo(_map);
 

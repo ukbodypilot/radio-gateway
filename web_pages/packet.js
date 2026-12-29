@@ -378,6 +378,8 @@ function initAprsMap() {
   window._aprsMapInit = true;
   _aprsMap = L.map('aprs-map').setView([33.75, -117.87], 10);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  // OpenStreetMap refuses tiles without a Referer, and our pages send none to other sites.
+  referrerPolicy: 'strict-origin-when-cross-origin',
     maxZoom: 18,
     attribution: '&copy; OpenStreetMap'
   }).addTo(_aprsMap);
