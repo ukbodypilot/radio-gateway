@@ -663,10 +663,22 @@ class FilePlaybackSource(AudioSource):
         with self._state_lock:
             ok = gen == self._stop_gen
             if ok:
+                if not self.current_file and not self.playlist:
+                    self._hold_for_key_up()
                 self.playlist.append((name, pcm_bytes))
         if not ok:
             print(f"[Playback] Cancelled while loading: {os.path.basename(name)}")
         return ok
+
+    def _hold_for_key_up(self):
+        """Send silence for TTS_PTT_SETTLE_MS before a clip that starts from idle.
+        The PTT command lands well before the radio is really transmitting and
+        receivers have opened; a 0.1 s clip sent at once is never heard.
+        get_audio() waits on the flag, the main loop clears it at the deadline."""
+        ms = float(self.config.TTS_PTT_SETTLE_MS)
+        if ms > 0:
+            self.gateway._announcement_ptt_delay_until = time.time() + ms / 1000.0
+            self.gateway.announcement_delay_active = True
 
     def _seconds(self, nbytes):
         return nbytes / (self.config.AUDIO_RATE * self.config.AUDIO_CHANNELS * 2)
@@ -782,6 +794,7 @@ class FilePlaybackSource(AudioSource):
             self.file_data = _silence
             self.file_position = 0
             self.playlist.clear()
+            self.gateway.announcement_delay_active = False
         what = (f"{os.path.basename(was)} at {self._seconds(pos):.1f} of {self._seconds(total):.1f}s"
                 if was else "nothing playing")
         print(f"[Playback] Stop ({reason}): {what}" + (f", {queued} queued dropped" if queued else ""))
@@ -1011,7 +1024,7 @@ class FilePlaybackSource(AudioSource):
                     # Use cached PCM — never decode in audio thread
                     pcm = self._get_station_id_cached(station_id_path)
                     if pcm is not None:
-                        self.playlist.append((station_id_path, pcm))
+                        self._enqueue(station_id_path, pcm, self._stop_gen)
                     self.last_announcement_time = current_time
                     if self.gateway.config.VERBOSE_LOGGING:
                         print(f"\n[Playback] Periodic station ID triggered (every {self.announcement_interval}s)")

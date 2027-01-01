@@ -334,15 +334,6 @@ def speak_text_report(gw, text, voice=None):
             print(f"[TTS] ✗ {report['error']}")
             return report
 
-        # Pre-key PTT before audio starts so the relay has time to settle.
-        # Only needed when nothing else is playing — if PTT is already held
-        # from a previous TTS the relay is already closed and no delay is needed.
-        if not ps.current_file and len(ps.playlist) == 1:
-            _settle = float(gw.config.TTS_PTT_SETTLE_MS) / 1000.0
-            gw._announcement_ptt_delay_until = time.time() + _settle
-            gw.announcement_delay_active = True
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] PTT pre-key delay: {int(_settle*1000)}ms")
         report['ok'] = True
         return report
     except Exception as e:

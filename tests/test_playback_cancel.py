@@ -42,7 +42,7 @@ def make():
     cfg = stub_config(
         PLAYBACK_SLOTS=2, PLAYBACK_DIRECTORY=d, ENABLE_SOUNDBOARD=False, PLAYBACK_VOLUME=1.0,
         PLAYBACK_ANNOUNCEMENT_INTERVAL=0, VERBOSE_LOGGING=False, AUDIO_RATE=RATE,
-        AUDIO_CHANNELS=1, SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=15)
+        AUDIO_CHANNELS=1, TTS_PTT_SETTLE_MS=0, SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=15)
     gw = types.SimpleNamespace(config=cfg, ptt_active=False, manual_ptt_mode=False, notes=[])
     gw.notify = gw.notes.append
     pb = gw.playback_source = audio_sources.FilePlaybackSource(cfg, gw)
@@ -136,6 +136,29 @@ gw, pb = make()
 pb._decode_file = lambda *a, **k: None
 r = pb.toggle_test_loop('start')
 check("reported as failed", not r['ok'] and not pb.loop_active, r)
+
+print("7. a clip from idle waits for the radio to key up")
+gw, pb = make()
+pb.release.set()
+pb.config.TTS_PTT_SETTLE_MS = 750
+t0 = time.time()
+press(gw, A)
+settle()
+first = [pb.get_audio(2400) for _ in range(4)]
+check("keyed, silent, and no audio used up",
+      all(p and not any(c) for c, p in first) and pb.file_position == 0)
+check("the deadline is 750 ms away", 0.7 < gw._announcement_ptt_delay_until - t0 < 1.5)
+pb.queue_file(B)
+held = gw._announcement_ptt_delay_until
+pb.queue_file(B)
+check("a clip queued behind another adds no wait", gw._announcement_ptt_delay_until == held)
+gw.announcement_delay_active = False    # what the main loop does at the deadline
+check("then the clip plays from its first sample",
+      pb.get_audio(2400)[0] == TONE.tobytes()[:4800])
+pb.stop_playback()
+pb.queue_file(A)
+pb.stop_playback()
+check("Stop ends the wait", not gw.announcement_delay_active)
 
 print('FAILED: ' + ', '.join(FAIL) if FAIL else 'ALL PASS')
 sys.exit(1 if FAIL else 0)

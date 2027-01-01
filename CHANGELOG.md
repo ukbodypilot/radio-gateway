@@ -7,6 +7,8 @@ All notable changes to Radio Gateway.
 ### Fixed
 - **Soundboard could hold a radio keyed through two clips.** A second press while the first clip was still loading
   queued both, and a Stop at that moment was ignored. Either one now cancels the clip that is loading.
+- Short soundboard clips were never heard: the sound went out before the radio was really transmitting. Every clip now
+  waits `TTS_PTT_SETTLE_MS` (750 ms) after keying, as spoken messages already did.
 - Silent endings are trimmed off soundboard clips and the station ID, so the radio no longer stays keyed on nothing.
 - A test loop file that can't be played no longer leaves loop mode on, which would have repeated the next clip forever.
 
