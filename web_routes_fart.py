@@ -58,7 +58,7 @@ def handle_fart_send(handler, parent):
         vol = gw.config.PLAYBACK_VOLUME
         text_commands.trigger_playback(
             gw,
-            lambda pb, _b=pcm: pb.queue_pcm(_b, name="fart:" + name),
+            lambda pb, gen, _b=pcm: pb.queue_pcm(_b, name="fart:" + name, gen=gen),
             label="fart:" + name,
             volume=vol,
         )

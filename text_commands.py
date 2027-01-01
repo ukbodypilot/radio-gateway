@@ -419,7 +419,7 @@ def _cmd_play(gw, args):
             path = gw.playback_source.file_status[key]['path']
             filename = gw.playback_source.file_status[key].get('filename', '')
             if path:
-                gw.playback_source.queue_file(path)
+                gw.playback_source.queue_file(path, trim_tail=True)
                 gw.send_text_message(f"Playing: {filename}")
             else:
                 gw.send_text_message(f"No file on key {key}")
@@ -594,7 +594,7 @@ def _cmd_id(gw, args):
     if gw.playback_source:
         info = gw.playback_source.file_status['0']
         if info['path']:
-            gw.playback_source.queue_file(info['path'])
+            gw.playback_source.queue_file(info['path'], trim_tail=True)
             gw.send_text_message(f"Playing station ID: {info['filename']}")
         else:
             gw.send_text_message("No station ID file on slot 0")
@@ -768,34 +768,34 @@ def on_text_message(gw, text_message):
 def trigger_playback(gw, queue_fn, label="playback", volume=None):
     """Shared playback trigger used by soundboard keys and the fart synth.
 
-    Handles the play-sequence counter that lets a newer press supersede an in-flight one, the immediate
-    stop, and the background enqueue. `queue_fn(pb) -> bool` does the actual
-    enqueue (e.g. ``pb.queue_file(path)`` or ``pb.queue_pcm(bytes)``). `volume`
+    Handles the immediate stop and the background enqueue, which a newer press
+    or a stop cancels. `queue_fn(pb, gen) -> bool` does the actual enqueue (e.g.
+    ``pb.queue_file(path, gen=gen)`` or ``pb.queue_pcm(data, gen=gen)``). `volume`
     overrides the playback gain for this clip (None = leave as-is)."""
     pb = gw.playback_source
     if not pb:
         return
 
     # Stop current playback immediately, then enqueue in a background thread so
-    # the HTTP/keyboard caller returns fast. The lock serializes concurrent
-    # enqueues; the sequence counter discards earlier in-flight ones.
-    pb._play_seq += 1
-    my_seq = pb._play_seq
-    pb.stop_playback()
+    # the HTTP/keyboard caller returns fast. Any later stop or press raises the
+    # stop number, which cancels this clip even if it is half decoded.
+    print(f"[Playback] Pressed: {label}")
+    gen = pb.stop_playback(reason='new press')
 
-    def _bg_play(_pb=pb, _seq=my_seq, _gw=gw, _fn=queue_fn, _label=label, _vol=volume):
-        """Enqueue the clip unless a newer press has already superseded it."""
+    def _bg_play():
+        """Enqueue the clip unless a newer press or a stop has superseded it."""
         try:
-            with _pb._play_lock:
-                if _pb._play_seq != _seq:
-                    return  # A newer press superseded this one
-                if _vol is not None:
-                    _pb.volume = _vol
-                if not _fn(_pb):
-                    _gw.notify(f"Playback failed: {_label}")
+            with pb._play_lock:
+                if pb._stop_gen != gen:
+                    print(f"[Playback] Cancelled before loading: {label}")
+                    return
+                if volume is not None:
+                    pb.volume = volume
+                if not queue_fn(pb, gen) and pb._stop_gen == gen:
+                    gw.notify(f"Playback failed: {label}")
         except Exception as e:
             print(f"\n[Playback] Error in background playback enqueue: {e}")
-            _gw.notify(f"Playback error: {e}")
+            gw.notify(f"Playback error: {e}")
     threading.Thread(target=_bg_play, daemon=True, name="Playback-Queue").start()
 
 
@@ -922,7 +922,7 @@ def handle_key(gw, char):
                 _vol = gw.config.PLAYBACK_VOLUME
                 trigger_playback(
                     gw,
-                    lambda pb, _p=stored_path: pb.queue_file(_p),
+                    lambda pb, gen, _p=stored_path: pb.queue_file(_p, gen=gen, trim_tail=True),
                     label=os.path.basename(stored_path),
                     volume=_vol,
                 )

@@ -2,6 +2,17 @@
 
 All notable changes to Radio Gateway.
 
+## [Unreleased]
+
+### Fixed
+- **Soundboard could hold a radio keyed through two clips.** A second press while the first clip was still loading
+  queued both, and a Stop at that moment was ignored. Either one now cancels the clip that is loading.
+- Silent endings are trimmed off soundboard clips and the station ID, so the radio no longer stays keyed on nothing.
+- A test loop file that can't be played no longer leaves loop mode on, which would have repeated the next clip forever.
+
+### Changed
+- The log names every clip pressed, started, finished, stopped or cancelled.
+
 ## [9.1.0] -- 2026-12-28
 
 > **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves; old config files still load.
