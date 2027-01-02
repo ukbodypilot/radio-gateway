@@ -531,7 +531,7 @@ DEFAULTS.update({
     'PACKET_AGWPE_TRACE': False,
     'PACKET_DISABLE_FORCED_RESTART': False,
     'TTS_PTT_SETTLE_MS': 750,
-    'PLAYBACK_PTT_SETTLE_MS': 300,      # same wait for soundboard clips, station ID and CW
+    'PLAYBACK_PTT_SETTLE_MS': 450,      # same wait for soundboard clips, station ID and CW
     'EMAIL_PERIODIC_HOURS': 24,
     'GDRIVE_RCLONE_CONFIG': '',
     'PROMETHEUS_URL': 'http://127.0.0.1:9090/prometheus',

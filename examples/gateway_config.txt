@@ -1263,7 +1263,7 @@ SIMPLEX_MAX_BUFFER = 30.0         # max seconds recorded before playback is forc
 # PACKET_AGWPE_TRACE = false        # log every AGWPE frame (noisy)
 # PACKET_DISABLE_FORCED_RESTART = false
 # TTS_PTT_SETTLE_MS = 750           # ms between PTT and the start of TTS audio
-# PLAYBACK_PTT_SETTLE_MS = 300      # the same for soundboard clips, station ID and CW
+# PLAYBACK_PTT_SETTLE_MS = 450      # the same for soundboard clips, station ID and CW
 # EMAIL_PERIODIC_HOURS = 24         # status email interval; 0 = off
 # GDRIVE_RCLONE_CONFIG =            # path to an rclone.conf; blank = rclone's default
 # PROMETHEUS_URL = http://127.0.0.1:9090/prometheus
