@@ -42,7 +42,8 @@ def make():
     cfg = stub_config(
         PLAYBACK_SLOTS=2, PLAYBACK_DIRECTORY=d, ENABLE_SOUNDBOARD=False, PLAYBACK_VOLUME=1.0,
         PLAYBACK_ANNOUNCEMENT_INTERVAL=0, VERBOSE_LOGGING=False, AUDIO_RATE=RATE,
-        AUDIO_CHANNELS=1, TTS_PTT_SETTLE_MS=0, SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=15)
+        AUDIO_CHANNELS=1, TTS_PTT_SETTLE_MS=0, PLAYBACK_PTT_SETTLE_MS=0,
+        PTT_RELEASE_DELAY=0.5, SOUNDBOARD_CATEGORIES='', SOUNDBOARD_MAX_SECONDS=15)
     gw = types.SimpleNamespace(config=cfg, ptt_active=False, manual_ptt_mode=False, notes=[])
     gw.notify = gw.notes.append
     pb = gw.playback_source = audio_sources.FilePlaybackSource(cfg, gw)
@@ -140,6 +141,7 @@ check("reported as failed", not r['ok'] and not pb.loop_active, r)
 print("7. a clip from idle waits for the radio to key up")
 gw, pb = make()
 pb.release.set()
+pb.config.PLAYBACK_PTT_SETTLE_MS = 300
 pb.config.TTS_PTT_SETTLE_MS = 750
 t0 = time.time()
 press(gw, A)
@@ -147,7 +149,7 @@ settle()
 first = [pb.get_audio(2400) for _ in range(4)]
 check("keyed, silent, and no audio used up",
       all(p and not any(c) for c, p in first) and pb.file_position == 0)
-check("the deadline is 750 ms away", 0.7 < gw._announcement_ptt_delay_until - t0 < 1.5)
+check("the deadline is 300 ms away", 0.25 < gw._announcement_ptt_delay_until - t0 < 0.7)
 pb.queue_file(B)
 held = gw._announcement_ptt_delay_until
 pb.queue_file(B)
@@ -159,6 +161,24 @@ pb.stop_playback()
 pb.queue_file(A)
 pb.stop_playback()
 check("Stop ends the wait", not gw.announcement_delay_active)
+
+print("8. no second wait while the radio is still keyed")
+gw._announcement_ptt_delay_until = time.time() - 1
+pb._last_keyed = time.monotonic()
+press(gw, B)
+settle()
+check("replacing a playing clip starts at once", not gw.announcement_delay_active)
+pb.stop_playback()
+gw._announcement_ptt_delay_until = held = time.time() + 5
+pb._last_keyed = time.monotonic()
+pb.queue_file(B)
+check("replacing a clip that was still waiting keeps the original deadline",
+      gw.announcement_delay_active and gw._announcement_ptt_delay_until == held)
+pb.stop_playback()
+pb._last_keyed = time.monotonic() - 1
+t0 = time.time()
+pb.queue_file(A, target_rms_db=-16)
+check("speech from idle keeps 750 ms", 0.7 < gw._announcement_ptt_delay_until - t0 < 1.2)
 
 print('FAILED: ' + ', '.join(FAIL) if FAIL else 'ALL PASS')
 sys.exit(1 if FAIL else 0)

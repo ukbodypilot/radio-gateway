@@ -36,6 +36,7 @@ class FilePlaybackSource(AudioSource):
         self._stop_gen = 0  # Goes up on every stop; a clip decoded under an older number is dropped
         import threading as _th
         self._play_lock = _th.Lock()  # Serializes background decodes
+        self._last_keyed = 0.0  # monotonic time get_audio() last asked for PTT
         self._state_lock = _th.Lock()  # Guards playlist/current file/_stop_gen; never held for I/O
         self._loop_active = False  # Test loop / BGM mode
         
@@ -652,33 +653,43 @@ class FilePlaybackSource(AudioSource):
         if trim_tail:
             pcm_bytes = self._trim_silent_tail(pcm_bytes)
 
-        if not self._enqueue(full_path, pcm_bytes, gen):
+        # Only speech passes a loudness target; it keeps its own, longer wait.
+        settle = (self.config.PLAYBACK_PTT_SETTLE_MS if target_rms_db is None
+                  else self.config.TTS_PTT_SETTLE_MS)
+        if not self._enqueue(full_path, pcm_bytes, gen, settle):
             return False
         if self.gateway.config.VERBOSE_LOGGING:
             print(f"\n[Playback] ✓ Queued: {os.path.basename(full_path)} ({len(self.playlist)} in queue)")
         return True
 
-    def _enqueue(self, name, pcm_bytes, gen):
+    def _enqueue(self, name, pcm_bytes, gen, settle_ms=None):
         """Add a decoded clip, unless a stop came after `gen` was taken."""
         with self._state_lock:
             ok = gen == self._stop_gen
             if ok:
                 if not self.current_file and not self.playlist:
-                    self._hold_for_key_up()
+                    self._hold_for_key_up(self.config.PLAYBACK_PTT_SETTLE_MS
+                                          if settle_ms is None else settle_ms)
                 self.playlist.append((name, pcm_bytes))
         if not ok:
             print(f"[Playback] Cancelled while loading: {os.path.basename(name)}")
         return ok
 
-    def _hold_for_key_up(self):
-        """Send silence for TTS_PTT_SETTLE_MS before a clip that starts from idle.
+    def _hold_for_key_up(self, settle_ms):
+        """Send silence for `settle_ms` before a clip that starts from idle.
         The PTT command lands well before the radio is really transmitting and
         receivers have opened; a 0.1 s clip sent at once is never heard.
-        get_audio() waits on the flag, the main loop clears it at the deadline."""
-        ms = float(self.config.TTS_PTT_SETTLE_MS)
-        if ms > 0:
-            self.gateway._announcement_ptt_delay_until = time.time() + ms / 1000.0
-            self.gateway.announcement_delay_active = True
+        get_audio() waits on the flag, the main loop clears it at the deadline.
+
+        If the previous clip ended or was replaced moments ago the radio is
+        still keyed (PTT_RELEASE_DELAY), so only what is left of its wait counts."""
+        gw = self.gateway
+        now = time.time()
+        still_keyed = time.monotonic() - self._last_keyed < float(self.config.PTT_RELEASE_DELAY) - 0.1
+        if not still_keyed:
+            gw._announcement_ptt_delay_until = now + float(settle_ms) / 1000.0
+        if gw._announcement_ptt_delay_until > now:
+            gw.announcement_delay_active = True
 
     def _seconds(self, nbytes):
         return nbytes / (self.config.AUDIO_RATE * self.config.AUDIO_CHANNELS * 2)
@@ -1095,6 +1106,7 @@ class FilePlaybackSource(AudioSource):
         # During the PTT announcement delay the radio is keying up.  Return silence
         # without advancing the file position so no audio is lost.
         if getattr(self.gateway, 'announcement_delay_active', False):
+            self._last_keyed = time.monotonic()
             return b'\x00' * chunk_bytes, True
 
         # Check if we have enough data left
@@ -1157,6 +1169,7 @@ class FilePlaybackSource(AudioSource):
             log_exc()
 
         # File playback triggers PTT - ALWAYS
+        self._last_keyed = time.monotonic()
         return chunk, True
     
     def is_active(self):
