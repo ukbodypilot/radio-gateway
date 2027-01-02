@@ -9,19 +9,6 @@ from log_util import log_exc
 import sys
 import os
 
-def _get_version():
-    """Build version from git: tag-based (e.g. 1.0.0, 1.0.0-3-g87ba23a) or commit hash."""
-    try:
-        import subprocess
-        v = subprocess.check_output(
-            ['git', 'describe', '--tags', '--always'],
-            cwd=os.path.dirname(os.path.abspath(__file__)),
-            stderr=subprocess.DEVNULL, text=True).strip()
-        return v.lstrip('v')
-    except Exception:
-        return "unknown"
-
-__version__ = _get_version()
 import time
 import signal
 import subprocess
@@ -63,6 +50,7 @@ class Config:
             print(f"WARNING: Config file '{self.config_file}' not found, using defaults")
             return
 
+        retired_seen = []
         try:
             in_plugin_section = False
             with open(self.config_file, 'r') as f:
@@ -83,6 +71,8 @@ class Config:
                     # Skip if value is empty after stripping comments
                     if not value:
                         continue
+                    if key in config_schema.RETIRED:
+                        retired_seen.append(key)
                     try:
                         setattr(self, key, config_schema.coerce(key, value))
                     except ValueError:
@@ -93,18 +83,25 @@ class Config:
                               f"keeping {self._defaults[key]!r}")
 
             print(f"✓ Configuration loaded from '{self.config_file}'")
+            if retired_seen:
+                # Harmless: nothing reads these. Say so once, so a setting
+                # that looks live on paper isn't trusted to do anything.
+                print(f"  Note: {len(retired_seen)} setting(s) in the config file are no longer "
+                      f"read and can be deleted: {', '.join(sorted(set(retired_seen)))}")
 
         except Exception as e:
             print(f"WARNING: Error loading config file: {e}")
             print("Using default values")
 
-        # Sync ENABLE_TH9800 / ENABLE_CAT_CONTROL aliases (either one enables TH-9800)
-        if getattr(self, 'ENABLE_TH9800', False) and not getattr(self, 'ENABLE_CAT_CONTROL', False):
+        # ENABLE_CAT_CONTROL is the old name of ENABLE_TH9800. Either one in the
+        # file turns the TH-9800 on; code reads only ENABLE_TH9800 (both stay
+        # set so an old config file round-trips).
+        if self.ENABLE_TH9800 and not self.ENABLE_CAT_CONTROL:
             self.ENABLE_CAT_CONTROL = True
-        elif getattr(self, 'ENABLE_CAT_CONTROL', False) and not getattr(self, 'ENABLE_TH9800', False):
+        elif self.ENABLE_CAT_CONTROL and not self.ENABLE_TH9800:
             self.ENABLE_TH9800 = True
 
-from gateway_core import RadioGateway
+from gateway_core import RadioGateway, __version__  # noqa: F401 (one git describe, not two)
 
 _GATEWAY_LOCK = '/tmp/gateway.lock'
 _STARTUP_LOG = '/tmp/gateway_startup.log'
@@ -143,8 +140,6 @@ def _pre_flight(config):
     4. Reset AIOC USB device
     """
     import glob
-
-    script_dir = os.path.dirname(os.path.abspath(__file__))
 
     def _run(cmd, **kw):
         return subprocess.run(cmd, capture_output=True, text=True, timeout=10, **kw)
@@ -187,7 +182,7 @@ def _pre_flight(config):
 
     # 2. Start TH-9800 CAT service
     print(f"[{time.strftime('%H:%M:%S')}] [2/4] Checking TH-9800 CAT control...")
-    if getattr(config, 'ENABLE_TH9800', False) or getattr(config, 'ENABLE_CAT_CONTROL', False):
+    if config.ENABLE_TH9800:
         try:
             result = _run(['systemctl', 'is-active', '--quiet', 'th9800-cat.service'])
             if result.returncode == 0:
@@ -195,7 +190,7 @@ def _pre_flight(config):
             else:
                 _sudo(['systemctl', 'start', 'th9800-cat.service'])
             # Wait for TCP port
-            cat_port = int(getattr(config, 'CAT_PORT', 9800))
+            cat_port = int(config.CAT_PORT)
             for _ in range(20):
                 try:
                     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -257,7 +252,7 @@ def _pre_flight(config):
 def _cleanup_services(config):
     """Post-shutdown cleanup — stop services started by pre-flight."""
     try:
-        if getattr(config, 'ENABLE_TH9800', False) or getattr(config, 'ENABLE_CAT_CONTROL', False):
+        if config.ENABLE_TH9800:
             # --no-block: that unit is ordered Before= ours, so when systemd is
             # stopping us its stop job waits for us to exit. Waiting for it in
             # turn hung every restart until TimeoutStopSec killed the gateway.

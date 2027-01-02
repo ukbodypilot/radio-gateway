@@ -103,8 +103,22 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 /* ── Endpoint / worker cards ── */
 .ep-head { display:flex; justify-content:space-between; align-items:center; gap:var(--s-2); margin-bottom:var(--s-1); }
 .ep-tool { display:flex; align-items:center; gap:var(--s-2); }
-.ep-sep  { border-top:1px solid var(--t-border); margin-top:var(--s-2); padding-top:var(--s-2); }
 .ep-name { font-weight:600; }
+/* Endpoints page: one card per device. The group around them is only a heading,
+   so the gap between cards shows the chassis and each card's start and end. */
+.ep-group { margin-top:var(--s-5); }
+.ep-group > .panel-head { padding-inline:2px; }
+.ep-card  { background:var(--t-panel); border:1px solid var(--t-border-hi); border-radius:var(--r-md);
+            padding:0 var(--s-3) var(--s-3); overflow:hidden; }
+.ep-card + .ep-card { margin-top:var(--s-4); }
+.ep-card > .ep-head { margin:0 calc(-1 * var(--s-3)) var(--s-3); padding:var(--s-2) var(--s-3);
+            background:var(--t-panel-hi); border-bottom:1px solid var(--t-border-hi); }
+.ep-card .ep-name { font-size:var(--f-md); }
+.ep-card .st-row { grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); }
+.ep-card .st-long { grid-column:span 2; white-space:normal; }
+.ep-card .st-long .st-val { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:600px) { .ep-card .st-long { grid-column:1 / -1; } }
+.ep-card.offline { border-color:color-mix(in srgb, var(--t-err) 55%, var(--t-border-hi)); }
 .ep-tags { display:flex; gap:var(--s-1); align-items:center; }
 
 /* ── Loop recorder rows ── */
@@ -135,7 +149,7 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
      60–80 %: green + amber strip from 60–N (no red yet)
      80–100%: green + amber + red strip from 80–N
    Amber and red can ONLY appear once the bar reaches their tick positions. */
-.bar.bar-rx, .bar.bar-tx {
+.bar.bar-rx {
   background-color: var(--t-bg);
   background-image: linear-gradient(to right,
     var(--t-ok)   0px,   var(--t-ok)   60px,
@@ -147,8 +161,7 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
   transition: width 220ms cubic-bezier(.06, .9, .25, 1);
 }
 /* Tone overrides — fixed colour regardless of level (e.g. RAM as accent). */
-.bar.bar-rx.tone-accent, .bar.bar-tx.tone-accent { background: var(--t-text-dim); }
-.bar.bar-rx.tone-warn,   .bar.bar-tx.tone-warn   { background: var(--t-warn); }
+.bar.bar-rx.tone-accent { background: var(--t-text-dim); }
 /* Legacy whole-bar colours — kept for non-sysBar callers. */
 .bar.warn   { background:var(--t-warn); }
 .bar.err    { background:var(--t-err); }
@@ -200,6 +213,7 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 .link-body { display:flex; gap:var(--s-3); align-items:flex-start; }
 .link-ptt  { width:80px; height:50px; font-size:var(--f-sm); border:1px solid var(--t-border);
              border-radius:var(--r-sm); background:var(--t-btn); color:var(--t-text); cursor:pointer; }
+.link-body .ep-tones { display:flex; flex-direction:column; gap:var(--s-1); }
 .link-ptt.on { background:var(--t-err); border-color:var(--t-err); color:#fff; }
 .link-col  { flex:1; display:flex; flex-direction:column; gap:var(--s-1); }
 .link-row  { display:flex; align-items:center; gap:var(--s-2); }
@@ -221,7 +235,6 @@ a.chip:hover { border-color: var(--t-border-hi); background: var(--t-panel-hi); 
 .link-row.link-dir .link-bar { flex:1 1 180px; }
 .link-ctl { display:flex; align-items:center; gap:var(--s-2); flex:0 0 auto; }
 .link-row.mt-1 { margin-top:var(--s-1); }
-.link-meta { font-size:var(--f-xs); color:var(--t-text-dim); margin-bottom:var(--s-2); }
 
 /* ── Control panels (Playback + Transmit) ── */
 .ctrl-btn {

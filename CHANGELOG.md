@@ -4,6 +4,320 @@ All notable changes to Radio Gateway.
 
 ## [Unreleased]
 
+### Fixed
+- **Soundboard could hold a radio keyed through two clips.** A second press while the first clip was still loading
+  queued both, and a Stop at that moment was ignored. Either one now cancels the clip that is loading.
+- Short soundboard clips were never heard: the sound went out before the radio was really transmitting. Every clip now
+  waits `PLAYBACK_PTT_SETTLE_MS` (450 ms) after keying, or not at all if the radio is still keyed from the last one.
+- Silent endings are trimmed off soundboard clips and the station ID, so the radio no longer stays keyed on nothing.
+- A test loop file that can't be played no longer leaves loop mode on, which would have repeated the next clip forever.
+- **SDR: no more dropouts 10-30 minutes after a start or a stall.** The patched rtl_airband worked off a backlog, then
+  kept removing audio until the buffer ran dry: it asked for twice the correction it can apply, and the rest piled up.
+  Needs `tools/rtl_airband/build.sh` and an SDR restart.
+
+### Changed
+- The log names every clip pressed, started, finished, stopped or cancelled.
+- rtl_airband counts why each squelch closed, and can save the raw input around a choppy burst (`tools/rtl_airband/build.sh`).
+
+## [9.1.0] -- 2026-12-28
+
+> **Upgrading:** `git pull`, then restart the gateway. Link endpoints update themselves; old config files still load.
+> - **Transmit buttons are now press-and-hold** on every radio page, not toggles. The old toggle commands still work for scripts.
+> - **Opening the dashboard by a name the gateway doesn't know gives error 421.** IP addresses, localhost, this machine's
+>   name, `*.ts.net`, `DDNS_HOSTNAME` and the tunnel need nothing; add any other name to `WEB_ALLOWED_HOSTS`.
+> - **SDRplay RSPduo on Arch:** run `tools/soapysdrplay3/build.sh` to get the USB bulk-mode driver, then restart
+>   `sdrplay.service` and the gateway.
+> - **claude.ai connector:** `pip install -U "mcp>=1.30,<2" "starlette>=1.3.1" "python-multipart>=0.0.31"`, then
+>   `systemctl --user restart rg-remote-mcp`.
+> - **Fleet tools log in to endpoints with SSH keys.** Without keys, set `RG_ENDPOINT_SSH_PASSWORD` for the MCP server.
+> - **IC-7100 endpoint:** copy `tools/ic7100_link_plugin.py` to its computer by hand, as usual.
+> - Start-up names any retired settings still in your config file; those lines can be deleted.
+
+### Highlights
+
+**Radio and audio**
+- Transmit is hold-to-talk everywhere, and the gateway unkeys by itself 2.5 s after a page stops responding.
+- Tone 400 and Tone 1k buttons on every radio that can transmit.
+- SDR: a watchdog restarts the audio processes if one dies and recovers from an unplugged receiver. The new bulk-mode
+  driver ran a 4-hour test on an RSPduo without losing a sample; the default mode lost some every few hours.
+- KV4P: receive audio at the right pitch, settings that survive a reconnect, a high-pass filter that really filters,
+  tones sent when picked, a typed frequency that stays put, and recovery after a USB replug.
+- AllStar and browser audio: no more gaps at the start of an over, and the end of an over is no longer cut or late.
+- Speech: when Microsoft's Edge voices fail or take longer than 3 s, Kokoro speaks instead, and the page shows what
+  really happened. Temporary speech files no longer pile up in `/tmp`.
+- Mumble: one voice gate per bus, and the end of an over is no longer clipped after a pause.
+- Broadcastify reconnects are handled by one thread, so two recoveries can't collide.
+
+**Dashboard**
+- One card per device on the Endpoints page, a better phone layout, readable errors instead of silent failures, and no
+  polling from a hidden tab.
+- The Processes page also lists child processes, related services and the offload workers.
+- The audio activity glow is a setting: off, amber/red, amber only, or a bar.
+- Aircraft map: new installs leave out CARTO's base maps, which now need an API key.
+
+**Security and privacy**
+- Names and text received by radio are escaped on the web pages; a beacon could run script in the dashboard.
+- Host check against DNS rebinding, security headers, size and time limits, a script hole in the manager pages closed,
+  a stricter claude.ai connector, SSH keys for the fleet tools and an exact sudoers list.
+- The text of speech, CW and chat messages is no longer written to the log.
+
+**Reliability**
+- The gateway stops in about 4 s instead of 10, with no reconnect attempts on the way down.
+- Start-up is a list of steps and the status page is built in parts, so one broken part no longer takes down the rest.
+- Faults that used to be swallowed silently are logged.
+- New tests found and fixed three bugs: APRS stations sending compressed positions between about 40 and 60 degrees north
+  were dropped, some packet bytes were decoded wrong, and daily jobs ran about 6 minutes early.
+
+**Code**
+- 49 settings that did nothing are retired, and about 500 lines of unused code are gone, including an `/exit` route that
+  could stop the service for good.
+- Large files and the four longest functions are split, copies merged into shared helpers, page scripts moved into their
+  own files, and endpoints download less. The test files went from 94 to 142.
+
+### Details
+
+- **Aircraft map without CARTO**: CARTO's base maps now need an API key and stamp that over every tile. `install.sh` removes
+  them from SkyAware (`scripts/skyaware_drop_carto.py`, which also fixes an existing install); OpenStreetMap is the default.
+- **TTS falls back to Kokoro when Edge fails or is slow**: Microsoft drops Edge connections and edge-tts retries
+  quietly, so a send took 4-13 s or failed. Edge now gets `TTS_EDGE_WAIT_SECS` (3 s) to produce its first audio,
+  then Kokoro speaks with its default voice (`TTS_EDGE_FALLBACK`, on). `/tts` answers once the speech is made, with
+  the engine that spoke, how long it took and why it fell back, and the Operate page and `radio_tts` show that
+  instead of "Sent — playing". Every speak logs engine and time. `tts_*` temp files are deleted (every successful
+  speak used to leave one in /tmp).
+- **Faster, quieter shutdown**: radios are unkeyed first as before, then the supervisor's children, plugins
+  (AllStar x2), speaker ID / transcription and the background services stop side by side, each with its own time
+  limit. The TH-9800 audio reader and Broadcastify no longer reconnect while the gateway is stopping.
+- **Mumble VAD gate per bus**, and the release tail is kept after a second pause in speech (it used to close at
+  once, clipping the end of an over). The gateway's own gate no longer starts open.
+- **Faults that were swallowed now log** (once per place per 5 minutes): HPF/LPF/gate errors, TH-9800 AIOC write
+  errors, AllStar sends, the loop recorder's encoder, endpoint status frames, bad saved SDR settings and more.
+- **APRS settings retired**: `PACKET_APRS_COMMENT`, `PACKET_APRS_SYMBOL`, `PACKET_APRS_BEACON_INTERVAL` and
+  `PACKET_DIGIPEAT` did nothing (no beacon or digipeat is sent). Gone from the form; old configs still load.
+- **Code**: the four longest functions are split (bus tick loop, `/mixer`, Broadcastify connect, endpoint `main`);
+  page scripts live in `web_pages/<page>.js`; pages use the common.js helpers (`esc`, `toast`, `fmtBytes` /
+  `fmtRate`, `themeColor`, `MAP_START`) instead of their own copies. Endpoints update themselves once
+  (`link_endpoint.py` changed).
+- **Windows client**: a device that needs resampling and finds soxr missing now says so.
+
+- **Speech, CW and chat text stays out of the log**: detailed logging printed what was sent, and scheduled announcements
+  printed theirs always. The log now has the engine, time and length only.
+- **KV4P high-pass filter works**: it failed on every chunk and passed the audio through unfiltered, unnoticed until
+  swallowed errors were logged.
+- **Log page**: lines that mention CAT are no longer coloured like warnings.
+
+- **Audio activity is a setting** (`WEB_AUDIO_ACTIVITY`, Settings > Web): off, glow (amber/red, the default), glow (amber
+  only) or bar. It replaces the System menu item, applies as soon as you save, and is the same in every browser.
+- **Unknown host names are refused (DNS rebinding)**: a website can point its own name at the gateway's LAN address
+  and then drive the dashboard from a browser on your Wi-Fi, because Origin and Host both carry its name. Requests
+  naming a host the gateway doesn't know now get 421. IP addresses, localhost, names without a dot, `*.ts.net`,
+  this machine's hostname (also as .local / .lan / .home), `DDNS_HOSTNAME` and the tunnel need no setting; `WEB_ALLOWED_HOSTS` adds more,
+  `*` turns it off. Docker/Podman bridges on this machine no longer count as the home network for `WEB_LAN_NO_LOGIN`.
+- **Security headers, limits and timeouts**: the gateway's own pages carry nosniff, `X-Frame-Options: SAMEORIGIN` and
+  a loose CSP (`WEB_CSP` to change or switch off; proxied apps keep their own). POST bodies are capped at 1 MB
+  (uploads and proxies higher) and a bad `Content-Length` is refused. A client that goes quiet is dropped after 60 s,
+  and with HTTPS on the TLS handshake runs on the request's own thread, so one stalled client no longer blocks new
+  connections. `/manager/view` and `/manager/edit` answer only for the three manager documents (reflected XSS).
+- **Remote MCP connector**: wrong passphrases are throttled per IP, so a stranger can't lock you out; a full client
+  table refuses new clients instead of evicting yours; `close-registration` / `open-registration` commands; the
+  login page lists the writes instead of saying "read-only"; a loopback caller counts as local only with a local
+  Host. `manager_run` is no longer served remotely. `MANAGER_ALLOWED_TOOLS` (optional) runs the Fleet Manager's
+  `claude -p` with an allowed-tools list instead of skipped permissions.
+- **Fleet MCP tools use SSH keys**: `endpoint_ssh` / `endpoint_reboot` log in with keys (host keys remembered on first
+  contact) instead of `sshpass -p user`, and refuse tunnel endpoints, whose address is the gateway itself.
+  `config_read` hides `WEB_EXTRA_USERS` hashes. `install.sh` grants `sudo tee` only on the three SDR config files.
+- **Tone 400 and Tone 1k on every radio that can transmit**: the TH-9800, KV4P, D75, IC-7100 and AllStar pages, and
+  every transmitting endpoint on the Endpoints page. Five seconds, press again to stop. One player for all of them
+  (`tone_player.py`): it refuses a radio that is already transmitting or TX-muted, says why a radio didn't key, and always
+  releases it. The KV4P page's old Stop button started a 440 Hz tone; it is gone.
+- **KV4P page**: a typed frequency stays until you press Set or Enter (the page put the old one back after 5 s, and Enter
+  did nothing), and setting RX no longer moves a separate TX frequency.
+- **SDR watchdog**: nothing restarted rtl_airband or a tuner's parec if one died while running. Now a dead parec is
+  restarted on its own, missing rtl_airband processes get a full SDR restart, with waits of 10 s to 5 min and at most
+  5 tries, each logged and shown in the SDR status. Deliberate restarts (daily, retune, the SDR page) hold
+  `_restart_lock` and the watchdog stays out of their way, as it does while the gateway shuts down.
+- **SDR receiver unplugged and replugged**: rtl_airband doesn't exit when that happens, it only goes silent, so the SDRs
+  stayed dead until a restart. The watchdog now watches the receiver on USB, stops rtl_airband while it is
+  unplugged and restarts it when it is back.
+- **KV4P replugged but deaf**: a board that didn't answer after a replug was taken for one with old 1.x firmware and
+  shown as connected, with no audio. That connect now counts as failed, and the board is reset and tried again.
+- **Processes page shows more**: besides ProcessSupervisor's own processes, the gateway's other child processes, the
+  related systemd services and the offload workers, each with state, uptime and who looks after it. View only.
+- **Broadcastify recovery rebuilt around one owner thread**: every detector used to start its own reconnect worker,
+  held apart by four locks, an epoch and a watchdog. Now detectors only report and one thread reconnects, so two
+  recoveries can't overlap. Waiting for the mount after a drop or a 403, confirming bytes move, and the encoder
+  write deadline are unchanged. The stream status now shows the recovery state.
+- **Logging off the realtime tick**: the log file is written by its own thread.
+- **One way to do common audio things**: one meter fall-off helper; source boosts above 100% now round off like sink
+  gain instead of clipping hard; Kokoro/Edge/gTTS are driven from one place for both speech and the announcer.
+- **Names**: `ptt.py` is `relays.py`; code reads only `ENABLE_TH9800` (`ENABLE_CAT_CONTROL` still works in the file);
+  the TH-9800's routing ids are named once in `audio_registry`.
+- **Gateway services**: link endpoint state, TTS and mute switches are objects of their own (`gw.link`, `gw.tts`,
+  `gw.mutes`); the old attribute names still work.
+
+- **Dead code removed** (about 500 lines): functions, methods and attributes nothing in the repo calls or reads,
+  found by checking every name against code, pages, scripts, route tables and string dispatch. Among them
+  `BusManager.update_radio_reference` (buses read the live endpoint list now), seven unused `GDriveClient`
+  wrappers, repeater-database lookups, three link-server helpers, write-only state in the SDR plugin and on the
+  gateway, two JS helpers and unused CSS rules. `POST /exit` is gone too: nothing called it, and it stopped the
+  service for good (systemd does not restart a clean exit).
+- **No stutter at the start of an over in the browser**: the PCM player filled its 200 ms cushion only once, after
+  pressing play. After any pause it played with none, so each slightly late chunk was a gap. It now fills it again.
+- **AllStar receive has a cushion** of one 50 ms chunk per over: 20 ms frames into 50 ms ticks could leave a hole.
+  The last scrap of an over (up to 50 ms) is played with it; it used to come out as a blip in front of the next one.
+- **The PCM button's tooltip counts gaps** heard in the browser, to tell a late network from bad audio.
+- **KV4P settings survive a quick reconnect**: a KV4P reports its config defaults until the gateway has sent the saved
+  settings back. If it dropped and reconnected within that time, as after an update, the defaults were saved and the
+  tones and boost were lost. Its reports are now saved only once the restore is done.
+- **Packet and automation tests, and three fixes they found**:
+  - Compressed APRS positions between about 40.5 and 60.3 degrees north were dropped. The parser took a digit in
+    the second byte to mean "not compressed", but base 91 latitude bytes include digits. Overlay symbol tables
+    (A-Z, a-j) now work as well.
+  - KISS un-escaping kept the TFEND/TFESC byte instead of turning it back into 0xC0/0xDB. Framing is now
+    `packet.kiss.KissDecoder`, tested with the stream split at every byte.
+  - Daily automation tasks with `jitter=` drew a new random offset on every 30-second check, so they ran about 6
+    minutes early on average for a 10-minute jitter. The offset is now drawn once a day.
+  - New tests: `tests/test_kiss_parser.py` (KISS, AX.25 path, uncompressed/compressed/object/Mic-E positions,
+    weather) and `tests/test_automation_scheduler.py` (schedule and option parsing, interval, daily, max_runs,
+    start_now, overnight window). Expected values come from the specs, not from the code's own output.
+- **Config page off the menu**: System → Config is gone from the menu, since settings are changed in
+  `gateway_config.txt`. The page still works at `/config`.
+- **Ids in data-* attributes**: the routing, recorder, recordings and denoise pages no longer splice bus ids or file
+  names into `onclick="fn('...')"` strings. Each control carries its id in an escaped `data-*` attribute and its
+  handler reads `this.dataset`, so a name with a quote in it can't break the button. The events and handlers are the
+  same as before. `tests/test_page_escaping.py` fails if one comes back.
+- **AllStar panel in web_pages**: the `/usrp` and `/usrp2` control panel moved from a 380-line Python string in
+  `plugins/usrp.py` to `web_pages/usrp.html`. It renders byte-for-byte the same, and editing it no longer means
+  doubling every backslash (the cause of the 2026-08-03 dead-panel bug). The node number and label are now
+  HTML-escaped when filled in.
+- **Page scripts in files**: the shell, routing, SDR and IC-7100 pages' scripts (4,100 lines between them) moved out
+  of the HTML into `web_pages/shell.js`, `routing.js`, `sdr.js` and `ic7100.js`, unchanged. Editors and linters now
+  see them as JavaScript, and the browser revalidates them like the other page files. A page whose `/pages/` script is
+  missing fails `tests/test_page_script_deps.py`; the boot test fetches each one.
+- **Gateway link split**: the gateway's half of `gateway_link.py` (`GatewayLinkServer`, key enrollment,
+  `PttTimeOutTimer`, `PttHolds`, about 900 lines) is now `link_server.py`. `gateway_link.py`, the file every endpoint
+  downloads, keeps only what endpoints use, so endpoint updates are smaller. The update bundle's file list is
+  unchanged, and `tests/test_endpoint_bundle.py` fails if it grows or if `gateway_link.py` stops importing on its own.
+- **Web backend**: every JSON reply that was written out by hand (61 of them) goes through `web/reply.send_json()`; a
+  client that hangs up mid-reply no longer raises. `tests/test_route_table.py` resolves every route in the dispatch
+  tables, so a typo or a moved handler fails a test instead of a page. `web_routes_get.py` lost the proxies
+  (`web_routes_proxy.py`), the self-update downloads (`web_routes_updates.py`) and the manager pages
+  (`web_routes_manager.py`); `web_server.py` lost the config form (`web/config_form.py`) and the routing page's status
+  (`web/routing_status.py`).
+- **Audio trace**: each row is a `TraceRow` built by field name from one list (`audio_trace.TRACE_FIELDS`), which the
+  dump's columns follow, so the writer and the reader can no longer drift apart. The 755-line dump is eleven section
+  functions; its output is unchanged.
+- **The second AllStar node is a config section.** The AllStar plugin reads its node from `USRP_*` or, for the second
+  node, `USRP2_*`, and names its routes and state files after its id. `plugins/usrp2.py` is now three declarations
+  instead of a subclass that copied every config value into a stand-in object to rename eight of them.
+- **One resampler for chunked audio**: `gateway_link.StreamResampler` (numpy only, resample_poly's filter by default,
+  state carried across chunks). The transcriber's 48 to 16 kHz and the AllStar link's 8 to 48 and 48 to 8 kHz use it;
+  AllStar loses about 7 ms of latency (it used to hold back filter context instead). The D75's RX upsampling was linear
+  interpolation, which left images of the radio's audio above 4 kHz; it now filters them out. The D75's TX filter is
+  unchanged.
+- **D75 and IC-7100 endpoints share their gain and settings-file code** (`gateway_link.clamp_gain_db`, `db_to_linear`,
+  `save_settings_json`, `load_settings_json`). Each plugin keeps its own copy for an endpoint whose `gateway_link.py` is
+  older (the MX gets the IC-7100 plugin by hand).
+- **One lookup for every source and radio by routing id** (`audio_registry.py`), used by the bus manager, the routing
+  page's gain and mute controls and the mixer. The routing page can now reach EchoLink's gain and mute, and the mixer
+  resolves any routing id. The `gw.kv4p_plugin` stand-in for the old in-core KV4P is gone: the `y` key, the mixer's
+  KV4P mute and the trace use the first KV4P endpoint directly, and the routing levels no longer send the unused
+  `kv4p` / `kv4p_tx` entries.
+- **BusManager**: `routing_config.json` is parsed once per change instead of on every read (six places opened it
+  themselves); one `source_registry()` lists every audio source with its listen-bus priority, replacing two separate
+  lists (an EchoLink source could be on the primary listen bus but not on any other bus); each passive sink is a
+  method found by sink id, on the tick and on its drain thread, in place of two long if/elif chains.
+- **`/status` is built from one part per subsystem** (`core/status.py`: general, levels, AllStar, processing, CAT,
+  handhelds, links, playback, streaming, services, start-up). The output is the same, plus `startup_failed` (start-up
+  steps that raised, which also show as a toast). A part that raises now costs only its own keys and is named in
+  `status_errors`; before, one exception made the whole `/status` fail.
+- **The boot and plugin tests are safe on the gateway box**: `tests/_offbox.py` stubs hidapi, PyAudio, pyserial, the
+  KV4P driver and Bluetooth even where the real ones are installed, refuses external programs and `/dev`, uses a
+  scratch HOME and rebinds fixed ports, so neither test can reach a radio, a settings file or a live port.
+- **Start-up is a list of named steps.** `gateway_setup.SETUP_STEPS` lists the 25 setup phases in order with the reason
+  for each constraint, and `run()` builds its subsystems from `SUBSYSTEM_STEPS`. Each step is timed and isolated: one
+  that raises is reported and the rest still run (before, one exception in a phase stopped every later phase and the
+  gateway exited). Slow steps (over 2 s) are printed. `tests/test_startup_steps.py` checks the order.
+- **Every gateway attribute is declared in one place** (`RadioGateway.__init__` and `_declare_setup_attrs`), so code
+  that holds the gateway reads `gw.name` directly: about 300 `getattr(gw, 'name', None)` and `hasattr` checks are gone.
+  `getattr` stays only where the gateway itself may be absent (a transcriber or plugin built without one).
+  `tests/test_gateway_attrs.py` fails if an attribute is set somewhere without being declared, and `tests/_gw.py`
+  builds test gateways from the declarations. The text `!status` now lists the announcement input (it looked for an
+  attribute that never existed).
+- **Endpoint heartbeat after a reconnect**: the heartbeat thread now holds its own connection's stop flag. It looked the
+  flag up by name, so one still busy in a slow send when the link reconnected picked up the new connection's flag and
+  kept running beside the new heartbeat.
+- **Tests**: a boot smoke test starts the whole gateway with every radio off and checks that it serves its pages and
+  stops; every plugin, in the gateway and on the endpoints, is loaded and its `setup()` run, also beside an older
+  `gateway_link.py`. The two start-up faults of 2026-12-27 fail it.
+- **Lint**: Python 3.11 syntax for the whole repo (the endpoints are on Debian 12), unused variables and the bugbear
+  checks are errors; except/pass and very long functions are held at today's count by `tests/test_lint_ratchet.py`.
+- **SDRplay driver in USB bulk mode** (`tools/soapysdrplay3/`, Arch): the installer now builds SoapySDRPlay3 with its bulk
+  option and three small patches. In the default mode an RSPduo lost samples and the audio got choppy every few hours; a
+  4-hour bulk run lost none. An installed stock driver is replaced; the AUR package is the fallback.
+- **Endpoints page: one card per device**, with a raised title bar and a gap between cards; an offline endpoint's card
+  has a red edge. Displays and workers look the same.
+- **KV4P tones are sent when you pick them**, like power and bandwidth. They needed a separate "Set CTCSS pair" press,
+  and the menu went back to None if that came more than 5 seconds later.
+- **Security: APRS, Winlink and endpoint names are escaped on the web pages.** The packet page put APRS calls,
+  paths and comments, Winlink subjects and gateway directory fields into the page raw, so a beacon with HTML in its
+  comment ran script in the logged-in dashboard. Endpoint names were raw in the shell's meter strip and inside the
+  endpoint cards' button handlers. One `esc()` in `common.js` replaces the page copies.
+- **Failures show up**: `postJson`/`getJson` turn a non-JSON reply (a login page, a proxy error) into a readable error,
+  a JSON error reply keeps its message, and a failed request nobody handled shows a toast. One `toast()` for every
+  page.
+- **Polling pauses while the tab is hidden** (the shell polled about 6 times a second from a phone in a pocket) and
+  catches up when it is shown again.
+- **Phone layout**: the shell is one screen tall with only the page scrolling (it had two nested scroll areas and the
+  iOS 100vh gap); wide tables scroll sideways inside their card.
+- **SDR channel Remove, SDR Apply and Transcriber Restart ask first.** Remove names the channel and is refused if the
+  gateway's list no longer matches the page.
+- **Pages load faster**: ETag revalidation and gzip for `/pages/*` and the page routes; `rig.css` is linked directly
+  instead of through an `@import`; the routing page no longer loads 284 KB of dagre it never used; Leaflet loads with
+  an integrity check; the Operate page's helpers moved from `common.js` to `operate.js`.
+- **`/controls` redirects to the dashboard's Operate page** (it was an unlinked second copy of Operate and Endpoints).
+  Processes is in the System menu.
+- **Accessibility**: muted text is AA contrast (`--t-text-mute` 5.0:1); packet tabs, Winlink rows, report headers and
+  clear buttons work from the keyboard; inputs without a label get their placeholder as an accessible name.
+- The aircraft page shows its "ADS-B unavailable" panel when dump1090 is down (an iframe never reported the error).
+
+- **Fixed a rare tick error** when a link endpoint connected or dropped mid-tick ("dictionary changed size during
+  iteration"); every loop over the endpoints now walks a copy.
+- **Gains and endpoint settings survive a crash mid-save**: `source_gains.json` and the D75 and IC-7100 endpoint
+  settings (gains, TX interlocks) are written to a temp file and renamed.
+- **IC-7100 gain soft-clips** above 0 dB like the other endpoints (it hard-clipped, flat-topping HF transmit audio).
+  Copy `tools/ic7100_link_plugin.py` to the MX by hand as usual.
+- **D75 transmit audio is low-pass filtered** before it drops to 8 kHz for Bluetooth; anything above 4 kHz used to
+  alias into the band.
+- Transcription-feed and Broadcastify-combine errors are logged every 5 minutes instead of once per run.
+- The station ID for periodic announcements is decoded in the background, never on the audio tick, and only once.
+- The fart button downloads its samples in the background instead of inside the web request.
+- Plugins load once, as `plugins.<name>`; the loader no longer puts `plugins/` first on `sys.path`. A plugin module
+  can name its class with `PLUGIN_CLASS`. The endpoint plugin base is now `gateway_link.EndpointPlugin`
+  (`RadioPlugin` still works), so it no longer shares a name with the in-gateway plugin Protocol.
+- Removed: `gateway_utils.py`, `tools/fix_config.sh`, unused compatibility shims, and the plugin `on_bus_attach` /
+  `on_ptt_change` hooks that the gateway never called.
+
+- **Transmit is hold-to-talk on every radio page.** The D75, KV4P and endpoint PTT buttons were toggles (D75 and the
+  endpoint cards guessed the current state), and the TH-9800 latched on one click, so a stray tap on a phone kept a
+  radio keyed until the time-out. Now the radio is keyed only while the button is held (pointer, Space or Enter); the
+  page re-sends the key every second and the gateway unkeys by itself 2.5 s after the keepalives stop (tab hidden,
+  phone locked, network gone). One `holdToTalk()` in `common.js`; new `ptt_hold` on `/linkcmd`, `/d75cmd`, `/kv4pcmd`
+  and `MIC_PTT_HOLD` on `/catcmd`. The old toggle commands still work for scripts and MCP tools. IC-7100 unchanged.
+  Only a press keys: a keepalive or press that arrives after the release, or a keepalive after a network stall, is
+  refused (it used to key the radio for another 2.5 s), and a key-on the time-out withholds is reported as not keyed.
+- **Bus auto-PTT uses `PTT_TIMEOUT_SECONDS`** for its forced unkey (it was a separate hard-coded 180 s; with the
+  time-out off it stays at 180 s).
+
+- **45 settings that did nothing are retired**: VOX, APRS-IS, the old ALSA SDR knobs (mix ratio, buffer multiplier,
+  watchdog), the PTT/TTS/announcement delays, the stream health and format keys, the D75 gate and filter values (the
+  endpoint does its own processing), `HEADLESS_MODE`, `START_CLAUDE_CODE` and others. They are off the web form; a
+  config file that still sets one loads as before, with one startup line naming the keys that can be deleted.
+- **`SDR2_DUCK` now applies to tuner 2** (both tuners used `SDR_DUCK`), and **`PACKET_DIREWOLF_PATH` is used** to start
+  direwolf (it was always `/usr/bin/direwolf`).
+- **Code reads `cfg.KEY` everywhere** (381 `getattr(config, 'KEY', fallback)` reads converted). 63 of those fallbacks
+  disagreed with the schema, so tests with stub configs ran on other defaults; `tests/_cfg.stub_config()` now builds
+  stubs from the schema. `test_config_schema` fails on a new `getattr` fallback or a key nothing reads.
+
 - **Security: update the claude.ai connector's packages** (`mcp` 1.30, `starlette`, `python-multipart`). Older ones let
   anyone who could reach the public login page use up memory or CPU. Existing installs: `pip install -U "mcp>=1.30,<2"
   "starlette>=1.3.1" "python-multipart>=0.0.31"`, then `systemctl --user restart rg-remote-mcp`.
@@ -25,11 +339,11 @@ All notable changes to Radio Gateway.
 - **KV4P receive audio plays at the right pitch.** It was 5% low, and the endpoint sent 21 chunks a second to a gateway
   that plays 20. The plugin now sends exactly 20, with silence in place of audio the radio never sent. Needs a gateway
   restart.
-- **SDR: no more dropouts 10-30 minutes after a start or a stall.** The patched rtl_airband worked off a backlog, then
-  kept removing audio until the buffer ran dry: it asked for twice the correction it can apply, and the rest piled up.
-  Needs `tools/rtl_airband/build.sh` and an SDR restart.
 - **Receive audio gaps are logged with the time**: `[Link] <name>: receive audio gap` in the gateway log for every link
   radio, and in the KV4P endpoint log each pause in the radio's audio (late or lost) and each stall of the audio loop.
+- **KV4P settings are saved only when they change, away from the audio.** Every status (about 3 a second) rewrote
+  `endpoints_state.json` on the thread that takes in the radio's audio, so a busy disk could hold the audio up. Needs a
+  gateway restart.
 
 ## [9.0.0] -- 2026-12-21
 

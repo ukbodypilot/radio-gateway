@@ -15,6 +15,7 @@ import tempfile
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _pages import page_text  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from transcription_log import TranscriptionLog   # noqa: E402
@@ -75,7 +76,7 @@ check("a hostile value is a parameter, never SQL",
       tl.get_recent(100, 0, P("x' OR 1=1 --|y")) == [])
 
 print("\n4. the page uses the filter on every fetch")
-html = open(os.path.join(ROOT, 'web_pages', 'txlog.html')).read()
+html = page_text('txlog.html')
 fetches = re.findall(r"fetch\('(/transcri[^']*)'", html)
 for f in fetches:
     # channels lists them; query is the "Ask" box, whose question names the

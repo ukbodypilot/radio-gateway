@@ -13,12 +13,12 @@ changed setting rebuilds the filter, and which channel feeds which tuner.
 
 import os
 import sys
-import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _cfg import stub_config  # noqa: E402
 import numpy as np  # noqa: E402
 
 from plugins.sdr import SDRPlugin, _VoiceFilter  # noqa: E402
@@ -82,7 +82,7 @@ check("dual tuner 2", p._voice_filter_spec(2) == (200.0, 3000.0))
 
 print("Tuner capture applies it:")
 from plugins.sdr import _TunerCapture  # noqa: E402
-cfg = types.SimpleNamespace(AUDIO_RATE=RATE, AUDIO_CHUNK_SIZE=CHUNK)
+cfg = stub_config(AUDIO_RATE=RATE, AUDIO_CHUNK_SIZE=CHUNK)
 tc = _TunerCapture('SDR1', cfg, 'sdr_capture', None, filter_spec=lambda: (100.0, 2500.0))
 tc._reader_running = True
 t = np.arange(CHUNK * 10) / RATE

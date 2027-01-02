@@ -37,6 +37,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _send(handler, status, headers, body):
+    handler._proxied = True      # the app's own headers, not the gateway's CSP
     handler.send_response(status)
     for k, v in headers:
         if k.lower() not in _DROP_RESPONSE:

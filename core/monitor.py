@@ -22,6 +22,8 @@ except ImportError:   # file used on its own (worker copy, self-test run)
 import threading
 import time
 
+from audio_util import decay_level
+
 
 class _MonitorMixin:
     def _charger_should_be_on(self):
@@ -62,16 +64,15 @@ class _MonitorMixin:
                     # immediately so this block is not re-entered on the next tick.
                     self.ptt_active = False
                     self._pending_ptt_state = False
-                    self._ptt_change_time = time.monotonic()
 
             # Manual PTT safety timeout. Manual mode deliberately bypasses
             # the auto-release above, but on a remotely-operated station a
             # dropped session mid-manual-TX means a stuck transmitter. The
             # bus auto-PTT path has a 180s failsafe; this is the manual
             # equivalent. MANUAL_PTT_MAX_SECS=0 disables it.
-            _manual_max = float(getattr(self.config, 'MANUAL_PTT_MAX_SECS', 300))
+            _manual_max = float(self.config.MANUAL_PTT_MAX_SECS)
             if self.ptt_active and self.manual_ptt_mode and _manual_max > 0:
-                if not getattr(self, '_manual_ptt_keyed_at', 0):
+                if not self._manual_ptt_keyed_at:
                     self._manual_ptt_keyed_at = current_time
                 elif current_time - self._manual_ptt_keyed_at > _manual_max:
                     print(f"\n[PTT] Manual PTT safety timeout after {_manual_max:.0f}s — forcing unkey")
@@ -80,7 +81,6 @@ class _MonitorMixin:
                     self.manual_ptt_mode = False
                     self.ptt_active = False
                     self._pending_ptt_state = False
-                    self._ptt_change_time = time.monotonic()
                     self._manual_ptt_keyed_at = 0
             else:
                 self._manual_ptt_keyed_at = 0
@@ -92,14 +92,14 @@ class _MonitorMixin:
                 # Decay RX level if no audio received recently
                 time_since_rx_audio = current_time - self.last_rx_audio_time
                 if time_since_rx_audio > 1.0:  # 1 second timeout
-                    self.rx_audio_level = int(self.rx_audio_level * 0.5)  # Fast decay
+                    self.rx_audio_level = decay_level(self.rx_audio_level, 0.5)  # Fast decay
                     if self.rx_audio_level < 5:
                         self.rx_audio_level = 0
 
                 # Decay TX level (Radio → Mumble) — AIOC noise floor can
                 # keep the bar stuck at a low level via 0.7/0.3 smoothing
                 if self.tx_audio_level > 0:
-                    self.tx_audio_level = int(self.tx_audio_level * 0.5)
+                    self.tx_audio_level = decay_level(self.tx_audio_level, 0.5)
                     if self.tx_audio_level < 3:
                         self.tx_audio_level = 0
                 
@@ -108,8 +108,8 @@ class _MonitorMixin:
                     self.th9800_plugin.check_watchdog()
             
             # Broadcastify stream health check (every 30s)
-            so = getattr(self, 'stream_output', None)
-            if (so and getattr(self.config, 'ENABLE_STREAM_OUTPUT', False) and
+            so = self.stream_output
+            if (so and self.config.ENABLE_STREAM_OUTPUT and
                     current_time - self._last_stream_health_check > 30):
                 self._last_stream_health_check = current_time
                 # `connected` alone is the handshake, not the stream: during
@@ -148,7 +148,7 @@ class _MonitorMixin:
                     # Initial connection failed at startup (e.g. DNS was down) — keep retrying
                     print("  [Broadcastify] Retrying initial connection...")
                     so._reconnecting = True
-                    def _retry_initial():
+                    def _retry_initial(so=so):
                         try:
                             so._connect()
                             if so.connected:
@@ -186,8 +186,6 @@ class _MonitorMixin:
                 self.sdr_plugin.check_watchdog()
 
             # Mumble Server health checks (every ~10 seconds)
-            if not hasattr(self, '_ms_health_tick'):
-                self._ms_health_tick = 0
             self._ms_health_tick += 1
             if self._ms_health_tick >= 100:  # ~10s at 0.1s sleep
                 self._ms_health_tick = 0
@@ -198,31 +196,31 @@ class _MonitorMixin:
 
             # Mumble client connection state change detection (debounced)
             mumble_alive = bool(self.mumble and self.mumble.is_alive()) if self.mumble else False
-            if not hasattr(self, '_mumble_client_was_connected'):
+            if self._mumble_client_was_connected is None:
                 self._mumble_client_was_connected = mumble_alive
                 self._mumble_state_since = time.monotonic()
             now_mono = time.monotonic()
             if mumble_alive != self._mumble_client_was_connected:
                 # State changed — wait 3s before confirming (avoids flicker)
-                if not hasattr(self, '_mumble_pending_state'):
+                if self._mumble_pending_state is None:
                     self._mumble_pending_state = mumble_alive
                     self._mumble_state_since = now_mono
                 elif self._mumble_pending_state != mumble_alive:
                     # Flickered back — cancel pending change
-                    del self._mumble_pending_state
+                    self._mumble_pending_state = None
                 elif now_mono - self._mumble_state_since >= 3.0:
                     # Stable for 3s — confirm the change
                     self._mumble_client_was_connected = mumble_alive
-                    del self._mumble_pending_state
-                    srv = getattr(self.config, 'MUMBLE_SERVER', '?')
-                    port = getattr(self.config, 'MUMBLE_PORT', 64738)
+                    self._mumble_pending_state = None
+                    srv = self.config.MUMBLE_SERVER
+                    port = self.config.MUMBLE_PORT
                     if mumble_alive:
                         print(f"\n[Mumble] Connected to {srv}:{port}")
                     else:
                         print(f"\n[Mumble] Disconnected from {srv}:{port}")
-            elif hasattr(self, '_mumble_pending_state'):
+            elif self._mumble_pending_state is not None:
                 # State went back to previous — cancel pending
-                del self._mumble_pending_state
+                self._mumble_pending_state = None
 
             time.sleep(0.1)
           except BaseException as _status_err:

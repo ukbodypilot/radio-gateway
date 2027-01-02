@@ -67,7 +67,7 @@ def main():
 
     def keyed(k):
         try:
-            1 / 0
+            raise ZeroDivisionError('test')
         except Exception:
             log_exc(key=k)
     out = captured(keyed, 'a') + captured(keyed, 'b') + captured(keyed, 'a')

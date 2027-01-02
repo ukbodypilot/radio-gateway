@@ -10,6 +10,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
+    decay_level,
     pcm_rms, pcm_level, apply_gain,
 )
 
@@ -23,7 +24,7 @@ class FilePlaybackSource(AudioSource):
         self.gateway = gateway
         self.priority = 0  # HIGHEST priority - announcements interrupt radio
         self.ptt_control = True  # File playback triggers PTT
-        self.volume = getattr(config, 'PLAYBACK_VOLUME', 4.0)
+        self.volume = config.PLAYBACK_VOLUME
         
         self.audio_level = 0      # Output level for routing display
 
@@ -32,16 +33,17 @@ class FilePlaybackSource(AudioSource):
         self.file_data = None
         self.file_position = 0
         self.playlist = []  # Queue of files to play
-        self._play_seq = 0  # Sequence counter — each button press gets a unique ID
+        self._stop_gen = 0  # Goes up on every stop; a clip decoded under an older number is dropped
         import threading as _th
-        self._play_lock = _th.Lock()  # Serializes stop+decode+queue
+        self._play_lock = _th.Lock()  # Serializes background decodes
+        self._last_keyed = 0.0  # monotonic time get_audio() last asked for PTT
+        self._state_lock = _th.Lock()  # Guards playlist/current file/_stop_gen; never held for I/O
         self._loop_active = False  # Test loop / BGM mode
-        self._loop_label = None    # 'test' or 'bgm<N>' — which bed is looping
         
         # Periodic announcement - auto-detect station_id file
         self.last_announcement_time = 0
-        self.announcement_interval = config.PLAYBACK_ANNOUNCEMENT_INTERVAL if hasattr(config, 'PLAYBACK_ANNOUNCEMENT_INTERVAL') else 0
-        self.announcement_directory = config.PLAYBACK_DIRECTORY if hasattr(config, 'PLAYBACK_DIRECTORY') else './audio/'
+        self.announcement_interval = config.PLAYBACK_ANNOUNCEMENT_INTERVAL
+        self.announcement_directory = config.PLAYBACK_DIRECTORY
         
         # Playback slots. Slot '0' is always the station ID; '1'..PLAYBACK_SLOTS
         # are the soundboard. Keys are STRINGS throughout because slot 0 is
@@ -51,7 +53,7 @@ class FilePlaybackSource(AudioSource):
         # Only 1-9 can ever be reached from the physical keyboard — a keypress
         # is one character, so there is no way to type slot 12. Higher slots are
         # addressable from the web UI, `!play 12` in Mumble, and MCP.
-        self.slot_count = max(1, min(99, int(getattr(config, 'PLAYBACK_SLOTS', 20))))
+        self.slot_count = max(1, min(99, int(config.PLAYBACK_SLOTS)))
         self.file_status = {
             k: {'exists': False, 'playing': False, 'path': None}
             for k in self.slot_keys(include_station_id=True)
@@ -108,12 +110,10 @@ class FilePlaybackSource(AudioSource):
         
         # Step 1: Look for station_id (key 0)
         # Priority: station_id.mp3 > station_id.wav > station_id.*
-        station_id_found = False
         for ext in ['.mp3', '.wav', '.ogg', '.flac', '.m4a']:
             path = os.path.join(self.announcement_directory, f'station_id{ext}')
             if os.path.exists(path):
                 file_map['0'] = (path, os.path.basename(path))
-                station_id_found = True
                 break
         
         # Step 2: Look for numbered files (1_ through 9_)
@@ -158,16 +158,13 @@ class FilePlaybackSource(AudioSource):
                 self.file_status[key]['path'] = filepath
                 self.file_status[key]['filename'] = filename
 
-        # Step 5: Print file mapping (will be displayed before status bar)
-        self.file_mapping_display = self._generate_file_mapping_display(file_map, station_id_found)
-
         # Step 6: Kick off soundboard prefetch in the background. Must NOT
         # block startup — the original synchronous call wedged the entire
         # gateway init pipeline for 18+ minutes on a stuck mixkit.co socket
         # (no timeout on urlretrieve), so broadcastify and everything after
         # setup_playback never came up. Background thread + per-request
         # timeout keeps soundboard slot population best-effort.
-        if getattr(self.config, 'ENABLE_SOUNDBOARD', True):
+        if self.config.ENABLE_SOUNDBOARD:
             import threading
             threading.Thread(target=self._fill_soundboard_slots, args=(file_map,),
                              daemon=True, name="Soundboard-prefetch").start()
@@ -408,7 +405,7 @@ class FilePlaybackSource(AudioSource):
         cached, so saving the config page (which calls config.load_config())
         takes effect on the very next refresh with no gateway restart.
         """
-        raw = str(getattr(self.config, 'SOUNDBOARD_CATEGORIES', '') or '').strip()
+        raw = str(self.config.SOUNDBOARD_CATEGORIES or '').strip()
         available = self.soundboard_categories()
         full = list(self.SOUNDBOARD_POOL)
         if not raw:
@@ -523,7 +520,7 @@ class FilePlaybackSource(AudioSource):
             print(f"  [Soundboard] {note}")
         random.shuffle(pool)
 
-        max_secs = float(getattr(self.config, 'SOUNDBOARD_MAX_SECONDS', 15) or 0)
+        max_secs = float(self.config.SOUNDBOARD_MAX_SECONDS or 0)
         meta = self._load_soundboard_meta()
         meta_dirty = False
         byte_ceiling = max_secs * self._MAX_MP3_BYTES_PER_SEC if max_secs > 0 else 0
@@ -619,51 +616,19 @@ class FilePlaybackSource(AudioSource):
             print(f"  [Soundboard] {len(slots)} slot(s) left unfilled — widen "
                   f"SOUNDBOARD_CATEGORIES or raise SOUNDBOARD_MAX_SECONDS")
     
-    def _generate_file_mapping_display(self, file_map, station_id_found):
-        """Generate the file mapping display string"""
-        lines = []
-        lines.append("=" * 60)
-        lines.append("FILE PLAYBACK MAPPING")
-        lines.append("=" * 60)
-        
-        if not file_map:
-            lines.append("No audio files found in: " + self.announcement_directory)
-            lines.append("Supported formats: .mp3, .wav, .ogg, .flac, .m4a")
-            lines.append("")
-            lines.append("Naming conventions:")
-            lines.append("  station_id.mp3 or station_id.wav  → Key [0]")
-            lines.append("  1_filename.mp3                    → Key [1]")
-            lines.append("  2_filename.wav                    → Key [2]")
-            lines.append("  Or place any audio files and they'll auto-assign to keys 1-9")
-            lines.append("=" * 60)
-            return "\n".join(lines)
-        
-        # Show all keys 1-9 then 0 (matching status bar order)
-        # Format: "Key [N]: filename.mp3" or "Key [N]: <none>"
-        
-        # Numbered slots - Announcements
-        for key in self.slot_keys():
-            if key in file_map:
-                lines.append(f"Key [{key}]: {file_map[key][1]}")
-            else:
-                lines.append(f"Key [{key}]: <none>")
-        
-        # Key 0 - Station ID (at end, matching status bar)
-        if '0' in file_map:
-            lines.append(f"Key [0]: {file_map['0'][1]}")
-        else:
-            lines.append(f"Key [0]: <none>")
-        
-        lines.append("=" * 60)
-        
-        return "\n".join(lines)
-    
-    def queue_file(self, filepath, target_rms_db=None):
+    def queue_file(self, filepath, target_rms_db=None, gen=None, trim_tail=False):
         """Pre-decode an audio file and add it to the playback queue.
         Decoding happens here (caller's thread) so the audio transmit loop
         never blocks on file I/O. `target_rms_db` forwards to _decode_file
-        for loudness-normalising synthesised TTS — see its docstring."""
+        for loudness-normalising synthesised TTS — see its docstring.
+
+        A stop during the decode cancels the clip. `gen` is the value
+        stop_playback() returned to the caller, for callers that stop first
+        and decode later; without it, only stops from here on count.
+        `trim_tail` drops a silent ending, which only holds the radio keyed."""
         import os
+        if gen is None:
+            gen = self._stop_gen
 
         # Check if file exists
         full_path = filepath
@@ -685,12 +650,68 @@ class FilePlaybackSource(AudioSource):
         if pcm_bytes is None:
             return False
 
-        self.playlist.append((full_path, pcm_bytes))
+        if trim_tail:
+            pcm_bytes = self._trim_silent_tail(pcm_bytes)
+
+        # Only speech passes a loudness target; it keeps its own, longer wait.
+        settle = (self.config.PLAYBACK_PTT_SETTLE_MS if target_rms_db is None
+                  else self.config.TTS_PTT_SETTLE_MS)
+        if not self._enqueue(full_path, pcm_bytes, gen, settle):
+            return False
         if self.gateway.config.VERBOSE_LOGGING:
             print(f"\n[Playback] ✓ Queued: {os.path.basename(full_path)} ({len(self.playlist)} in queue)")
         return True
 
-    def queue_pcm(self, pcm_bytes, name="synth"):
+    def _enqueue(self, name, pcm_bytes, gen, settle_ms=None):
+        """Add a decoded clip, unless a stop came after `gen` was taken."""
+        with self._state_lock:
+            ok = gen == self._stop_gen
+            if ok:
+                if not self.current_file and not self.playlist:
+                    self._hold_for_key_up(self.config.PLAYBACK_PTT_SETTLE_MS
+                                          if settle_ms is None else settle_ms)
+                self.playlist.append((name, pcm_bytes))
+        if not ok:
+            print(f"[Playback] Cancelled while loading: {os.path.basename(name)}")
+        return ok
+
+    def _hold_for_key_up(self, settle_ms):
+        """Send silence for `settle_ms` before a clip that starts from idle.
+        The PTT command lands well before the radio is really transmitting and
+        receivers have opened; a 0.1 s clip sent at once is never heard.
+        get_audio() waits on the flag, the main loop clears it at the deadline.
+
+        If the previous clip ended or was replaced moments ago the radio is
+        still keyed (PTT_RELEASE_DELAY), so only what is left of its wait counts."""
+        gw = self.gateway
+        now = time.time()
+        still_keyed = time.monotonic() - self._last_keyed < float(self.config.PTT_RELEASE_DELAY) - 0.1
+        if not still_keyed:
+            gw._announcement_ptt_delay_until = now + float(settle_ms) / 1000.0
+        if gw._announcement_ptt_delay_until > now:
+            gw.announcement_delay_active = True
+
+    def _seconds(self, nbytes):
+        return nbytes / (self.config.AUDIO_RATE * self.config.AUDIO_CHANNELS * 2)
+
+    def _trim_silent_tail(self, pcm_bytes):
+        """Cut everything after the last sample above -40 dB of the clip's peak,
+        keeping 150 ms that fade out. An all-silent clip is returned unchanged."""
+        a = np.frombuffer(pcm_bytes, dtype=np.int16)
+        mag = np.abs(a.astype(np.int32))
+        peak = int(mag.max()) if len(mag) else 0
+        if not peak:
+            return pcm_bytes
+        pad = int(self.config.AUDIO_RATE * 0.15) * self.config.AUDIO_CHANNELS
+        end = int(np.flatnonzero(mag > peak * 0.01)[-1]) + 1 + pad
+        end -= end % self.config.AUDIO_CHANNELS
+        if end >= len(a):
+            return pcm_bytes
+        out = a[:end].astype(np.float32)
+        out[-pad:] *= np.linspace(1.0, 0.0, pad, dtype=np.float32)
+        return out.astype(np.int16).tobytes()
+
+    def queue_pcm(self, pcm_bytes, name="synth", gen=None):
         """Queue already-decoded int16 PCM (AUDIO_RATE, mono) for playback.
 
         Used by the fart synthesizer to push generated audio through the
@@ -699,18 +720,18 @@ class FilePlaybackSource(AudioSource):
         so no 0-9 button lights up)."""
         if not pcm_bytes:
             return False
-        self.playlist.append((name, pcm_bytes))
-        return True
+        return self._enqueue(name, pcm_bytes, self._stop_gen if gen is None else gen)
 
     def load_next_file(self):
         """Activate the next pre-decoded file from the queue (no I/O)."""
-        if not self.playlist:
-            return False
-
-        filepath, pcm_bytes = self.playlist.pop(0)
-        self.file_data = pcm_bytes
-        self.file_position = 0
-        self.current_file = filepath
+        with self._state_lock:
+            if not self.playlist:
+                return False
+            filepath, pcm_bytes = self.playlist.pop(0)
+            self.file_data = pcm_bytes
+            self.file_position = 0
+            self.current_file = filepath
+        print(f"[Playback] Start: {os.path.basename(filepath)} ({self._seconds(len(pcm_bytes)):.1f}s)")
 
         # Mark file as playing in status display
         for key, info in self.file_status.items():
@@ -738,7 +759,6 @@ class FilePlaybackSource(AudioSource):
         if want_stop:
             was = self._loop_active
             self._loop_active = False
-            self._loop_label = None
             if was:
                 self.stop_playback()
                 print("[Playback] Test loop stopped")
@@ -748,8 +768,10 @@ class FilePlaybackSource(AudioSource):
             path = os.path.join(self.announcement_directory, name)
             if os.path.exists(path):
                 self._loop_active = True
-                self._loop_label = 'test'
-                self.queue_file(path)
+                if self.queue_file(path) is False:
+                    # Left on, the flag would loop the next clip forever, keyed.
+                    self._loop_active = False
+                    return {'ok': False, 'looping': False, 'error': f'Could not play {name}'}
                 print(f"[Playback] Test loop started: {name}")
                 return {'ok': True, 'looping': True, 'file': name}
         # Nothing to play — make sure we do not leave the flag (and therefore
@@ -762,24 +784,31 @@ class FilePlaybackSource(AudioSource):
     def loop_active(self):
         return bool(self._loop_active)
 
-    def stop_playback(self):
-        """Stop current playback and clear queue"""
+    def stop_playback(self, reason='stop'):
+        """Stop current playback, clear the queue and cancel clips still being
+        decoded. Returns the new stop number, for queue_file(gen=...)."""
         # Clear ALL playing flags — only one file plays at a time
         for key in self.file_status:
             self.file_status[key]['playing'] = False
 
         # Clear current playback
         self._loop_active = False
-        self._loop_label = None
-        self.current_file = None
         # Inject 200ms silence to flush downstream buffers (endpoint aplay,
         # WebSocket send queue, browser audio buffer) before clearing file_data
         _silence = b'\x00' * (self.config.AUDIO_RATE * self.config.AUDIO_CHANNELS * 2 // 5)  # 200ms
-        self.file_data = _silence
-        self.file_position = 0
-
-        # Clear queue
-        self.playlist.clear()
+        with self._state_lock:
+            self._stop_gen += 1
+            gen = self._stop_gen
+            was, pos, total = self.current_file, self.file_position, len(self.file_data or b'')
+            queued = len(self.playlist)
+            self.current_file = None
+            self.file_data = _silence
+            self.file_position = 0
+            self.playlist.clear()
+            self.gateway.announcement_delay_active = False
+        what = (f"{os.path.basename(was)} at {self._seconds(pos):.1f} of {self._seconds(total):.1f}s"
+                if was else "nothing playing")
+        print(f"[Playback] Stop ({reason}): {what}" + (f", {queued} queued dropped" if queued else ""))
 
         # Release PTT immediately (don't wait for timeout)
         gw = self.gateway
@@ -787,8 +816,7 @@ class FilePlaybackSource(AudioSource):
             gw.ptt_active = False
             gw._pending_ptt_state = False
 
-        if self.gateway.config.VERBOSE_LOGGING:
-            print("\n[Playback] ✓ Stopped playback and cleared queue")
+        return gen
     
     def _decode_file(self, filepath, normalize=True, target_rms_db=None):
         """Decode an audio file to PCM bytes.  Returns bytes on success, None on failure.
@@ -1007,34 +1035,47 @@ class FilePlaybackSource(AudioSource):
                     # Use cached PCM — never decode in audio thread
                     pcm = self._get_station_id_cached(station_id_path)
                     if pcm is not None:
-                        self.playlist.append((station_id_path, pcm))
+                        self._enqueue(station_id_path, pcm, self._stop_gen)
                     self.last_announcement_time = current_time
                     if self.gateway.config.VERBOSE_LOGGING:
                         print(f"\n[Playback] Periodic station ID triggered (every {self.announcement_interval}s)")
 
     def _ensure_station_id_cached(self):
-        """Pre-decode station ID file so periodic announcements never block."""
+        """Start decoding the station ID file in the background so a periodic
+        announcement never decodes on the bus tick. This used to decode
+        inline, on the tick, the first time it ran (150-450 ms stall)."""
         path = self.file_status.get('0', {}).get('path')
-        if path and not hasattr(self, '_station_id_pcm'):
-            pcm = self._decode_file(path)
-            if pcm:
-                self._station_id_pcm = pcm
-                self._station_id_path = path
+        if path and getattr(self, '_station_id_path', None) != path:
+            self._decode_station_id_bg(path)
 
     def _get_station_id_cached(self, path):
-        """Return cached station ID PCM, re-decoding only if path changed."""
-        if hasattr(self, '_station_id_pcm') and getattr(self, '_station_id_path', '') == path:
+        """Return cached station ID PCM; if the path changed, decode it in the
+        background and return None this time."""
+        if getattr(self, '_station_id_path', '') == path and getattr(self, '_station_id_pcm', None):
             return self._station_id_pcm
-        # Path changed — decode in background (return None this tick, decode for next)
-        import threading
-        def _bg_decode():
-            pcm = self._decode_file(path)
-            if pcm:
-                self._station_id_pcm = pcm
-                self._station_id_path = path
-        threading.Thread(target=_bg_decode, daemon=True).start()
+        self._decode_station_id_bg(path)
         return None
-    
+
+    def _decode_station_id_bg(self, path):
+        """One background decode at a time (it used to start a thread on every
+        50 ms tick until the first one finished)."""
+        if getattr(self, '_station_id_decoding', None) == path:
+            return
+        self._station_id_decoding = path
+        import threading
+
+        def _bg_decode():
+            try:
+                pcm = self._decode_file(path)
+                if pcm:
+                    self._station_id_pcm = pcm
+                    self._station_id_path = path
+            except Exception:
+                log_exc()
+            finally:
+                self._station_id_decoding = None
+        threading.Thread(target=_bg_decode, daemon=True, name='station-id-decode').start()
+
     def get_audio(self, chunk_size):
         """Get audio chunk from file playback"""
         import os
@@ -1056,7 +1097,7 @@ class FilePlaybackSource(AudioSource):
         
         # No file playing
         if not self.file_data:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         # Calculate chunk size in bytes (16-bit = 2 bytes per sample)
@@ -1065,6 +1106,7 @@ class FilePlaybackSource(AudioSource):
         # During the PTT announcement delay the radio is keying up.  Return silence
         # without advancing the file position so no audio is lost.
         if getattr(self.gateway, 'announcement_delay_active', False):
+            self._last_keyed = time.monotonic()
             return b'\x00' * chunk_bytes, True
 
         # Check if we have enough data left
@@ -1074,11 +1116,11 @@ class FilePlaybackSource(AudioSource):
                 self.file_position = 0
                 return self.file_data[:chunk_bytes].ljust(chunk_bytes, b'\x00'), False
             # File finished
-            if self.gateway.config.VERBOSE_LOGGING:
-                print(f"\n[Playback] Finished: {os.path.basename(self.current_file) if self.current_file else 'unknown'}")
+            if self.current_file:
+                print(f"[Playback] Finished: {os.path.basename(self.current_file)}")
             
             # Reset volume to configured level (in case TTS boosted it)
-            self.volume = getattr(self.gateway.config, 'PLAYBACK_VOLUME', 4.0)
+            self.volume = self.gateway.config.PLAYBACK_VOLUME
             if self.gateway.config.VERBOSE_LOGGING:
                 print(f"[Playback] Volume reset to {self.volume}x")
             
@@ -1127,6 +1169,7 @@ class FilePlaybackSource(AudioSource):
             log_exc()
 
         # File playback triggers PTT - ALWAYS
+        self._last_keyed = time.monotonic()
         return chunk, True
     
     def is_active(self):
@@ -1186,7 +1229,6 @@ class LoopPlaybackSource(AudioSource):
         self._diag_get_empty = 0      # get_audio: queue was empty (underrun)
         self._diag_get_pad = 0        # get_audio: chunk needed zero-padding
         self._diag_get_trim = 0       # get_audio: chunk was oversized
-        self._diag_last_qd = 0        # most recent queue depth at get_audio
         self._diag_max_qd = 0         # max queue depth seen in window
         self._diag_min_qd = 200       # min queue depth seen in window
         self._diag_get_intervals = [] # monotonic intervals between get_audio calls
@@ -1208,7 +1250,7 @@ class LoopPlaybackSource(AudioSource):
 
     def _diag_print(self):
         """Print diagnostic summary to console (gated by VERBOSE_LOGGING)."""
-        if not getattr(self.config, 'VERBOSE_LOGGING', False):
+        if not self.config.VERBOSE_LOGGING:
             return
         dt = time.monotonic() - self._diag_time
         if dt < 0.1:
@@ -1265,7 +1307,7 @@ class LoopPlaybackSource(AudioSource):
 
         offset = max(0, start_epoch - segments[0]['start'])
         duration = end_epoch - start_epoch
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
 
         # ffmpeg decodes flat-out; the reader thread paces its pipe reads at
         # real-time so the clock advances regardless of bus consumption.
@@ -1352,7 +1394,7 @@ class LoopPlaybackSource(AudioSource):
         the queue fills and we drop the oldest chunk on each new put so the
         reader never stalls.
         """
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
         chunk_bytes = int(self.SAMPLE_RATE * 0.05) * channels * 2  # 50ms
         tick_s = chunk_bytes / (self.SAMPLE_RATE * channels * 2)  # 0.05s
         next_tick = time.monotonic()
@@ -1445,7 +1487,6 @@ class LoopPlaybackSource(AudioSource):
             return None, False
 
         _qd = self._pcm_queue.qsize()
-        self._diag_last_qd = _qd
         if _qd > self._diag_max_qd:
             self._diag_max_qd = _qd
         if _qd < self._diag_min_qd:
@@ -1469,7 +1510,7 @@ class LoopPlaybackSource(AudioSource):
 
         self._diag_get_ok += 1
 
-        channels = getattr(self.config, 'AUDIO_CHANNELS', 1)
+        channels = self.config.AUDIO_CHANNELS
         expected = chunk_size * channels * 2
         _extra = ''
         if len(data) < expected:
@@ -1487,7 +1528,7 @@ class LoopPlaybackSource(AudioSource):
         # Volume
         if self.volume != 1.0:
             arr = np.frombuffer(data, dtype=np.int16).astype(np.float32)
-            data = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+            data = apply_gain(arr, self.volume).tobytes()
 
         # Periodic diagnostic dump
         if _now - self._diag_time >= self._DIAG_INTERVAL:

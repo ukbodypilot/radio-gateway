@@ -1,10 +1,8 @@
-"""Helpers for code that used to talk to a single in-core ``gw.kv4p_plugin``.
+"""Helpers for the KV4P link endpoints (``kv4p-vhf``, ``kv4p-uhf``, ...).
 
-After the refactor each kv4p is a separately-registered endpoint connected to
-the gateway link server (``kv4p-vhf``, ``kv4p-uhf``, ...). Most legacy callers
-just want "the kv4p" — a single object whose ``audio_level`` /
-``tx_audio_level`` / ``execute(cmd)`` they can poke. These helpers give them
-that without each site having to know about endpoint plumbing.
+Each KV4P is a separately registered endpoint on the gateway link server.
+Code that wants "the kv4p" (the old single-radio ids and keys) uses
+first_endpoint(); execute() sends one a command.
 
 For new code that genuinely needs per-instance data, call ``list_endpoints``
 or read ``gw._link_last_status[name]`` directly.
@@ -18,7 +16,7 @@ _KV4P_PREFIX = 'kv4p-'
 
 def list_endpoints(gw) -> list:
     """Return [(name, LinkAudioSource)] for every connected kv4p endpoint."""
-    eps = getattr(gw, 'link_endpoints', {}) or {}
+    eps = gw.link_endpoints or {}
     return [(n, s) for n, s in eps.items() if isinstance(n, str)
             and n.startswith(_KV4P_PREFIX)]
 
@@ -52,7 +50,7 @@ def find_endpoint(gw, instance_or_name):
     """
     if not instance_or_name:
         return first_endpoint(gw)
-    eps = getattr(gw, 'link_endpoints', {}) or {}
+    eps = gw.link_endpoints or {}
     if instance_or_name in eps:
         return eps[instance_or_name]
     full = f'{_KV4P_PREFIX}{instance_or_name}'
@@ -80,7 +78,7 @@ def aggregate_status(gw) -> dict:
     first = first_endpoint(gw)
     enabled = first is not None and getattr(first, 'server_connected', False)
     per = {}
-    status_cache = getattr(gw, '_link_last_status', {}) or {}
+    status_cache = gw._link_last_status or {}
     for name, src in list_endpoints(gw):
         per[name] = {
             'audio_level': getattr(src, 'audio_level', 0),
@@ -105,13 +103,13 @@ def execute(gw, cmd, instance=None):
     name = None
     if instance:
         full = f'{_KV4P_PREFIX}{instance}' if not instance.startswith(_KV4P_PREFIX) else instance
-        if full in (getattr(gw, 'link_endpoints', {}) or {}):
+        if full in (gw.link_endpoints or {}):
             name = full
     if name is None:
         name = first_endpoint_name(gw)
     if not name:
         return {"ok": False, "error": "no kv4p endpoint connected"}
-    srv = getattr(gw, 'link_server', None)
+    srv = gw.link_server
     if not srv:
         return {"ok": False, "error": "link server not running"}
     try:
@@ -122,118 +120,3 @@ def execute(gw, cmd, instance=None):
         return {"ok": False, "error": str(e), "endpoint": name}
 
 
-def set_muted(gw, muted, instance=None):
-    """Toggle mute on a specific kv4p endpoint (or the first one)."""
-    src = find_endpoint(gw, instance) if instance else first_endpoint(gw)
-    if src is None:
-        return False
-    src.muted = bool(muted)
-    return True
-
-
-# ── Property installed on RadioGateway as `kv4p_plugin` shim ────────
-
-class _KV4PProxy:
-    """Quacks like the old in-core KV4PPlugin for legacy callers.
-
-    Returns sane zero/False defaults when no kv4p endpoint is connected so
-    callers that do ``if gw.kv4p_plugin: ...`` see a falsy value, matching
-    the pre-refactor behaviour.
-    """
-
-    __slots__ = ('_gw',)
-
-    def __init__(self, gw):
-        self._gw = gw
-
-    def __bool__(self):
-        return first_endpoint(self._gw) is not None
-
-    def _src(self):
-        return first_endpoint(self._gw)
-
-    @property
-    def audio_level(self):
-        s = self._src(); return getattr(s, 'audio_level', 0) if s else 0
-
-    @audio_level.setter
-    def audio_level(self, v):
-        s = self._src()
-        if s is not None: s.audio_level = v
-
-    @property
-    def tx_audio_level(self):
-        s = self._src(); return getattr(s, 'tx_audio_level', 0) if s else 0
-
-    @tx_audio_level.setter
-    def tx_audio_level(self, v):
-        s = self._src()
-        if s is not None: s.tx_audio_level = v
-
-    @property
-    def muted(self):
-        s = self._src(); return bool(getattr(s, 'muted', False)) if s else False
-
-    @muted.setter
-    def muted(self, v):
-        s = self._src()
-        if s is not None: s.muted = bool(v)
-
-    @property
-    def tx_muted(self):
-        s = self._src(); return bool(getattr(s, 'tx_muted', False)) if s else False
-
-    @property
-    def server_connected(self):
-        s = self._src(); return bool(getattr(s, 'server_connected', False)) if s else False
-
-    @property
-    def ptt_active(self):
-        # Surface PTT state from the cached endpoint status. The link
-        # server pushes plugin status fields into _link_last_status on
-        # each update, and the kv4p plugin emits 'transmitting'.
-        name = first_endpoint_name(self._gw)
-        if not name:
-            return False
-        st = (getattr(self._gw, '_link_last_status', {}) or {}).get(name, {})
-        return bool(st.get('transmitting', False))
-
-    @property
-    def _processor(self):
-        # No gateway-side processor any more; let callers that probe this
-        # field see None rather than blowing up.
-        return None
-
-    @property
-    def _tx_buf(self):
-        return b''
-
-    @_tx_buf.setter
-    def _tx_buf(self, v):
-        # No-op: TX buffering lives endpoint-side now. Pre-PTT clears used
-        # to reset gw.kv4p_plugin._tx_buf to drop stale audio — that's
-        # handled by KV4PPlugin._set_ptt inside the endpoint already.
-        pass
-
-    def execute(self, cmd):
-        return execute(self._gw, cmd)
-
-    def get_status(self):
-        s = self._src()
-        if s is None:
-            return {'plugin': 'kv4p', 'connected': False}
-        name = first_endpoint_name(self._gw)
-        cached = (getattr(self._gw, '_link_last_status', {}) or {}).get(name, {})
-        return cached or {'plugin': 'kv4p', 'connected': True}
-
-    def get_trace_snapshot(self):
-        # Trace counters used to be per-tick instrumentation owned by the
-        # in-core plugin. Endpoint plugins no longer push these to the
-        # gateway, so return zeros — keeps the watchdog CSV columns stable.
-        return {}
-
-
-def install_proxy(gw):
-    """Replace gw.kv4p_plugin with a live proxy. Idempotent."""
-    if not isinstance(getattr(gw, 'kv4p_plugin', None), _KV4PProxy):
-        gw.kv4p_plugin = _KV4PProxy(gw)

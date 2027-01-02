@@ -7,7 +7,7 @@ Extracted from gateway_core.py.
 
 def get_stream_stats(gw):
     """Get live streaming statistics from direct Icecast connection."""
-    so = getattr(gw, 'stream_output', None)
+    so = gw.stream_output
     if not so:
         return {}
     # Error info is returned even while DISCONNECTED — that is precisely when
@@ -16,6 +16,10 @@ def get_stream_stats(gw):
     _err = {
         'last_error': getattr(so, '_last_error', '') or '',
         'last_error_time': getattr(so, '_last_error_time', 0) or 0,
+        # The recovery owner's state: streaming, down, waiting, connecting,
+        # confirming, idle or shutdown (sources/stream_output.py).
+        'state': getattr(so, 'state', ''),
+        'reconnects': getattr(so, '_reconnect_count', 0),
     }
     if not so.connected:
         return dict(_err, connected=False)
@@ -35,9 +39,9 @@ def get_stream_stats(gw):
         'uptime': uptime_s,
         'bytes_sent': int(so._bytes_sent),
         'send_rate': f"{so._bytes_sent * 8 / max(uptime_s, 1) / 1000:.1f} kbps" if uptime_s > 0 else '—',
-        'server': getattr(gw.config, 'STREAM_SERVER', ''),
-        'mount': getattr(gw.config, 'STREAM_MOUNT', ''),
-        'bitrate': int(getattr(gw.config, 'STREAM_BITRATE', 16)),
-        'sample_rate': int(getattr(gw.config, 'STREAM_SAMPLE_RATE', 22050)),
-        'dual_channel': bool(getattr(gw.config, 'STREAM_DUAL_CHANNEL', True)),
+        'server': gw.config.STREAM_SERVER,
+        'mount': gw.config.STREAM_MOUNT,
+        'bitrate': int(gw.config.STREAM_BITRATE),
+        'sample_rate': int(gw.config.STREAM_SAMPLE_RATE),
+        'dual_channel': bool(gw.config.STREAM_DUAL_CHANNEL),
     }

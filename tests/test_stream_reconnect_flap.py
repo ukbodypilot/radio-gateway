@@ -19,28 +19,27 @@ S = audio_sources.StreamOutputSource
 class Fake:
     """Minimal stand-in wired to the real reconnect methods under test."""
     _trigger_reconnect = S._trigger_reconnect
+    _ensure_owner = S._ensure_owner
+    _owner_loop = S._owner_loop
+    _attempt = S._attempt
+    SUPERVISOR_INTERVAL = 10.0
     # The worker now confirms a connect by watching bytes leave, so the real
     # method has to come along too — stubbing it would test a path the
     # gateway does not run. Note the AttributeError from omitting it is
     # raised inside a daemon worker and SWALLOWED: the suite still exited 0
     # while the code under test was dead. See [[feedback_silent_attribute_misses]].
     _confirm_bytes_moving = S._confirm_bytes_moving
+    _standing_down = S._standing_down
 
     def __init__(self, dns_down_for, legacy=False):
         self.legacy = legacy
         self.connected = False
         self._encoder = None
-        self._shutdown = False
+        S._init_recovery(self)
         self._was_connected = True
-        self._reconnecting = False
-        self._reconnect_lock = threading.Lock()
-        self._connect_lock = threading.Lock()
-        self._connect_lock_wait = 45.0
-        self._reconnect_epoch = 0
-        self._reconnect_superseded = 0
-        self._reconnect_wedged = 0
-        self._reconnect_wedge_timeout = 1.0   # scaled down from 30s
-        self._reconnect_count = 0
+        self._reconnect_wedge_timeout = 1.0   # legacy baseline only (scaled from 30s)
+        self.inside = 0
+        self.max_inside = 0
         self._reconnect_backoff = 0.2         # scaled down from 5s
         self._mount_wait = 0.5                # scaled down from 15s
         self._mount_in_use = False
@@ -57,8 +56,12 @@ class Fake:
 
     def _note_error(self, e): pass
 
+    def _teardown_encoder(self):
+        self._encoder = None
+
     def close(self):
         self.connected = False
+        self._encoder = None
         with self._mount_lock:
             # releasing the mount is not instantaneous server-side
             if self._mount_holder is not None:
@@ -71,6 +74,14 @@ class Fake:
                 self._mount_holder = None
 
     def _connect(self):
+        self.inside += 1
+        self.max_inside = max(self.max_inside, self.inside)
+        try:
+            self._connect_inner()
+        finally:
+            self.inside -= 1
+
+    def _connect_inner(self):
         # DNS stall — unbounded by socket timeouts, exactly as getaddrinfo is
         if time.monotonic() - self._start < self._dns_down_for:
             time.sleep(self._dns_down_for - (time.monotonic() - self._start))
@@ -82,6 +93,7 @@ class Fake:
                 return
             self._mount_holder = 'me'
         self._mount_in_use = False
+        self._encoder = 'ENC'
         # Zeroed per connection exactly as the real _connect does, so
         # _confirm_bytes_moving can never credit this attempt with the
         # previous connection's traffic.
@@ -108,7 +120,6 @@ def legacy_trigger(self):
             return
         self._reconnecting = True
         self._reconnect_count += 1
-        count = self._reconnect_count
 
     def _auto():
         try:
@@ -143,10 +154,23 @@ def run(legacy, dns_down_for=6.0, duration=12.0):
     time.sleep(1.5)
     return f
 
+failed = []
 for legacy in (True, False):
     f = run(legacy)
-    label = "LEGACY (pre-fix)" if legacy else "FIXED"
+    label = "LEGACY (pre-fix)" if legacy else "SINGLE OWNER"
     print(f"{label:>18}: attempts={f._reconnect_count:5d}  "
           f"403_mount_in_use={f.mount_403:4d}  connects={f.successes:4d}  "
-          f"wedged={f._reconnect_wedged:3d}  superseded={f._reconnect_superseded:4d}  "
-          f"final_connected={f.connected}")
+          f"max_concurrent_connects={f.max_inside}  final_connected={f.connected}")
+    if not legacy:
+        f._shutdown = True
+        f._stop.set()
+        f._wake.set()
+        for name, ok in (("never two connects at once", f.max_inside == 1),
+                         ("back up when DNS returns", f.connected),
+                         ("one successful connect, no flap", f.successes == 1),
+                         ("no 403 from fighting itself", f.mount_403 == 0),
+                         ("few attempts through a 6 s DNS outage", f._reconnect_count <= 3)):
+            print(f"  {'PASS' if ok else 'FAIL'}  {name}")
+            if not ok:
+                failed.append(name)
+sys.exit(1 if failed else 0)

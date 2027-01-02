@@ -8,6 +8,7 @@ parameter instead of ``self``.
 """
 
 from log_util import log_exc
+import asyncio
 import os
 import re
 import tempfile
@@ -17,7 +18,7 @@ from html import unescape
 
 import numpy as np
 
-from audio_util import generate_cw_pcm
+from audio_util import apply_gain, generate_cw_pcm
 
 
 # ---------------------------------------------------------------------------
@@ -47,245 +48,305 @@ def _resolve_voice_index(gw, voice, table):
         n = int(voice.strip())
     if n is None or n not in table:
         try:
-            n = int(getattr(gw.config, 'TTS_DEFAULT_VOICE', 1))
+            n = int(gw.config.TTS_DEFAULT_VOICE)
         except (TypeError, ValueError):
             n = 1
     return n if n in table else 1
 
 
-def speak_text(gw, text, voice=None):
-    """
-    Generate TTS audio from text and play it on radio
+# Kokoro voice ids start with a letter naming the language (af_heart = US
+# English, bf_emma = UK English, jf_alpha = Japanese ...).
+KOKORO_LANGS = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es',
+                'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
 
-    Args:
-        text: Text to convert to speech
-        voice: Optional voice number (1-9), defaults to TTS_DEFAULT_VOICE config
 
-    Returns:
-        bool: True if successful, False otherwise
-    """
-    # Snapshot the (backend, engine) pair together. They are swapped as a unit
-    # under _tts_lock by apply_tts_engine(), so reading them separately mid-swap
-    # could pair 'kokoro' with the edge module. Snapshotting rather than holding
-    # the lock means a hot-swap never has to wait for a long synthesis to end.
-    _lock = getattr(gw, '_tts_lock', None)
-    if _lock is not None:
-        with _lock:
-            _backend, _engine = gw._tts_backend, gw.tts_engine
-    else:
-        _backend, _engine = gw._tts_backend, gw.tts_engine
-    if not _engine:
-        gw.notify("TTS not available (install edge-tts or gtts)")
-        return False
+def tts_snapshot(gw):
+    """(backend, engine), read together. apply_tts_engine() swaps them as a
+    unit under _tts_lock; reading them apart mid-swap could pair 'kokoro' with
+    the edge module. A snapshot, not a held lock, so a hot-swap never waits
+    for a long synthesis."""
+    tts = getattr(gw, 'tts', None)
+    if tts is not None:
+        return tts.snapshot()
+    lock = getattr(gw, '_tts_lock', None)     # hand-made test stand-ins
+    if lock is not None:
+        with lock:
+            return gw._tts_backend, gw.tts_engine
+    return gw._tts_backend, gw.tts_engine
 
-    if not gw.playback_source:
-        gw.notify("TTS failed: playback source not available")
-        return False
 
+class TtsRender:
+    """What one synthesis produced: the file (caller owns it) or the error,
+    which engine actually spoke, how long it took and, when Edge was
+    replaced by Kokoro, why."""
+
+    __slots__ = ('path', 'error', 'engine', 'seconds', 'fallback_reason')
+
+    def __init__(self, path=None, error=None, engine='', seconds=0.0, fallback_reason=''):
+        self.path = path
+        self.error = error
+        self.engine = engine
+        self.seconds = seconds
+        self.fallback_reason = fallback_reason
+
+    def summary(self):
+        """One log line: engine, time, and the fallback reason if any."""
+        line = f"{self.engine or '?'} {self.seconds:.1f}s"
+        if self.fallback_reason:
+            line += f" (Edge {self.fallback_reason}, used Kokoro)"
+        return line
+
+
+async def _edge_stream_to_file(engine, text, voice, path, first_audio_secs):
+    """Write Edge's audio to `path`, giving up if no audio has arrived after
+    `first_audio_secs`. Microsoft drops connections (close code 1006) and
+    edge-tts retries quietly, so a send that will eventually work can still
+    take 4-13 s; the first chunk is the moment it is known to be working."""
+    stream = engine.Communicate(text, voice).stream()
+    got_audio = False
     try:
-        if gw.config.VERBOSE_LOGGING:
-            print(f"\n[TTS] Generating speech: {text[:50]}...")
-
-        temp_path = None
-
-        if _backend == 'kokoro':
-            # Kokoro ONNX — offline, high quality
-            voice_id = voice if isinstance(voice, str) else str(getattr(gw.config, 'KOKORO_DEFAULT_VOICE', 'af_heart'))
-            lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es', 'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
-            lang = lang_map.get(voice_id[0], 'en-us') if voice_id else 'en-us'
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Kokoro voice={voice_id} lang={lang}")
-            try:
-                import soundfile as sf
-                samples, sample_rate = _engine.create(text, voice=voice_id, speed=1.0, lang=lang)
-                tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False, prefix='tts_')
-                tmp.close()
-                temp_path = tmp.name
-                sf.write(temp_path, samples, sample_rate)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Kokoro WAV saved ({len(samples)/sample_rate:.1f}s)")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ Kokoro generation failed: {tts_error}")
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.unlink(temp_path)
-                    except Exception:
-                        pass
-                return False
-
-        elif _backend == 'edge':
-            # Edge TTS — Microsoft Neural voices (natural sounding)
-            voice_num = _resolve_voice_index(gw, voice, gw.EDGE_TTS_VOICES)
-            edge_voice, voice_desc = gw.EDGE_TTS_VOICES.get(voice_num, gw.EDGE_TTS_VOICES[1])
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Calling Edge TTS (voice {voice_num}: {voice_desc})...")
-            tmp = tempfile.NamedTemporaryFile(suffix='.mp3', delete=False, prefix='tts_')
-            tmp.close()
-            temp_path = tmp.name
-            try:
-                import asyncio
-                communicate = _engine.Communicate(text, edge_voice)
-                asyncio.run(communicate.save(temp_path))
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Audio file saved")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ Edge TTS generation failed (voice {voice_num}: {edge_voice}, {len(text)} chars): {tts_error}")
+        with open(path, 'wb') as f:
+            while True:
                 try:
-                    os.unlink(temp_path)
-                except Exception:
-                    pass
-                return False
+                    if got_audio:
+                        chunk = await stream.__anext__()
+                    else:
+                        chunk = await asyncio.wait_for(stream.__anext__(), first_audio_secs)
+                except StopAsyncIteration:
+                    break
+                if chunk.get('type') == 'audio' and chunk.get('data'):
+                    f.write(chunk['data'])
+                    got_audio = True
+    finally:
+        await stream.aclose()
+    if not got_audio:
+        raise RuntimeError('no audio received')
 
-        else:
-            # gTTS — Google Translate voices (robotic but reliable)
-            voice_num = _resolve_voice_index(gw, voice, gw.TTS_VOICES)
-            lang, tld, voice_desc = gw.TTS_VOICES.get(voice_num, gw.TTS_VOICES[1])
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Calling gTTS (voice {voice_num}: {voice_desc})...")
-            tmp = tempfile.NamedTemporaryFile(suffix='.mp3', delete=False, prefix='tts_')
-            tmp.close()
-            temp_path = tmp.name
-            try:
-                tts = _engine(text, lang=lang, tld=tld, slow=False)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] Saving to {temp_path}...")
-                tts.save(temp_path)
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] ✓ Audio file saved")
-            except Exception as tts_error:
-                print(f"[TTS] ✗ gTTS generation failed: {tts_error}")
-                print(f"[TTS] Check internet connection (gTTS requires internet)")
-                try:
-                    os.unlink(temp_path)
-                except Exception:
-                    pass
-                return False
 
-        # Apply speed adjustment if configured
-        tts_speed = float(getattr(gw.config, 'TTS_SPEED', 1.0))
-        if tts_speed != 1.0 and 0.5 <= tts_speed <= 3.0:
-            try:
-                import subprocess as sp
-                speed_path = temp_path + '.speed.mp3'
-                # ffmpeg atempo range is 0.5-2.0; chain filters for values outside
-                filters = []
-                remaining = tts_speed
-                while remaining > 2.0:
-                    filters.append('atempo=2.0')
-                    remaining /= 2.0
-                filters.append(f'atempo={remaining:.4f}')
-                sp.run(['ffmpeg', '-y', '-i', temp_path, '-filter:a',
-                        ','.join(filters), speed_path],
-                       capture_output=True, timeout=30)
-                if os.path.exists(speed_path) and os.path.getsize(speed_path) > 500:
-                    os.replace(speed_path, temp_path)
-                    if gw.config.VERBOSE_LOGGING:
-                        print(f"[TTS] Speed adjusted to {tts_speed}x")
-                else:
-                    print(f"[TTS] ⚠ Speed adjustment failed, using original")
-                    try:
-                        os.unlink(speed_path)
-                    except Exception:
-                        pass
-            except Exception as speed_err:
-                print(f"[TTS] ⚠ Speed adjustment error: {speed_err}")
-                try:
-                    os.unlink(speed_path)
-                except Exception:
-                    pass
+def _edge_save(gw, text, voice, engine, path):
+    """Synthesise with Edge into `path`. Raises TimeoutError when Edge is
+    slow to start, anything else when it fails."""
+    n = _resolve_voice_index(gw, voice, gw.EDGE_TTS_VOICES)
+    edge_voice, voice_desc = gw.EDGE_TTS_VOICES.get(n, gw.EDGE_TTS_VOICES[1])
+    if gw.config.VERBOSE_LOGGING:
+        print(f"[TTS] Calling Edge TTS (voice {n}: {voice_desc})...")
+    wait = float(gw.config.TTS_EDGE_WAIT_SECS)
+    asyncio.run(_edge_stream_to_file(engine, text, edge_voice, path, wait))
 
-        # Verify file exists and has valid content
-        if not temp_path or not os.path.exists(temp_path):
-            print(f"[TTS] ✗ File not created!")
-            return False
 
-        size = os.path.getsize(temp_path)
+def _render_one(gw, text, voice, backend, engine, path):
+    """Drive one backend into `path`. Raises on failure."""
+    if backend == 'kokoro':
+        import soundfile as sf
+        voice_id = voice if isinstance(voice, str) and voice and not voice.isdigit() \
+            else str(gw.config.KOKORO_DEFAULT_VOICE)
+        lang = KOKORO_LANGS.get(voice_id[0], 'en-us') if voice_id else 'en-us'
         if gw.config.VERBOSE_LOGGING:
-            print(f"[TTS] File size: {size} bytes")
-
-        # For MP3 backends (edge/gtts), validate it's actually an MP3 and not an HTML error page
-        if _backend != 'kokoro':
-            try:
-                with open(temp_path, 'rb') as f:
-                    header = f.read(10)
-                    is_mp3 = header.startswith(b'ID3') or (len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0)
-                    is_html = header.startswith(b'<!DOCTYPE') or header.startswith(b'<html')
-                    if is_html:
-                        print(f"[TTS] ✗ gTTS returned HTML error page, not MP3")
-                        print(f"  This usually means rate limiting, network block, or invalid characters")
-                        os.unlink(temp_path)
-                        return False
-                    if not is_mp3:
-                        print(f"[TTS] ✗ File doesn't appear to be valid MP3 (header: {header.hex()})")
-                        os.unlink(temp_path)
-                        return False
-                    if gw.config.VERBOSE_LOGGING:
-                        print(f"[TTS] ✓ Validated MP3 file format")
-            except Exception as val_err:
-                print(f"[TTS] ✗ Could not validate file: {val_err}")
-                try:
-                    os.unlink(temp_path)
-                except Exception:
-                    pass
-                return False
-
-        if size < 1000:
-            # Suspiciously small - probably an error
-            print(f"[TTS] ✗ File too small ({size} bytes) - likely an error")
-            os.unlink(temp_path)
-            return False
-
-        # Skip padding for now - it was causing corruption
-        # The MP3 file is ready to play as-is
+            print(f"[TTS] Kokoro voice={voice_id} lang={lang}")
+        samples, sample_rate = engine.create(text, voice=voice_id, speed=1.0, lang=lang)
+        sf.write(path, samples, sample_rate)
+    elif backend == 'edge':
+        _edge_save(gw, text, voice, engine, path)
+    else:
+        # gTTS — Google Translate voices (robotic but reliable)
+        n = _resolve_voice_index(gw, voice, gw.TTS_VOICES)
+        lang, tld, voice_desc = gw.TTS_VOICES.get(n, gw.TTS_VOICES[1])
         if gw.config.VERBOSE_LOGGING:
-            print(f"[TTS] MP3 file ready for playback")
+            print(f"[TTS] Calling gTTS (voice {n}: {voice_desc})...")
+        engine(text, lang=lang, tld=tld, slow=False).save(path)
 
-        if gw.config.VERBOSE_LOGGING:
-            print(f"[TTS] Queueing for playback...")
 
-        # Queue for playback (will go to radio TX)
-        if gw.playback_source:
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Playback source exists, queueing file...")
+def _new_temp(prefix, backend):
+    tmp = tempfile.NamedTemporaryFile(suffix='.wav' if backend == 'kokoro' else '.mp3',
+                                      delete=False, prefix=prefix)
+    tmp.close()
+    return tmp.name
 
-            # Temporarily boost playback volume for TTS
-            # Volume will be reset to 1.0 when file finishes playing
-            original_volume = gw.playback_source.volume
-            gw.playback_source.volume = gw.config.TTS_VOLUME
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Boosting volume from {original_volume}x to {gw.config.TTS_VOLUME}x for TTS playback")
-                print(f"[TTS] Volume will auto-reset to 1.0x when TTS finishes")
 
-            _target_rms = getattr(gw.config, 'TTS_TARGET_RMS_DB', None)
-            result = gw.playback_source.queue_file(temp_path, target_rms_db=_target_rms)
+def _unlink_quietly(path):
+    if path:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
-            if gw.config.VERBOSE_LOGGING:
-                print(f"[TTS] Queue result: {result}")
-            if not result:
-                print(f"[TTS] ✗ Failed to queue file")
-                gw.playback_source.volume = original_volume  # Restore on failure
-                return False
 
-            # Pre-key PTT before audio starts so the relay has time to settle.
-            # Only needed when nothing else is playing — if PTT is already held
-            # from a previous TTS the relay is already closed and no delay is needed.
-            _ps = gw.playback_source
-            if not _ps.current_file and len(_ps.playlist) == 1:
-                import time as _time
-                _settle = float(getattr(gw.config, 'TTS_PTT_SETTLE_MS', 750)) / 1000.0
-                gw._announcement_ptt_delay_until = _time.time() + _settle
-                gw.announcement_delay_active = True
-                if gw.config.VERBOSE_LOGGING:
-                    print(f"[TTS] PTT pre-key delay: {int(_settle*1000)}ms")
-        else:
-            print(f"[TTS] ✗ No playback source available!")
-            return False
-
-        return True
-
+def _fallback_kokoro(gw):
+    """The Kokoro engine to fall back to, built on first need; None if
+    Kokoro can't be used here (no model files, not installed)."""
+    tts = getattr(gw, 'tts', None)
+    holder = tts if tts is not None else gw
+    attr = 'kokoro_instance' if tts is not None else '_kokoro_instance'
+    engine = getattr(holder, attr, None)
+    if engine is not None:
+        return engine
+    try:
+        from gateway_setup import _make_kokoro
+        engine = _make_kokoro(gw)
     except Exception as e:
-        print(f"\n[TTS] Error: {e}")
-        return False
+        print(f"[TTS] Kokoro fallback unavailable: {e}")
+        return None
+    setattr(holder, attr, engine)
+    return engine
+
+
+def render_tts(gw, text, voice, backend, engine, prefix='tts_'):
+    """Synthesise `text` to a temp file. Returns a TtsRender.
+
+    The one place each backend is driven; speak_text (queues for playback)
+    and the announcer (keeps the PCM to replay) both use it. On Edge, a
+    failure or no audio within TTS_EDGE_WAIT_SECS falls back to Kokoro
+    (TTS_EDGE_FALLBACK). The caller owns render.path.
+    voice: a Kokoro voice id on Kokoro, a voice number (int or digit string)
+    on edge/gTTS; anything else means the configured default.
+    """
+    t0 = time.monotonic()
+    path = _new_temp(prefix, backend)
+    try:
+        _render_one(gw, text, voice, backend, engine, path)
+        return TtsRender(path=path, engine=backend, seconds=time.monotonic() - t0)
+    except Exception as e:
+        _unlink_quietly(path)
+        if isinstance(e, (TimeoutError, asyncio.TimeoutError)):
+            reason = f"gave no audio within {float(gw.config.TTS_EDGE_WAIT_SECS):g}s"
+        else:
+            reason = f"failed: {e}"
+        error = f"{backend} {reason}"
+    if backend != 'edge' or not gw.config.TTS_EDGE_FALLBACK:
+        return TtsRender(error=error, engine=backend, seconds=time.monotonic() - t0)
+    kokoro = _fallback_kokoro(gw)
+    if kokoro is None:
+        return TtsRender(error=error + '; no Kokoro to fall back to', engine=backend,
+                         seconds=time.monotonic() - t0)
+    print(f"[TTS] Edge {reason}; falling back to Kokoro")
+    path = _new_temp(prefix, 'kokoro')
+    try:
+        _render_one(gw, text, None, 'kokoro', kokoro, path)
+    except Exception as e:
+        _unlink_quietly(path)
+        return TtsRender(error=f"{error}; Kokoro fallback failed too: {e}", engine='kokoro',
+                         seconds=time.monotonic() - t0, fallback_reason=reason)
+    return TtsRender(path=path, engine='kokoro', seconds=time.monotonic() - t0,
+                     fallback_reason=reason)
+
+
+def render_tts_file(gw, text, voice, backend, engine, prefix='tts_'):
+    """render_tts() as (path, error), for callers that only need the file."""
+    r = render_tts(gw, text, voice, backend, engine, prefix=prefix)
+    return r.path, r.error
+
+
+def _apply_tts_speed(gw, path):
+    """Re-time `path` in place by TTS_SPEED (ffmpeg atempo). Leaves the
+    original on any failure."""
+    tts_speed = float(gw.config.TTS_SPEED)
+    if tts_speed == 1.0 or not 0.5 <= tts_speed <= 3.0:
+        return
+    import subprocess as sp
+    speed_path = path + '.speed.mp3'
+    # ffmpeg atempo range is 0.5-2.0; chain filters for values outside
+    filters = []
+    remaining = tts_speed
+    while remaining > 2.0:
+        filters.append('atempo=2.0')
+        remaining /= 2.0
+    filters.append(f'atempo={remaining:.4f}')
+    try:
+        sp.run(['ffmpeg', '-y', '-i', path, '-filter:a', ','.join(filters), speed_path],
+               capture_output=True, timeout=30)
+        if os.path.exists(speed_path) and os.path.getsize(speed_path) > 500:
+            os.replace(speed_path, path)
+            if gw.config.VERBOSE_LOGGING:
+                print(f"[TTS] Speed adjusted to {tts_speed}x")
+        else:
+            print("[TTS] ⚠ Speed adjustment failed, using original")
+    except Exception as speed_err:
+        print(f"[TTS] ⚠ Speed adjustment error: {speed_err}")
+    finally:
+        _unlink_quietly(speed_path)
+
+
+def _check_audio_file(path):
+    """None if `path` looks like playable audio, else why not. Catches the
+    HTML error page gTTS hands back when rate-limited."""
+    size = os.path.getsize(path)
+    if size < 1000:
+        return f"file too small ({size} bytes)"
+    if path.endswith('.wav'):
+        return None
+    with open(path, 'rb') as f:
+        header = f.read(10)
+    if header.startswith(b'<!DOCTYPE') or header.startswith(b'<html'):
+        return "got an HTML error page, not audio (rate limit or network block)"
+    is_mp3 = header.startswith(b'ID3') or (len(header) >= 2 and header[0] == 0xFF
+                                           and (header[1] & 0xE0) == 0xE0)
+    if not is_mp3:
+        return f"not a valid MP3 (header: {header.hex()})"
+    return None
+
+
+def speak_text_report(gw, text, voice=None):
+    """Synthesise `text` and queue it to transmit. Returns a dict:
+    ok, error, engine (the one that actually spoke), seconds (synthesis
+    time) and fallback (why Edge was replaced by Kokoro, or '').
+
+    voice: a voice number on edge/gTTS, a Kokoro voice id on Kokoro;
+    None means TTS_DEFAULT_VOICE / KOKORO_DEFAULT_VOICE.
+    """
+    report = {'ok': False, 'error': '', 'engine': '', 'seconds': 0.0, 'fallback': ''}
+    _backend, _engine = tts_snapshot(gw)
+    if not _engine:
+        report['error'] = "TTS not available (install edge-tts or gtts)"
+        gw.notify(report['error'])
+        return report
+    ps = gw.playback_source
+    if not ps:
+        report['error'] = "playback source not available"
+        gw.notify("TTS failed: " + report['error'])
+        return report
+
+    if gw.config.VERBOSE_LOGGING:
+        print(f"\n[TTS] Generating speech ({len(text)} chars)")
+    r = render_tts(gw, text, voice, _backend, _engine, prefix='tts_')
+    report.update(engine=r.engine, seconds=round(r.seconds, 2), fallback=r.fallback_reason)
+    if r.path is None:
+        report['error'] = r.error
+        print(f"[TTS] ✗ {r.error} ({r.summary()})")
+        return report
+    print(f"[TTS] {r.summary()}, {len(text)} chars")
+
+    # The file is only needed until queue_file has decoded it to PCM, so it
+    # is removed on every path out of here (it used to stay in /tmp).
+    try:
+        _apply_tts_speed(gw, r.path)
+        bad = _check_audio_file(r.path)
+        if bad:
+            report['error'] = f"{r.engine} {bad}"
+            print(f"[TTS] ✗ {report['error']}")
+            return report
+
+        # Boost playback volume for TTS; reset to 1.0 when the file ends.
+        original_volume = ps.volume
+        ps.volume = gw.config.TTS_VOLUME
+        if not ps.queue_file(r.path, target_rms_db=gw.config.TTS_TARGET_RMS_DB):
+            ps.volume = original_volume
+            report['error'] = "could not queue the audio for playback"
+            print(f"[TTS] ✗ {report['error']}")
+            return report
+
+        report['ok'] = True
+        return report
+    except Exception as e:
+        report['error'] = f"{type(e).__name__}: {e}"
+        print(f"[TTS] Error: {report['error']}")
+        return report
+    finally:
+        _unlink_quietly(r.path)
+
+
+def speak_text(gw, text, voice=None):
+    """Generate TTS audio from text and queue it to transmit. True if queued."""
+    return speak_text_report(gw, text, voice=voice)['ok']
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +410,7 @@ def _cmd_play(gw, args):
             path = gw.playback_source.file_status[key]['path']
             filename = gw.playback_source.file_status[key].get('filename', '')
             if path:
-                gw.playback_source.queue_file(path)
+                gw.playback_source.queue_file(path, trim_tail=True)
                 gw.send_text_message(f"Playing: {filename}")
             else:
                 gw.send_text_message(f"No file on key {key}")
@@ -371,8 +432,7 @@ def _cmd_cw(gw, args):
         pcm = generate_cw_pcm(args, gw.config.CW_WPM,
                               gw.config.CW_FREQUENCY, 48000)
         if gw.config.CW_VOLUME != 1.0:
-            pcm = np.clip(pcm.astype(np.float32) * gw.config.CW_VOLUME,
-                          -32768, 32767).astype(np.int16)
+            pcm = apply_gain(pcm.astype(np.float32), gw.config.CW_VOLUME)
         import wave
         tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False, prefix='cw_')
         tmp.close()
@@ -439,9 +499,8 @@ def _cmd_status(gw, args):
         sources.append(f"SDR2 ({'muted' if gw.sdr2_muted else 'active'})")
     if gw.remote_audio_source:
         sources.append(f"Remote ({'muted' if gw.remote_audio_muted else 'active'})")
-    if hasattr(gw, 'announce_source') and gw.announce_source:
-        ann_muted = getattr(gw, 'announce_muted', False)
-        sources.append(f"Announce ({'muted' if ann_muted else 'active'})")
+    if gw.announce_input_source:
+        sources.append(f"Announce ({'muted' if gw.announce_input_muted else 'active'})")
     if sources:
         s.append(f"  Sources: {', '.join(sources)}")
 
@@ -526,7 +585,7 @@ def _cmd_id(gw, args):
     if gw.playback_source:
         info = gw.playback_source.file_status['0']
         if info['path']:
-            gw.playback_source.queue_file(info['path'])
+            gw.playback_source.queue_file(info['path'], trim_tail=True)
             gw.send_text_message(f"Playing station ID: {info['filename']}")
         else:
             gw.send_text_message("No station ID file on slot 0")
@@ -557,7 +616,7 @@ def _cmd_smart(gw, args):
 
 def _cmd_endpoints(gw, args):
     """!endpoints / !ep: list link endpoints with their last reported health."""
-    eps = getattr(gw, 'link_endpoints', {})
+    eps = gw.link_endpoints
     if not eps:
         gw.send_text_message("No link endpoints connected")
     else:
@@ -580,7 +639,7 @@ def _cmd_endpoints(gw, args):
 
 def _cmd_loop(gw, args):
     """!loop: report how many buses and segments the loop recorder holds."""
-    if hasattr(gw, 'loop_recorder') and gw.loop_recorder:
+    if gw.loop_recorder:
         lr = gw.loop_recorder
         buses = lr.get_active_buses() if hasattr(lr, 'get_active_buses') else []
         total = sum(lr.get_segment_count(b) for b in buses) if hasattr(lr, 'get_segment_count') else 0
@@ -666,7 +725,9 @@ def on_text_message(gw, text_message):
         message = unescape(re.sub(r'<[^>]+>', '', raw_msg)).strip()
 
         if gw.config.VERBOSE_LOGGING:
-            print(f"[Mumble Text] {sender_name}: {message}")
+            # The command word only: what follows !speak or !cw is private.
+            what = message.split(None, 1)[0] if message.startswith('!') else 'chat'
+            print(f"[Mumble Text] {sender_name}: {what} ({len(message)} chars)")
 
         # Ignore if not a command
         if not message.startswith('!'):
@@ -698,34 +759,34 @@ def on_text_message(gw, text_message):
 def trigger_playback(gw, queue_fn, label="playback", volume=None):
     """Shared playback trigger used by soundboard keys and the fart synth.
 
-    Handles the play-sequence counter that lets a newer press supersede an in-flight one, the immediate
-    stop, and the background enqueue. `queue_fn(pb) -> bool` does the actual
-    enqueue (e.g. ``pb.queue_file(path)`` or ``pb.queue_pcm(bytes)``). `volume`
+    Handles the immediate stop and the background enqueue, which a newer press
+    or a stop cancels. `queue_fn(pb, gen) -> bool` does the actual enqueue (e.g.
+    ``pb.queue_file(path, gen=gen)`` or ``pb.queue_pcm(data, gen=gen)``). `volume`
     overrides the playback gain for this clip (None = leave as-is)."""
     pb = gw.playback_source
     if not pb:
         return
 
     # Stop current playback immediately, then enqueue in a background thread so
-    # the HTTP/keyboard caller returns fast. The lock serializes concurrent
-    # enqueues; the sequence counter discards earlier in-flight ones.
-    pb._play_seq += 1
-    my_seq = pb._play_seq
-    pb.stop_playback()
+    # the HTTP/keyboard caller returns fast. Any later stop or press raises the
+    # stop number, which cancels this clip even if it is half decoded.
+    print(f"[Playback] Pressed: {label}")
+    gen = pb.stop_playback(reason='new press')
 
-    def _bg_play(_pb=pb, _seq=my_seq, _gw=gw, _fn=queue_fn, _label=label, _vol=volume):
-        """Enqueue the clip unless a newer press has already superseded it."""
+    def _bg_play():
+        """Enqueue the clip unless a newer press or a stop has superseded it."""
         try:
-            with _pb._play_lock:
-                if _pb._play_seq != _seq:
-                    return  # A newer press superseded this one
-                if _vol is not None:
-                    _pb.volume = _vol
-                if not _fn(_pb):
-                    _gw.notify(f"Playback failed: {_label}")
+            with pb._play_lock:
+                if pb._stop_gen != gen:
+                    print(f"[Playback] Cancelled before loading: {label}")
+                    return
+                if volume is not None:
+                    pb.volume = volume
+                if not queue_fn(pb, gen) and pb._stop_gen == gen:
+                    gw.notify(f"Playback failed: {label}")
         except Exception as e:
             print(f"\n[Playback] Error in background playback enqueue: {e}")
-            _gw.notify(f"Playback error: {e}")
+            gw.notify(f"Playback error: {e}")
     threading.Thread(target=_bg_play, daemon=True, name="Playback-Queue").start()
 
 
@@ -793,7 +854,7 @@ def handle_key(gw, char):
     elif char == 'e':
         gw.config.ENABLE_ECHO_CANCELLATION = not gw.config.ENABLE_ECHO_CANCELLATION
     elif char == 'p':
-        if gw.aioc_device or str(getattr(gw.config, 'PTT_METHOD', 'aioc')).lower() != 'aioc':
+        if gw.aioc_device or str(gw.config.PTT_METHOD).lower() != 'aioc':
             gw.manual_ptt_mode = not gw.manual_ptt_mode
             gw._pending_ptt_state = gw.manual_ptt_mode
             gw._trace_events.append((time.monotonic(), 'ptt', 'on' if gw.manual_ptt_mode else 'off'))
@@ -821,10 +882,12 @@ def handle_key(gw, char):
             gw.speaker_muted = not gw.speaker_muted
             gw._trace_events.append((time.monotonic(), 'spk_mute', 'on' if gw.speaker_muted else 'off'))
     elif char == 'y':
-        if gw.kv4p_plugin:
-            # Toggle mute on the first connected kv4p endpoint via the proxy
-            new_state = not gw.kv4p_plugin.muted
-            gw.kv4p_plugin.muted = new_state
+        import kv4p_endpoints
+        kv4p = kv4p_endpoints.first_endpoint(gw)
+        if kv4p:
+            # Toggle mute on the first connected kv4p endpoint
+            new_state = not kv4p.muted
+            kv4p.muted = new_state
             gw._trace_events.append((time.monotonic(), 'kv4p_mute', 'on' if new_state else 'off'))
     elif char == 'l':
         if gw.cat_client:
@@ -847,10 +910,10 @@ def handle_key(gw, char):
         if gw.playback_source and char in gw.playback_source.file_status:
             stored_path = gw.playback_source.file_status[char]['path']
             if stored_path:
-                _vol = getattr(gw.config, 'PLAYBACK_VOLUME', 4.0)
+                _vol = gw.config.PLAYBACK_VOLUME
                 trigger_playback(
                     gw,
-                    lambda pb, _p=stored_path: pb.queue_file(_p),
+                    lambda pb, gen, _p=stored_path: pb.queue_file(_p, gen=gen, trim_tail=True),
                     label=os.path.basename(stored_path),
                     volume=_vol,
                 )

@@ -1,0 +1,239 @@
+diff -ruN a/SoapySDRPlay.hpp b/SoapySDRPlay.hpp
+--- a/SoapySDRPlay.hpp	2026-12-26 15:16:29.072014882 -0800
++++ b/SoapySDRPlay.hpp	2026-12-26 15:16:29.075179670 -0800
+@@ -25,6 +25,7 @@
+  */
+ #pragma once
+ 
++#include "stream_lag.h"
+ #include <SoapySDR/Device.hpp>
+ #include <SoapySDR/Logger.h>
+ #include <SoapySDR/Types.h>
+@@ -336,6 +337,7 @@
+     /// second tuner was configured with before the stream started is lost
+     /// unless it is written again - see activateStream().
+     void restoreTunerB(const sdrplay_api_RxChannelParamsT &saved);
++    bool initStream(void);
+ 
+ #ifdef SHOW_SERIAL_NUMBER_IN_MESSAGES
+     void SoapySDR_log(const SoapySDRLogLevel logLevel, const char *message) const;
+@@ -479,6 +481,13 @@
+     };
+ 
+     SoapySDRPlayStream *_streams[2];
++
++    // see stream_lag.h
++    void resyncIfLate(SoapySDRPlayStream *stream);
++    StreamLag streamLag;
++    QuietTime quietTime;
++    double lastResync = 0, lagLookedAt = 0;
++    bool resyncFailed = false;
+     int _streamsRefCount[2];
+ 
+     constexpr static double defaultRspDuoSampleFreq = 6000000;
+diff -ruN a/Streaming.cpp b/Streaming.cpp
+--- a/Streaming.cpp	2026-12-26 15:16:29.072048770 -0800
++++ b/Streaming.cpp	2026-12-26 15:16:29.075214819 -0800
+@@ -62,6 +62,7 @@
+ {
+     SoapySDRPlay *self = (SoapySDRPlay *)cbContext;
+     cbMonitorA.packet(params->firstSampleNum, numSamples, reset, params->grChanged, params->rfChanged, params->fsChanged, CbMonitor::clock());
++    self->streamLag.packet(params->firstSampleNum, numSamples, StreamLag::clock());
+     return self->rx_callback(xi, xq, params, numSamples, 0);
+ }
+ 
+@@ -499,8 +500,6 @@
+         return 0;
+     }
+ 
+-    sdrplay_api_ErrT err;
+-
+     std::lock_guard <std::mutex> lock(_general_state_mutex);
+ 
+     // Enable (= sdrplay_api_DbgLvl_Verbose) API calls tracing,
+@@ -516,6 +515,13 @@
+         params->tunerParams.dcOffsetTuner.trackTime = 63;
+     }
+ 
++    lastResync = StreamLag::clock();
++    return initStream() ? 0 : SOAPY_SDR_NOT_SUPPORTED;
++}
++
++// Starts the device streaming. The caller holds _general_state_mutex.
++bool SoapySDRPlay::initStream(void)
++{
+     // Init() copies channel A over channel B, so what the second tuner was
+     // configured with has to be kept here and written back afterwards.
+     sdrplay_api_RxChannelParamsT tunerB;
+@@ -531,18 +537,61 @@
+     deviceParams->devParams->mode = sdrplay_api_BULK;
+ #endif
+ 
+-    err = sdrplay_api_Init(device.dev, &cbFns, (void *)this);
++    streamLag.restart(getSampleRate(SOAPY_SDR_RX, 0));
++    sdrplay_api_ErrT err = sdrplay_api_Init(device.dev, &cbFns, (void *)this);
+     if (err != sdrplay_api_Success)
+     {
+         SoapySDR_logf(SOAPY_SDR_ERROR, "error in activateStream() - Init() failed: %s", sdrplay_api_GetErrorString(err));
+-        return SOAPY_SDR_NOT_SUPPORTED;
++        return false;
+     }
+ 
+     streamActive = true;
+ 
+     if (isDualTuner()) restoreTunerB(tunerB);
+ 
+-    return 0;
++    return true;
++}
++
++// Stops and starts the stream when it has fallen too far behind real time, see
++// stream_lag.h. Called by the reading thread between two buffers, so nobody
++// holds samples from before. The settings stay in deviceParams and go back to
++// the device with Init().
++void SoapySDRPlay::resyncIfLate(SoapySDRPlayStream *stream)
++{
++    // an RSPduo shared with another program cannot be stopped on its own
++    if (device.hwVer == SDRPLAY_RSPduo_ID && (device.rspDuoMode == sdrplay_api_RspDuoMode_Master ||
++                                              device.rspDuoMode == sdrplay_api_RspDuoMode_Slave)) return;
++    const double now = StreamLag::clock();
++    if (now - lagLookedAt < 2 / STREAM_LAG_SPEEDUP) return;
++    lagLookedAt = now;
++
++    if (!resyncFailed)
++    {
++        const StreamLag::State s = streamLag.state();
++        const double quiet = quietTime.seconds(now);
++        const char *why = resyncReason(s, quiet, now - lastResync);
++        if (why == 0) return;
++        syslog(LOG_WARNING, "resync: stream %.0f ms late after %.0f min, %s", s.lag * 1e3, (now - lastResync) / 60, why);
++    }
++
++    std::lock_guard <std::mutex> lock(_general_state_mutex);
++    lastResync = now;
++    if (!resyncFailed)
++    {
++        sdrplay_api_ErrT err = sdrplay_api_Uninit(device.dev);
++        if (err != sdrplay_api_Success)
++        {
++            syslog(LOG_WARNING, "resync: Uninit() failed, stream left as it is: %s", sdrplay_api_GetErrorString(err));
++            return;
++        }
++        streamActive = false;
++    }
++    // what is still buffered is from before the gap
++    stream->reset = true;
++    const bool ok = initStream();
++    if (ok) syslog(LOG_WARNING, "resync: stream running again after %.0f ms", (StreamLag::clock() - now) * 1e3);
++    else if (!resyncFailed) syslog(LOG_WARNING, "resync: Init() failed, trying again every 2 s");
++    resyncFailed = !ok;
+ }
+ 
+ int SoapySDRPlay::deactivateStream(SoapySDR::Stream *stream, const int flags, const long long timeNs)
+@@ -563,6 +612,11 @@
+                              long long &timeNs,
+                              const long timeoutUs)
+ {
++    {
++        SoapySDRPlayStream *s = reinterpret_cast<SoapySDRPlayStream *>(stream);
++        if ((streamActive || resyncFailed) && s->nElems == 0) resyncIfLate(s);
++    }
++
+     // the API requests us to wait until either the
+     // timeout is reached or the stream is activated
+     if (!streamActive)
+diff -ruN a/stream_lag.h b/stream_lag.h
+--- a/stream_lag.h	1969-12-31 16:00:00.000000000 -0800
++++ b/stream_lag.h	2026-12-26 15:16:29.074776550 -0800
+@@ -0,0 +1,91 @@
++// How far the samples we are handed run behind real time, and when to do
++// something about it.
++//
++// The SDRplay API (seen with 3.15.2) hands the samples over through a ring of
++// 1.032 s. The reading side slowly falls behind; once it is a whole ring late
++// the writer laps it, and blocks from two moments 1.032 s apart come out mixed
++// for minutes (choppy audio every 3 to 6 hours). Starting the stream again
++// before that happens is meant to put the reader back at the front.
++#pragma once
++#include <sys/stat.h>
++#include <time.h>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#ifndef STREAM_LAG_SPEEDUP      // the tests run the waiting times faster
++#define STREAM_LAG_SPEEDUP 1.0
++#endif
++#ifndef STREAM_LAG_STATS_FILE   // rtl_airband's, rewritten every 2 s
++#define STREAM_LAG_STATS_FILE "/dev/shm/rtl_airband_stats.txt"
++#endif
++
++class StreamLag {
++public:
++    struct State { double lag; bool burst; bool usable; };
++    // before every start of the stream, with no callbacks running
++    void restart(double sampleRate) {
++        std::lock_guard<std::mutex> l(m);
++        fs = sampleRate; started = haveBase = checked = burst = bad = false; count = 0; lagNow = 0; bigJumps = 0;
++    }
++    // every packet, from the callback
++    void packet(unsigned first, unsigned n, double now) {
++        std::lock_guard<std::mutex> l(m);
++        if (!started) { started = true; t0 = windowAt = now; low = 1e9; next = first; }
++        int jump = (int)(first - next);
++        if (std::abs((double)jump) > 1e9) jump = 0;             // the API's counter starting over (2^32 / 3)
++        if (std::abs(jump) >= 32256 && ++bigJumps >= 4) burst = true;   // half a block or more: lapped
++        count += (long long)n + jump; next = first + n;
++        const double late = (now - t0) - count / fs;
++        if (late < low) low = late;
++        // packets come in lumps and threads get delayed, so only the earliest of each window counts
++        if (now - windowAt < 10 / STREAM_LAG_SPEEDUP) return;
++        if (!haveBase) { base = low; haveBase = true; }
++        lagNow = low - base; low = 1e9; windowAt = now;
++        if (!checked && now - t0 >= 60 / STREAM_LAG_SPEEDUP) {
++            checked = true;                                      // numbers not counting at fs: we would measure nonsense
++            if (!burst && std::fabs(lagNow) > 0.01 * (now - t0) + 0.1) bad = true;
++        }
++    }
++    State state() { std::lock_guard<std::mutex> l(m); return State{lagNow, burst, checked && !bad}; }
++    static double clock() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
++private:
++    std::mutex m;
++    double fs = 0, t0 = 0, windowAt = 0, low = 0, base = 0, lagNow = 0;
++    long long count = 0; unsigned next = 0, bigJumps = 0;
++    bool started = false, haveBase = false, checked = false, burst = false, bad = false;
++};
++
++// How long no channel of rtl_airband has been open. 0 = busy or not known.
++class QuietTime {
++public:
++    double seconds(double now) {
++        struct stat st; long long sum = 0; bool any = false;
++        FILE *f = fopen(STREAM_LAG_STATS_FILE, "r");
++        if (f && fstat(fileno(f), &st) == 0 && time(0) - st.st_mtime <= 10) {
++            char line[256];
++            while (fgets(line, sizeof line, f)) {
++                if (strncmp(line, "channel_activity_counter{", 25) != 0) continue;
++                const char *v = strrchr(line, '}');
++                if (v) { sum += atoll(v + 1); any = true; }
++            }
++        }
++        if (f) fclose(f);
++        if (!any) { known = false; return 0; }
++        if (!known || sum != last) { known = true; last = sum; since = now; }
++        return now - since;
++    }
++private:
++    bool known = false; long long last = 0; double since = 0;
++};
++
++// Why to start the stream again now, or 0.
++inline const char *resyncReason(const StreamLag::State &s, double quiet, double sinceLast) {
++    if (sinceLast < 600 / STREAM_LAG_SPEEDUP) return 0;          // never in a loop, also when it did not help
++    if (s.burst) return "samples already mixed";
++    if (!s.usable) return 0;
++    if (s.lag >= 0.80) return "too late to wait for a quiet moment";
++    if (s.lag >= 0.30 && quiet >= 20 / STREAM_LAG_SPEEDUP) return "quiet moment";
++    return 0;
++}

@@ -1,6 +1,6 @@
 /* Radio Gateway — gateway-specific styles. The shared house style (fonts, --t-* tokens, base elements,
-   buttons, status colours, form wells) is rig.css; @import puts it first. */
-@import url('/pages/rig.css');
+   buttons, status colours, form wells) is rig.css. Pages link rig.css first
+   themselves (an @import here made it a second, serial download). */
 /* page padding of the gateway's own pages (rig.css leaves body padding to each app) */
 body { padding: var(--s-3) var(--s-4) var(--s-4); }
 /* Status grid rows (key/value readouts) — label above value reads faster
@@ -16,7 +16,6 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
 .bar { display: inline-block; height: 10px; border-radius: 1px; min-width: 4px; vertical-align: middle; }
 .bar-pct { display: inline-block; width: 3.5em; text-align: right; color: var(--t-text-dim); font-size: var(--f-xs); }
 .bar-rx { background: var(--t-ok); }
-.bar-tx { background: var(--t-err); }
 
 /* Panels — faceplate sections. A top highlight + bottom shade reads as a
    machined plate rather than a floating card; no drop shadow. */
@@ -47,21 +46,6 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
   color: var(--t-text-dim);
 }
 
-/* Hero — the single "what you came here for" block on a page.
-   At most one per page. Reads as the radio's display window: smoked
-   glass, amber type. */
-.hero {
-  position: relative;
-  background: var(--t-glass);
-  border: 1px solid #000;
-  border-radius: var(--r-md);
-  padding: var(--s-4);
-  margin-top: var(--s-3);
-  box-shadow:
-    inset 0 2px 8px rgba(0,0,0,0.6),
-    0 0 0 1px var(--t-border);
-}
-
 /* Monochrome icon system — CSS mask approach lets us color glyphs via
    `color` inheritance, just like text. Usage: <span class="icon icon-mic"></span>.
    Add new glyphs by defining --icon-mask on a new .icon-xxx class. */
@@ -74,21 +58,12 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
           mask: var(--icon-mask) no-repeat center / contain;
   flex-shrink: 0;
 }
-.icon-sm { width: 12px; height: 12px; }
-.icon-lg { width: 18px; height: 18px; }
 
 .icon-mic     { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 8 1zm-4.5 6a.5.5 0 0 1 1 0 3.5 3.5 0 0 0 7 0 .5.5 0 0 1 1 0 4.5 4.5 0 0 1-4 4.47V13h2a.5.5 0 0 1 0 1h-5a.5.5 0 0 1 0-1h2v-1.53A4.5 4.5 0 0 1 3.5 7z'/></svg>"); }
 .icon-play    { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 3l9 5-9 5z'/></svg>"); }
 .icon-stop    { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 3h10v10H3z'/></svg>"); }
 .icon-refresh { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 2.5V1L4.5 4 8 7V5.5a2.5 2.5 0 1 1-2.5 2.5H4a4 4 0 1 0 4-5.5z'/></svg>"); }
-.icon-dot     { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='4'/></svg>"); }
 .icon-record  { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='5'/></svg>"); }
-.icon-chev-r  { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M6 3l5 5-5 5V3z'/></svg>"); }
-.icon-chev-d  { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 6l5 5 5-5H3z'/></svg>"); }
-.icon-arrow-r { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 7h8.5l-3-3L9.5 3 14 7.5 9.5 12 8.5 11l3-3H3z'/></svg>"); }
-.icon-warn    { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1L0.5 14h15L8 1zm0 4.5l.5 5h-1l-.5-5h1zm-.5 6.5h1v1h-1v-1z'/></svg>"); }
-.icon-signal  { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1 13h2v2H1v-2zm4-3h2v5H5v-5zm4-3h2v8H9V7zm4-4h2v12h-2V3z'/></svg>"); }
-.icon-close   { --icon-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3.5 2.5l10 10-1 1-10-10 1-1zm10 0l-10 10-1-1 10-10 1 1z'/></svg>"); }
 
 
 /* Tags — short category markers (CF, LAN, Band A, encoder mode).
@@ -144,7 +119,7 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
 
 /* Readouts — the one bold element. Seven-segment digits in backlit amber.
    .seg is the opt-in utility; the legacy class names keep working. */
-.freq-display, .hero-num, .seg {
+.freq-display, .seg {
   font-family: var(--font-display);
   font-weight: 400;
   letter-spacing: 0.04em;
@@ -156,9 +131,6 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
 .metric-lg .metric-value {
   text-shadow: 0 0 12px color-mix(in srgb, var(--t-accent) 35%, transparent);
 }
-.phosphor-green { text-shadow: 0 0 12px color-mix(in srgb, var(--t-ok) 40%, transparent); }
-.phosphor-amber { text-shadow: 0 0 12px color-mix(in srgb, var(--t-accent) 40%, transparent); }
-.phosphor-red   { text-shadow: 0 0 12px color-mix(in srgb, var(--t-err) 40%, transparent); }
 
 /* Empty state — for panels with no data yet. Say what to do, not how it
    feels. Don't use for error states. */
@@ -185,30 +157,16 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
 }
 
 /* Identity — "which gateway am I looking at?" anchor. */
-.identity-strip, .id-cluster {
+.id-cluster {
   font-size: var(--f-sm);
   color: var(--t-text-dim);
-}
-.identity-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--s-4);
-  padding: var(--s-2) var(--s-3);
-  margin-bottom: var(--s-3);
-  background: var(--t-panel);
-  border: 1px solid var(--t-border);
-  border-radius: var(--r-sm);
-}
-.id-cluster {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
 }
-.id-call  { color: var(--t-text); font-weight: 700; letter-spacing: 0.06em; }
 .id-site  { color: var(--t-text-dim); }
 .id-clock { color: var(--t-accent); }
 .id-sep   { color: var(--t-text-mute); }
-.identity-strip .id-clock { margin-left: auto; }
 
 /* Toasts — annunciator style: panel-bg + lamp edge. */
 .toast-stack {
@@ -268,7 +226,7 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
   transition: width 220ms cubic-bezier(.06, .9, .25, 1);
 }
 
-.vu, .lvl-bar.vu, .vad-bar.vu, .bar-wrap.vu {
+.vu, .bar-wrap.vu {
   position: relative;
   isolation: isolate;
   /* Slim hairline ticks at -10, -3, 0 dB only — barely there, just enough
@@ -333,7 +291,7 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
 }
 
 /* Threshold marker variant (used on the VAD bar for setpoint indicator) */
-.vu .bar-mark, .vu .vad-mark {
+.vu .bar-mark {
   z-index: 1;
   background: var(--t-text);
   opacity: 0.55;
@@ -477,3 +435,12 @@ body { padding: var(--s-3) var(--s-4) var(--s-4); }
                     border: 1px solid transparent; border-radius: var(--r-sm); }
 .rgc-range button:hover { color: var(--t-text); }
 .rgc-range button.on { color: var(--t-accent); border-color: var(--t-border-hi); background: var(--t-btn); }
+
+
+/* Wide tables scroll sideways inside their card on a phone instead of
+   widening the page. common.js wraps every table in the page source;
+   pages that build a table in script wrap it themselves. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+
+/* Tone 400 / Tone 1k pair (toneButtons in common.js) */
+[data-tones] { display: inline-flex; gap: var(--s-1); }

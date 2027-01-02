@@ -73,9 +73,9 @@ class SpeakerID:
         self._split_mod = _split
         self.split = bool(config.SPEAKER_ID_SPLIT)
         self.split_at = float(config.SPEAKER_ID_SPLIT_AT)
-        self.split_veto = bool(getattr(config, 'SPEAKER_ID_SPLIT_VETO', True))
-        self.veto_at = float(getattr(config, 'SPEAKER_ID_SPLIT_VETO_AT', 0.65))
-        self.veto_min_n = int(getattr(config, 'SPEAKER_ID_SPLIT_VETO_MIN_N', 3))
+        self.split_veto = bool(config.SPEAKER_ID_SPLIT_VETO)
+        self.veto_at = float(config.SPEAKER_ID_SPLIT_VETO_AT)
+        self.veto_min_n = int(config.SPEAKER_ID_SPLIT_VETO_MIN_N)
         self._alert_last = {}
         self.quality = {}          # window -> store.quality(), refreshed every 10 min when idle
         self._uls = uls
@@ -251,7 +251,7 @@ class SpeakerID:
                 return
         try:
             if not self._seeded:
-                tl = getattr(self._gateway, 'transcription_log', None) if self._gateway else None
+                tl = self._gateway.transcription_log if self._gateway else None
                 n = self._ident.regulars.seed_from_log(tl, self._uls.valid) if tl else 0
                 self._seeded = True
                 print(f'  [SpeakerID] regulars seeded from the transcription log: {n} callsign '
@@ -549,7 +549,7 @@ class SpeakerID:
         last = self._alert_last.get(ident['id'])
         if last is not None and now - last < self.ALERT_COOLDOWN:
             return
-        notifier = getattr(self._gateway, 'email_notifier', None) if self._gateway else None
+        notifier = self._gateway.email_notifier if self._gateway else None
         if notifier is None or not notifier.is_configured():
             self.counters['alert_no_email'] += 1
             return

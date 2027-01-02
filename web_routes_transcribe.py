@@ -4,6 +4,7 @@
 
 from log_util import log_exc
 import json as json_mod
+from web.reply import send_json
 
 
 
@@ -18,7 +19,7 @@ def handle_transcription_query(handler, parent):
         if not question:
             result = {'ok': False, 'error': 'No question provided.'}
         else:
-            tl = getattr(parent.gateway, 'transcription_log', None) if parent.gateway else None
+            tl = parent.gateway.transcription_log if parent.gateway else None
             if not tl:
                 result = {'ok': False, 'error': 'Transcription log not available.'}
             else:
@@ -144,7 +145,6 @@ def handle_transcribe_config(handler, parent):
                 _parts = _v.split('/', 1)
                 tx._model_key = _v
                 tx._engine = _parts[0]
-                tx._model_size = _parts[1]
                 tx._save()
                 result = {'ok': True, 'note': 'model change takes effect on restart'}
         elif key == 'mode':
@@ -215,8 +215,5 @@ def handle_transcribe_config(handler, parent):
             result = {'ok': False, 'error': f'unknown key: {key}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
+    send_json(handler, result)
     return

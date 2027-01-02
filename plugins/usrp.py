@@ -25,7 +25,8 @@ Wire format (verified against DVSwitch/USRP_Client pyUC.py):
 
 Rate bridging: bus is 48 kHz s16 mono (2400 samples / 50 ms chunk); USRP is
 8 kHz (160 samples / 20 ms frame). We resample x6 on RX and /6 on TX with
-scipy.signal.resample_poly.
+gateway_link.StreamResampler (resample_poly's filter, its state carried from
+frame to frame so no boundary clicks).
 
 Audio format on the bus everywhere: 48000 Hz, signed 16-bit LE, mono.
 One chunk = 2400 samples = 4800 bytes = 50 ms.
@@ -48,12 +49,9 @@ from struct import Struct
 
 import numpy as np
 
-try:
-    from scipy.signal import resample_poly
-except ImportError:  # pragma: no cover - scipy is a hard dep of the gateway
-    resample_poly = None
+from gateway_link import StreamResampler
 
-from audio_util import apply_gain, pcm_level
+from audio_util import apply_gain, decay_level, pcm_level
 
 # Plugin contract capability flags
 try:
@@ -151,8 +149,10 @@ class _NodeBook:
                         'last_used': float(ent.get('last_used', 0) or 0),
                         'uses': int(ent.get('uses', 0) or 0),
                     }
+        except FileNotFoundError:
+            pass                        # first run: no book yet
         except (OSError, ValueError, AttributeError):
-            pass
+            log_exc()
         self._migrate_recents_locked()
 
     def _migrate_recents_locked(self):
@@ -186,7 +186,7 @@ class _NodeBook:
             from atomic_json import save_json
             save_json(self.path, {'nodes': self._d}, indent=1)
         except (OSError, ImportError):
-            pass
+            log_exc()
 
     def all(self):
         """Entries as a list, most recently used first."""
@@ -240,387 +240,9 @@ NODE_BOOK = _NodeBook(os.path.join(_gw_root(), 'usrp_nodes.json'))
 
 
 # ── control panel page ─────────────────────────────────────────────
-_PANEL_HTML = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__LABEL__ — node __NODE__</title>
-<style>
-  /* This panel is standalone — it does NOT load common.css, so the theme
-     vars it references have to be defined here. They were not: every
-     `color:var(--t-err)` in this file resolved to nothing and silently
-     inherited, so the link-reconnect warning had never once shown a colour.
-     Values mirror web_pages/common.css. */
-  :root { color-scheme: dark;
-          --t-accent:#4fd6e6; --t-ok:#5dc47a;
-          --t-warn:#e89d3c;   --t-err:#e04848; }
-  body { font-family: system-ui, sans-serif; background:#14171c; color:#e6e9ef;
-         margin:0; padding:1.2rem; }
-  h1 { font-size:1.1rem; margin:0 0 .2rem; }
-  .sub { color:#8b94a3; font-size:.8rem; margin-bottom:1rem; }
-  .card { background:#1c2128; border:1px solid #2a313b; border-radius:10px;
-          padding:1rem; margin-bottom:1rem; max-width:560px; }
-  .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
-  input[type=text] { background:#0f1216; border:1px solid #2a313b; color:#e6e9ef;
-          border-radius:7px; padding:.5rem .6rem; font-size:1rem; width:8rem; }
-  button { border:0; border-radius:7px; padding:.5rem .9rem; font-size:.9rem;
-          cursor:pointer; color:#fff; }
-  .b-conn { background:#2f9e44; } .b-mon { background:#1971c2; }
-  .b-dis { background:#5c636e; } .b-all { background:#c92a2a; }
-  button:active { transform:translateY(1px); }
-  .links { list-style:none; padding:0; margin:.4rem 0 0; }
-  .links li { display:flex; justify-content:space-between; align-items:center;
-          padding:.4rem .2rem; border-bottom:1px solid #232a33; }
-  .pill { display:inline-block; padding:.1rem .5rem; border-radius:999px;
-          font-size:.72rem; font-weight:600; }
-  .on { background:#2f9e44; } .off { background:#3a424d; color:#9aa3b0; }
-  .stat { display:grid; grid-template-columns:auto auto; gap:.2rem 1rem;
-          font-size:.82rem; color:#b9c1cd; }
-  .stat b { color:#e6e9ef; font-weight:600; }
-  .msg { font-size:.78rem; color:#8b94a3; margin-top:.6rem; min-height:1em;
-         word-break:break-word; }
-  .none { color:#6b7480; font-size:.85rem; }
-  .links li small { color:#6b7480; font-size:.72rem; margin-left:.4rem; }
-  /* Saved-node / kept-connected rows. The plain .links li above is
-     space-between with loose children, so the buttons track the length of
-     each label and stagger down the list. These rows are a fixed column
-     grid instead: node number, then name, then actions — so the buttons sit
-     on the same x no matter what you type into the name field. */
-  .links li.arow { display:grid; align-items:center; gap:.5rem;
-          grid-template-columns:5.5rem minmax(0,1fr) auto; }
-  .arow .nodenum { font-variant-numeric:tabular-nums; color:#b9c1cd; }
-  /* Node number doubles as a link to that node's AllStarLink stats page.
-     It lives in its own fixed column, so making it the link keeps the row
-     alignment intact instead of adding a third thing to the button group. */
-  /* Not scoped to .arow: every node number on this page is a stats link,
-     including the connected/conference lists and the header. */
-  a.nodenum { color:var(--t-accent); text-decoration:none; }
-  a.nodenum:hover, a.nodenum:focus { text-decoration:underline; }
-  /* Names are capped at 30 chars server-side; ellipsis is the backstop so a
-     pasted-in long one can never push the buttons out of line. */
-  .arow .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .arow .nm small { margin-left:0; display:block; }
-  .arow .acts { display:flex; gap:.35rem; justify-content:flex-end; }
-  .arow .acts button { min-width:4.4rem; }
-  .links li.indirect { opacity:.6; }
-  .links li.indirect span::before { content:'\\21B3 '; color:#6b7480; }
-  .grouplbl { color:#8b94a3; font-size:.72rem; text-transform:uppercase;
-              letter-spacing:.04em; margin:.6rem 0 .1rem; }
-</style></head><body>
-<h1>__LABEL__ — node <a class="nodenum" href="https://stats.allstarlink.org/stats/__NODE__" target="_blank" rel="noopener noreferrer" title="AllStarLink stats for this node">__NODE__</a></h1>
-<div class="sub" id="amiline">via USRP bridge</div>
-<div class="card" id="node-down" style="display:none;border-color:var(--t-err);color:var(--t-err);font-weight:600"></div>
-
-<div class="card">
-  <div class="row">
-    <input type="text" id="node" inputmode="numeric" placeholder="node #">
-    <select id="book" title="saved nodes — shared with the other AllStar panel"
-            onchange="if(this.value){document.getElementById('node').value=this.value;} this.selectedIndex=0;">
-      <option value="">saved ▾</option>
-    </select>
-    <button class="b-conn" onclick="act('connect','transceive')">Connect</button>
-    <button class="b-mon" onclick="act('connect','monitor')">Monitor</button>
-    <button class="b-all" onclick="act('disconnect_all')">Disconnect all</button>
-  </div>
-  <div class="row" style="margin-top:.4rem">
-    <input type="text" id="nodename" placeholder="name for this node (max 30)" maxlength="30"
-           style="flex:1 1 12rem">
-    <button class="b-mon" onclick="saveName()">Save name</button>
-  </div>
-  <div class="msg" id="msg"></div>
-</div>
-
-<div class="card">
-  <div class="row" style="justify-content:space-between">
-    <strong>Saved nodes</strong>
-    <span class="sub">one list, used by both AllStar nodes</span>
-  </div>
-  <ul class="links" id="booklist"></ul>
-</div>
-
-<div class="card" id="relink-card" style="display:none">
-  <div class="row" style="justify-content:space-between">
-    <strong>Kept connected (persistent)</strong>
-    <span class="sub" id="relink-counters"></span>
-  </div>
-  <ul class="links" id="relinklist"></ul>
-</div>
-
-<div class="card">
-  <div class="stat">
-    <span>RX (incoming COS)</span><b id="rx">—</b>
-    <span>TX (keyed)</span><b id="tx">—</b>
-  </div>
-  <div style="margin-top:.5rem;font-size:.75rem;color:#888;text-transform:uppercase;letter-spacing:.05em">Local link (ASL node → gateway)</div>
-  <div class="stat" style="margin-top:.25rem">
-    <span>Packets in / out</span><b id="pk">—</b>
-    <span>RX queue depth</span><b id="q">—</b>
-    <span>RX rate</span><b id="pps">—</b>
-    <span>Packet loss</span><b id="loss">—</b>
-  </div>
-  <div style="margin-top:.5rem;font-size:.75rem;color:#888;text-transform:uppercase;letter-spacing:.05em">Remote node stats (via ASL)</div>
-  <div class="stat" style="margin-top:.25rem">
-    <span>Node uptime</span><b id="nd-uptime">—</b>
-    <span>Keyups today</span><b id="nd-keyups">—</b>
-    <span>TX time today</span><b id="nd-txtime">—</b>
-    <span>Timeouts</span><b id="nd-timeouts">—</b>
-  </div>
-  <div id="cache-note" style="font-size:.7rem;color:#6b7480;margin-top:.25rem"></div>
-  <div id="nd-links-stats" style="margin-top:.25rem"></div>
-</div>
-
-<div class="card">
-  <div class="row" style="justify-content:space-between">
-    <strong>Connected nodes</strong>
-    <span class="sub" id="age"></span>
-  </div>
-  <ul class="links" id="links"></ul>
-</div>
-
-<script>
-const $ = id => document.getElementById(id);
-function pill(on){ return `<span class="pill ${on?'on':'off'}">${on?'YES':'no'}</span>`; }
-async function post(action, extra){
-  const body = Object.assign({action}, extra||{});
-  const r = await fetch('/usrp/control', {method:'POST',
-      headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  return r.json();
-}
-async function act(action, mode){
-  const node = $('node').value.trim();
-  if(action!=='disconnect_all' && !/^[0-9]+$/.test(node)){ $('msg').textContent='enter a node number'; return; }
-  $('msg').textContent='working…';
-  const res = await post(action, {node, mode});
-  // A connect is only a tick when the link actually came UP. 'established'
-  // is absent on non-connect actions, so fall back to res.ok there.
-  const good = ('established' in res) ? res.established : res.ok;
-  $('msg').textContent = (good?'✓ ':'✗ ') + (res.output||res.error||action);
-  $('msg').style.color = good ? '' : 'var(--t-warn)';
-  refreshLinks();
-}
-async function dis(node){ $('msg').textContent='disconnecting '+node+'…';
-  const res = await post('disconnect',{node}); $('msg').textContent=(res.ok?'✓ ':'✗ ')+node; refreshLinks(); }
-// Cache painting is driven by poll() (every 1.5 s) rather than run once on
-// load. As a one-shot it painted whatever the cache held at that instant — so
-// opening the page during the ~10 s after a gateway restart showed "not
-// current" and then never re-checked, which looked exactly like the original
-// slow load it was meant to fix.
-let _liveLinks = false;   // true once an AMI-backed refresh has painted
-function fmtDownFor(sec){
-  if(sec == null) return 'a while';
-  if(sec < 120) return sec + ' s';
-  if(sec < 7200) return Math.round(sec/60) + ' min';
-  if(sec < 172800) return Math.round(sec/3600) + ' h';
-  return Math.round(sec/86400) + ' days';
-}
-function applyCache(s){
-  const note = $('cache-note');
-  if(note){
-    // Only speak up when the data is NOT current. When it is fresh the
-    // existing "updated Ns ago" line already says so.
-    const stale = s.links_stale || s.stats_stale;
-    // "refreshing" reads as a passing hiccup, so say so only while the node
-    // might still answer; when it is down the red banner above explains.
-    note.textContent = !stale ? '' :
-        (s.ami_state === 'down' ? 'node data not current: node is down' : 'node data not current, refreshing');
-    note.style.color = stale ? '#c9a227' : '#6b7480';
-  }
-  if(s.stats && s.stats.ok && !s.stats_stale) renderNodeStats(s.stats);
-  // Paint cached links only until the richer AMI view arrives — that one has
-  // direct/indirect grouping and disconnect buttons, so it must win.
-  if(!_liveLinks && !s.links_stale &&
-     ((s.links_direct && s.links_direct.length) || (s.links_indirect && s.links_indirect.length))){
-    renderLinks(s.links_direct, s.links_indirect, true);
-  }
-}
-
-function renderLinks(direct, indirect, cached){
-  const ul = $('links'); ul.innerHTML='';
-  direct = direct || []; indirect = indirect || [];
-  if(!direct.length && !indirect.length){ ul.innerHTML='<li class="none">none connected</li>'; return; }
-  const tag = cached ? ' <small>cached</small>' : '';
-  // Direct links — these you can disconnect (ilink 1 on your own link).
-  if(direct.length){
-    const lbl=document.createElement('li'); lbl.className='grouplbl';
-    lbl.textContent='Your links'; lbl.style.cssText='border:0;justify-content:flex-start';
-    ul.appendChild(lbl);
-  }
-  for(const d of direct){
-    const li=document.createElement('li');
-    // CONNECTING is not connected — call it out rather than showing it in
-    // the same grey as an established link, which read as "it worked".
-    const est=(d.state||'').toUpperCase()==='ESTABLISHED';
-    const sc=est?'':'color:var(--t-warn)';
-    const sl=est?'':' — not answering';
-    li.innerHTML=`<span>${statsLink(d.node)}<small style="${sc}">${(d.dir||'').toLowerCase()} ${(d.state||'').toLowerCase()}${sl}</small>${tag}</span>`;
-    const b=document.createElement('button'); b.className='b-dis'; b.textContent='Disconnect';
-    b.onclick=()=>dis(d.node); li.appendChild(b); ul.appendChild(li);
-  }
-  // Conference members reached through a hub — read-only (not your links).
-  if(indirect.length){
-    const lbl=document.createElement('li'); lbl.className='grouplbl';
-    lbl.textContent='In conference (via a hub)'; lbl.style.cssText='border:0;justify-content:flex-start';
-    ul.appendChild(lbl);
-    for(const n of indirect){
-      const li=document.createElement('li'); li.className='indirect';
-      li.innerHTML=`<span>${statsLink(n)}</span>`;
-      ul.appendChild(li);
-    }
-  }
-}
-async function refreshLinks(){
-  const res = await post('links');
-  if(res && res.ok) _liveLinks = true;
-  renderLinks(res && res.direct, res && res.indirect, false);
-}
-
-async function poll(){
-  try{
-    const s = await (await fetch('/usrp/status')).json();
-    $('rx').innerHTML = pill(s.rx_keyed);
-    $('tx').innerHTML = pill(s.tx_keyed);
-    $('pk').textContent = s.pkts_rx + ' / ' + s.pkts_tx;
-    $('q').textContent = s.rx_queue;
-    $('pps').textContent = s.pps_rx != null ? s.pps_rx + ' pps' : '—';
-    $('loss').textContent = s.loss_pct != null ? s.loss_pct + '% loss (' + s.pkts_dropped + ' dropped)' : '—';
-    $('loss').style.color = (s.loss_pct > 5) ? 'var(--t-err)' : (s.loss_pct > 1) ? 'var(--t-warn)' : '';
-    // ami_state says whether Asterisk ANSWERS; ami_ready only means a user is
-    // configured (older gateways send only that).
-    const st = s.ami_state || (s.ami_ready ? 'up' : 'unconfigured');
-    const stTxt = {up:'up', starting:'checking', down:'NOT ANSWERING', unconfigured:'NOT configured'}[st] || st;
-    $('amiline').textContent = 'via USRP bridge — AMI ' + stTxt + (s.ami_ready ? ' ('+s.ami+')' : '');
-    $('amiline').style.color = (st === 'down') ? 'var(--t-err)' : '';
-    const dn = $('node-down');
-    if (st === 'down') {
-      dn.style.display = '';
-      dn.textContent = 'Node DOWN: Asterisk has not answered at ' + s.ami + ' for ' +
-          fmtDownFor(s.ami_down_sec) + (s.ami_error ? ' (' + s.ami_error + ')' : '') +
-          '. Links and stats on this page are out of date.';
-    } else {
-      dn.style.display = 'none';
-    }
-    if(s.links_age!=null) $('age').textContent = 'updated '+s.links_age+'s ago';
-    applyCache(s);
-    renderBook(s.book);
-    renderRelink(s.relink, s.relink_counters);
-  }catch(e){}
-}
-// The saved-node list and the dropdown are the same data. Both rebuild only
-// when the signature changes — repainting every 1.5 s would close the select
-// under the user's finger and fight anything typed into the name field.
-function esc(t){ const d=document.createElement('div'); d.textContent=t==null?'':t; return d.innerHTML; }
-function label(e){ return e.name ? e.node+' — '+e.name : e.node; }
-// Node number as a link to its AllStarLink stats page. rel=noopener because
-// target=_blank otherwise hands the opened page a handle back to this one.
-const STATS_URL='https://stats.allstarlink.org/stats/';
-function statsLink(node){
-  const n=String(node);
-  return '<a class="nodenum" href="'+STATS_URL+encodeURIComponent(n)+
-         '" target="_blank" rel="noopener noreferrer"'+
-         ' title="AllStarLink stats for node '+esc(n)+'">'+esc(n)+'</a>';
-}
-function renderBook(book){
-  if(!Array.isArray(book)) return;
-  const sig = book.map(e=>e.node+':'+e.name).join(',');
-  const sel=$('book'), list=$('booklist');
-  if(sel.dataset.sig===sig) return;
-  sel.dataset.sig=sig;
-  sel.innerHTML='<option value="">saved ▾</option>'+
-    book.map(e=>'<option value="'+esc(e.node)+'">'+esc(label(e))+'</option>').join('');
-  // Buttons carry the node in a data attribute and are handled by the
-  // delegated listener below. Inline onclick with a quoted argument does not
-  // survive this file: _PANEL_HTML is a non-raw Python triple-quoted string,
-  // so \' is consumed by Python and the emitted JS fails to parse — taking
-  // the whole panel with it, buttons that never worked and no error visible
-  // anywhere but the browser console.
-  list.innerHTML = book.length
-    ? book.map(e=>'<li class="arow">'+statsLink(e.node)+
-        '<span class="nm">'+esc(e.name||'—')+'</span><span class="acts">'+
-        '<button class="b-mon" data-act="pick" data-node="'+esc(e.node)+'">Use</button>'+
-        '<button class="b-all" data-act="forget" data-node="'+esc(e.node)+'">Forget</button>'+
-        '</span></li>').join('')
-    : '<li><span class="sub">nothing saved yet — connect to a node, then name it</span></li>';
-}
-function renderRelink(rows, counters){
-  const card=$('relink-card');
-  if(!Array.isArray(rows) || !rows.length){ card.style.display='none'; return; }
-  card.style.display='';
-  $('relink-counters').textContent = counters
-    ? counters.attempts+' attempts · '+counters.recovered+' relinked'+
-      (counters.dormant ? ' · '+counters.dormant+' slow-retrying' : '')
-    : '';
-  $('relinklist').innerHTML = rows.map(r=>{
-    const slow = r.state==='dormant';
-    const col = slow ? 'var(--t-err)' : r.state==='retrying' ? 'var(--t-warn)' : '';
-    const what = slow ? 'not answering after '+r.fails+' tries — slow retry, still kept'
-               : r.state==='retrying' ? 'retrying ('+r.fails+' failed)'
-               : 'connected';
-    return '<li class="arow">'+statsLink(r.node)+
-           '<span class="nm">'+esc(r.name||'—')+
-           '<small style="color:'+col+'">'+esc(what)+
-           (r.error?' · '+esc(r.error):'')+'</small></span>'+
-           '<span class="acts">'+
-           '<button class="b-all" data-act="stop" data-node="'+esc(r.node)+'">Stop</button>'+
-           '</span></li>';
-  }).join('');
-}
-function pick(n){ $('node').value=n; $('nodename').value=''; }
-async function forget(n){
-  const r = await post('book_delete',{node:n});
-  $('msg').textContent = (r.ok?'✓ forgot ':'✗ ')+n;
-  if(r.book) { $('book').dataset.sig=''; renderBook(r.book); }
-}
-// One delegated listener for every row button in both lists.
-document.addEventListener('click', function(ev){
-  const b = ev.target.closest('button[data-act]');
-  if(!b) return;
-  const n = b.dataset.node;
-  if(b.dataset.act==='pick') pick(n);
-  else if(b.dataset.act==='forget') forget(n);
-  else if(b.dataset.act==='stop') dis(n);
-});
-async function saveName(){
-  const node=$('node').value.trim(), name=$('nodename').value.trim();
-  if(!/^[0-9]+$/.test(node)){ $('msg').textContent='enter a node number first'; return; }
-  const r = await post('book_set',{node, name});
-  $('msg').textContent = r.ok ? ('✓ saved '+node+(name?' as "'+name+'"':' (name cleared)')) : ('✗ '+(r.error||''));
-  if(r.book) { $('book').dataset.sig=''; renderBook(r.book); }
-}
-function renderNodeStats(r){
-  if(!r || !r.ok) return;
-  $('nd-uptime').textContent   = r.uptime || '—';
-  $('nd-keyups').textContent   = r.keyups_today || '—';
-  $('nd-txtime').textContent   = r.tx_time_today || '—';
-  $('nd-timeouts').textContent = r.timeouts || '0';
-}
-async function pollNodeStats(){
-  try{
-    renderNodeStats(await post('node_stats'));
-  }catch(e){}
-  try{
-    const r = await post('links');
-    if(r.ok && Array.isArray(r.direct) && r.direct.length){
-      $('nd-links-stats').innerHTML = '<div style="font-size:.75rem;color:#888;margin-top:.25rem">Direct link reconnects</div>' +
-        r.direct.map(d => {
-          const warn = d.reconnects > 5 ? 'color:var(--t-err)' : d.reconnects > 0 ? 'color:var(--t-warn)' : '';
-          return `<div class="stat" style="margin-top:.15rem"><span>Node ${statsLink(d.node)} (${d.peer})</span><b style="${warn}">${d.reconnects} reconnects — ${d.state}</b></div>`;
-        }).join('');
-    } else {
-      $('nd-links-stats').innerHTML = '';
-    }
-  }catch(e){}
-}
-// Paint from the cached snapshot FIRST — /usrp/status is a cheap local read,
-// so the panel is populated immediately. The AMI-backed refreshes still run,
-// but after the page is already usable rather than blocking it for ~9 s.
-// poll() paints from the warm cache on its first pass (cheap, no AMI), so the
-// panel is populated before the AMI-backed calls below have returned.
-poll();
-refreshLinks(); pollNodeStats();
-setInterval(poll, 1500);
-setInterval(refreshLinks, 6000);
-setInterval(pollNodeStats, 15000);
-</script>
-</body></html>"""
+# The page is web_pages/usrp.html, read on each request; __NODE__ and
+# __LABEL__ are filled in by _render_panel().
+_PANEL_FILE = os.path.join(_gw_root(), 'web_pages', 'usrp.html')
 
 # Bus side
 BUS_RATE = 48000
@@ -631,16 +253,19 @@ BUS_CHUNK_BYTES = BUS_CHUNK_SAMPLES * 2
 
 # Tuning
 RX_QUEUE_MAX = 6                       # ~300 ms of 48 kHz chunks before dropping oldest
-RX_RESAMPLE_PAD = 32                   # 8 kHz input samples of filter context carried
-TX_RESAMPLE_PAD = 32 * RATE_RATIO      # same context, expressed in 48 kHz input samples
-                                       # across frames so the upsampler doesn't click
-                                       # at every 20 ms boundary (~8 ms added latency)
+RX_PREFILL = 2                         # chunks in hand before an over starts playing (+50 ms)
 TX_BUF_MAX_8K = USRP_RATE             # cap TX backlog at ~1 s of 8 kHz audio
 TX_HANG_S = 0.20                       # auto-unkey if no put_audio for this long
 
 
 class UsrpPlugin:
     PLUGIN_ID = 'usrp'
+    # Each AllStar node is a config section: USRP_* for this one, USRP2_* for
+    # the second (plugins/usrp2.py only declares these three names). The id
+    # also names the web routes (/usrp, /usrp2) and the state files
+    # (usrp_recent.json, usrp2_desired.json, ...).
+    CONFIG_PREFIX = 'USRP'
+    _rx_flowing = False      # get_audio(): an over is playing, its cushion filled
     PLUGIN_NAME = 'AllStar 1 (USRP)'   # numbered to match /routing and the nav
     CAPABILITIES = {
         CAPABILITY_AUDIO_RX,
@@ -738,12 +363,11 @@ class UsrpPlugin:
 
         # RX: 48 kHz accumulator feeding a bounded chunk queue
         self._rx48k = np.zeros(0, dtype=np.int16)
-        # 8 kHz input buffer for the continuous resampler, primed with PAD zeros
-        # that act as "already-emitted history" so the bookkeeping is uniform
-        # from the first frame.
-        self._rx_in8k = np.zeros(RX_RESAMPLE_PAD, dtype=np.float32)
-        # Same trick on the way out — see put_audio.
-        self._tx_in48k = np.zeros(TX_RESAMPLE_PAD, dtype=np.float32)
+        # Stateful resamplers: a stateless resample per 20 ms frame or 50 ms
+        # chunk left the anti-alias filter's edge transient at every boundary,
+        # heard as crackle on RX and "sparkles" on the AllStar side on TX.
+        self._rx_rs = StreamResampler(RATE_RATIO, 1)
+        self._tx_rs = StreamResampler(1, RATE_RATIO)
         self._rx_queue = collections.deque(maxlen=RX_QUEUE_MAX)
         self._rx_queue_primed = False
 
@@ -772,24 +396,24 @@ class UsrpPlugin:
         # the other in-tree plugins, which bail on a dict).
         if isinstance(config, dict):
             return False
-        if resample_poly is None:
-            print("  [USRP] scipy.signal.resample_poly unavailable — cannot start")
-            return False
-
         self._config = config
         self._gateway = gateway
-        self.remote_host = str(getattr(config, 'USRP_REMOTE_HOST', '127.0.0.1'))
-        self.remote_port = int(getattr(config, 'USRP_REMOTE_PORT', 32001))
-        self.listen_port = int(getattr(config, 'USRP_LISTEN_PORT', 34001))
+        def opt(key):
+            return getattr(config, f'{self.CONFIG_PREFIX}_{key}')
+        self.remote_host = str(opt('REMOTE_HOST'))
+        self.remote_port = int(opt('REMOTE_PORT'))
+        self.listen_port = int(opt('LISTEN_PORT'))
         # AMI control surface (defaults: AMI on the same host as the USRP socket)
-        self.node = str(getattr(config, 'USRP_NODE', '0'))
-        self.ami_host = str(getattr(config, 'USRP_AMI_HOST', '')) or self.remote_host
-        self.ami_port = int(getattr(config, 'USRP_AMI_PORT', 5038))
-        self.ami_user = str(getattr(config, 'USRP_AMI_USER', ''))
-        self.ami_secret = str(getattr(config, 'USRP_AMI_SECRET', ''))
-        self._recent_path = os.path.join(_gw_root(), 'usrp_recent.json')
+        self.node = str(opt('NODE'))
+        self.ami_host = str(opt('AMI_HOST')) or self.remote_host
+        self.ami_port = int(opt('AMI_PORT'))
+        self.ami_user = str(opt('AMI_USER'))
+        self.ami_secret = str(opt('AMI_SECRET'))
+        # Recent nodes and desired links are per node; the node address book
+        # (names) is shared, see NODE_BOOK.
+        self._recent_path = os.path.join(_gw_root(), f'{self.PLUGIN_ID}_recent.json')
         self._recent = self._load_recent()
-        self._desired_path = os.path.join(_gw_root(), 'usrp_desired.json')
+        self._desired_path = os.path.join(_gw_root(), f'{self.PLUGIN_ID}_desired.json')
         self._desired = self._load_desired()
 
         try:
@@ -836,7 +460,8 @@ class UsrpPlugin:
                 # No traffic: decay COS and level so status reflects an idle link.
                 if self.rx_keyed and (time.monotonic() - self._last_rx_mono) > 0.5:
                     self.rx_keyed = False
-                self.audio_level = max(0, int(self.audio_level * 0.7))
+                    self._end_rx()      # the unkey packet was lost
+                self.audio_level = decay_level(self.audio_level, 0.7)
                 continue
             except OSError:
                 break
@@ -857,6 +482,8 @@ class UsrpPlugin:
                     self.pkts_dropped += gap
             self._rx_seq_last = seq
 
+            if not keyup:
+                self._end_rx()
             if ptype != USRP_TYPE_VOICE:
                 continue  # ignore text/ping for now
 
@@ -871,27 +498,20 @@ class UsrpPlugin:
             s8k = np.frombuffer(payload, dtype='<i2')
             self._feed_rx(s8k)
 
-    def _feed_rx(self, s8k):
-        """Continuous (click-free) upsample 8 kHz -> 48 kHz, emitting bus chunks.
+    def _end_rx(self):
+        """End of an over: play the unfinished chunk now, padded with silence.
 
-        resample_poly is stateless, so resampling each 20 ms UDP frame on its own
-        leaves the anti-alias FIR's edge transients at every frame boundary —
-        audible crackle. Instead we keep PAD input samples of context on each
-        side: the leading PAD is already-emitted history, and we hold back the
-        trailing PAD (which has no look-ahead yet) until the next frame. Both
-        edges of every emitted block then sit on real filter context.
+        Left where it was, it came out as a blip in front of the next over.
         """
-        PAD = RX_RESAMPLE_PAD
-        self._rx_in8k = np.concatenate((self._rx_in8k, s8k.astype(np.float32)))
-        n = len(self._rx_in8k)
-        if n < 3 * PAD:
-            return                              # not enough context yet
-        y = resample_poly(self._rx_in8k, RATE_RATIO, 1)
-        # Skip the leading PAD (history, already emitted) and trailing PAD
-        # (held back for next call's look-ahead). Steady state: 160 in -> 960 out.
-        out = y[PAD * RATE_RATIO:(n - PAD) * RATE_RATIO]
-        self._rx_in8k = self._rx_in8k[-2 * PAD:]    # PAD history + PAD held-back
-        up = np.clip(out, -32768, 32767).astype(np.int16)
+        if len(self._rx48k):
+            self._emit_rx(np.zeros(BUS_CHUNK_SAMPLES - len(self._rx48k), dtype=np.int16))
+        self._rx_rs.reset()
+
+    def _feed_rx(self, s8k):
+        """Upsample one 8 kHz frame to 48 kHz and emit whole bus chunks."""
+        self._emit_rx(np.clip(self._rx_rs.process(s8k), -32768, 32767).astype(np.int16))
+
+    def _emit_rx(self, up):
         self._rx48k = np.concatenate((self._rx48k, up))
         while len(self._rx48k) >= BUS_CHUNK_SAMPLES:
             chunk = self._rx48k[:BUS_CHUNK_SAMPLES]
@@ -931,9 +551,19 @@ class UsrpPlugin:
             while len(self._rx_queue) > 1:
                 self._rx_queue.popleft()
 
+        # USRP frames are 20 ms and a bus tick is 50, so chunks get ready 40 or
+        # 60 ms apart. Start each over with one chunk in hand, or a tick finds
+        # the queue empty and leaves a 50 ms hole. An over too short for that
+        # is played once no more packets come.
+        if not self._rx_flowing:
+            n = len(self._rx_queue)
+            if n < RX_PREFILL and not (n and time.monotonic() - self._last_rx_mono > 0.06):
+                return None, False
+            self._rx_flowing = True
         try:
             data = self._rx_queue.popleft()
         except IndexError:
+            self._rx_flowing = False
             return None, False
 
         return data, True
@@ -950,30 +580,15 @@ class UsrpPlugin:
         if self.tx_audio_boost != 1.0:
             f48 = f48 * self.tx_audio_boost
 
-        # Continuous (click-free) downsample, mirroring _feed_rx. resample_poly
-        # is stateless, so downsampling each 50 ms bus chunk on its own left the
-        # anti-alias FIR's edge transients at every chunk boundary — 20 clicks a
-        # second, heard as "sparkles" on the AllStar side while the same audio
-        # was clean at the PCM sink. RX was written this way from the start; TX
-        # was not. Keep PAD input samples of context each side: the leading PAD
-        # is already-emitted history, the trailing PAD is held back until the
-        # next chunk supplies its look-ahead.
-        PAD = TX_RESAMPLE_PAD
-        self._tx_in48k = np.concatenate((self._tx_in48k, f48))
-        n = len(self._tx_in48k)
+        # Stateful downsample (see __init__): a stateless one per chunk gave
+        # 20 clicks a second on the AllStar side.
         self._tx_keyed = True
         self._last_tx_mono = time.monotonic()
         try:
             self.tx_audio_level = pcm_level(pcm, self.tx_audio_level)
         except Exception:
             log_exc()
-        if n < 3 * PAD:
-            return                              # not enough context yet
-        y = resample_poly(self._tx_in48k, 1, RATE_RATIO)
-        edge = PAD // RATE_RATIO                # PAD in OUTPUT (8 kHz) samples
-        out = y[edge:len(y) - edge]
-        self._tx_in48k = self._tx_in48k[-2 * PAD:]   # PAD history + PAD held back
-        down = np.clip(out, -32768, 32767).astype(np.int16)
+        down = np.clip(self._tx_rs.process(f48), -32768, 32767).astype(np.int16)
         with self._tx_lock:
             self._tx8k.append(down)
             # Bound backlog so a stalled link can't build unbounded latency.
@@ -1012,7 +627,7 @@ class UsrpPlugin:
                               (self.remote_host, self.remote_port))
             self.pkts_tx += 1
         except OSError:
-            pass
+            log_exc()
 
     def _tx_loop(self):
         """Paced 20 ms sender. Emits voice frames while keyed; sends a single
@@ -1035,7 +650,7 @@ class UsrpPlugin:
                         self._tx8k.clear()
                     # Drop stale filter context, otherwise the next key-up
                     # starts by emitting the tail of the previous transmission.
-                    self._tx_in48k = np.zeros(TX_RESAMPLE_PAD, dtype=np.float32)
+                    self._tx_rs.reset()
                     self._send_frame(np.zeros(USRP_VOICE_SAMPLES, dtype=np.int16),
                                      keyup=False)
                 # Decay the TX meter when idle. put_audio sets tx_audio_level on
@@ -1044,7 +659,7 @@ class UsrpPlugin:
                 # panel/shell TX bar freezes at the last level. Mirrors the RX
                 # decay in get_audio.
                 if self.tx_audio_level:
-                    self.tx_audio_level = max(0, int(self.tx_audio_level * 0.8))
+                    self.tx_audio_level = decay_level(self.tx_audio_level, 0.8)
 
             next_t += USRP_FRAME_MS
             sleep = next_t - time.monotonic()
@@ -1060,7 +675,7 @@ class UsrpPlugin:
     def _ami_command(self, command, timeout=3.0):
         """Run one Asterisk CLI command over AMI. Returns (ok, output_text)."""
         if not self.ami_user:
-            return False, 'AMI not configured (set USRP_AMI_USER/SECRET)'
+            return False, f'AMI not configured (set {self.CONFIG_PREFIX}_AMI_USER/SECRET)'
         sock = None
         try:
             sock = socket.create_connection((self.ami_host, self.ami_port), timeout)
@@ -1126,8 +741,10 @@ class UsrpPlugin:
                 data = json.load(f)
             if isinstance(data, list):
                 return [str(x) for x in data if str(x).isdigit()][:10]
+        except FileNotFoundError:
+            pass                        # first run: nothing saved yet
         except (OSError, ValueError):
-            pass
+            log_exc()
         return []
 
     def _save_recent(self):
@@ -1137,7 +754,7 @@ class UsrpPlugin:
             from atomic_json import save_json
             save_json(self._recent_path, self._recent, indent=None)
         except OSError:
-            pass
+            log_exc()
 
     def _remember(self, node):
         """Push a node to the front of the recent list (dedup, cap 10, persist)."""
@@ -1163,7 +780,10 @@ class UsrpPlugin:
                     out[str(node)] = {'mode': mode if mode in _CONNECT_MODES
                                       else ILINK_TRANSCEIVE}
             return out
+        except FileNotFoundError:
+            return {}                   # first run: nothing saved yet
         except (OSError, ValueError, AttributeError, TypeError):
+            log_exc()
             return {}
 
     def _save_desired(self):
@@ -1173,7 +793,7 @@ class UsrpPlugin:
             from atomic_json import save_json
             save_json(self._desired_path, self._desired, indent=1)
         except (OSError, ImportError):
-            pass
+            log_exc()
 
     def _relink_state(self, node):
         return self._relink.setdefault(str(node), {
@@ -1646,12 +1266,15 @@ class UsrpPlugin:
     def web_routes(self):
         """Routes registered on the gateway HTTP server. Handler signature is
         ``handler(request_handler, parent)``; closures keep the plugin ref."""
-        return [
-            ('/usrp', self._http_panel),
-            ('/usrp/status', self._http_status),
-            ('/usrp/control', self._http_control),
-            ('/usrp/nodes', self._http_nodes),
+        base = f'/{self.PLUGIN_ID}'
+        routes = [
+            (base, self._http_panel),
+            (f'{base}/status', self._http_status),
+            (f'{base}/control', self._http_control),
         ]
+        if self.PLUGIN_ID == 'usrp':     # one instance list, served by the first node
+            routes.append(('/usrp/nodes', self._http_nodes))
+        return routes
 
     def _http_nodes(self, req, parent):
         """GET /usrp/nodes — list all loaded USRP plugin instances.
@@ -1660,7 +1283,7 @@ class UsrpPlugin:
         dashboard can discover instances without hardcoding their IDs.
         """
         gw = parent.gateway if parent else None
-        ext = getattr(gw, '_external_plugins', {}) if gw else {}
+        ext = gw._external_plugins if gw else {}
         nodes = []
         for pid, plg in sorted(ext.items()):
             if not pid.startswith('usrp'):
@@ -1758,10 +1381,12 @@ class UsrpPlugin:
         self._send_json(req, res)
 
     def _panel_rewrites(self):
-        """Extra (find, replace) pairs applied to the panel. Subclasses that
-        serve the template on a different path override THIS, not the whole
-        handler."""
-        return ()
+        """Extra (find, replace) pairs applied to the panel: a node on
+        another path (/usrp2) points the panel's fetches there."""
+        if self.PLUGIN_ID == 'usrp':
+            return ()
+        return (("'/usrp/control'", f"'/{self.PLUGIN_ID}/control'"),
+                ("'/usrp/status'", f"'/{self.PLUGIN_ID}/status'"))
 
     def _render_panel(self):
         """Panel HTML with every placeholder substituted.
@@ -1773,12 +1398,15 @@ class UsrpPlugin:
         handler, so a placeholder added here rendered literally on that
         instance ("__LABEL__ — node 683971").
         """
-        html = (_PANEL_HTML
-                .replace('__NODE__', self.node)
-                .replace('__LABEL__', getattr(self, 'PLUGIN_NAME', 'AllStar (USRP)')))
+        import html as _html
+        with open(_PANEL_FILE, encoding='utf-8') as f:
+            page = f.read()
+        page = (page
+                .replace('__NODE__', _html.escape(str(self.node)))
+                .replace('__LABEL__', _html.escape(getattr(self, 'PLUGIN_NAME', 'AllStar (USRP)'))))
         for find, repl in self._panel_rewrites():
-            html = html.replace(find, repl)
-        return html
+            page = page.replace(find, repl)
+        return page
 
     def _http_panel(self, req, parent):
         body = self._render_panel().encode()

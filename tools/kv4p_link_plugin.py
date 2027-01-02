@@ -20,13 +20,16 @@ from types import SimpleNamespace
 
 import numpy as np
 
-# Endpoint imports — gateway_link.py defines RadioPlugin and is import-safe
+# Endpoint imports — gateway_link.py defines EndpointPlugin and is import-safe
 # both on the gateway and on an endpoint (it conditionally pulls server bits).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from audio_util import AudioProcessor, pcm_level  # noqa: E402
-from gateway_link import RadioPlugin                       # noqa: E402
+try:
+    from gateway_link import EndpointPlugin                # noqa: E402
+except ImportError:          # an older gateway_link.py (a stray copy in tools/, a partial update)
+    from gateway_link import RadioPlugin as EndpointPlugin  # noqa: E402
 
 
 _FREQ_RANGES = {
@@ -67,7 +70,7 @@ _PAUSE_LOG_S = 0.15
 _MAX_FILL_S = 2.0
 
 
-class KV4PPlugin(RadioPlugin):
+class KV4PPlugin(EndpointPlugin):
     """KV4P HT radio plugin (endpoint-hosted, multi-instance capable)."""
 
     name = "kv4p"
@@ -135,6 +138,8 @@ class KV4PPlugin(RadioPlugin):
         self._rx_primed = False       # buffer reached its target since it last ran dry
         self._last_poll = None
         # Pause logging (see _note_rx_arrival)
+        self._spoke_v2 = False        # this board has answered as firmware 2.x
+        self._silent_opens = 0        # connects in a row without any answer
         self._rx_last = None          # last radio audio; None = don't measure the next gap
         self._pause = None            # pause being measured: [ended, gap_s, audio_s since]
         self._rx_health = {'rx_pauses': 0, 'rx_pause_max_ms': 0,
@@ -149,7 +154,7 @@ class KV4PPlugin(RadioPlugin):
 
         self._processor = None
 
-        # Bus compat (used by RadioPlugin base; harmless on endpoint)
+        # Bus compat (used by EndpointPlugin base; harmless on endpoint)
         self.enabled = True
         self.ptt_control = True
         self.priority = 2
@@ -178,7 +183,9 @@ class KV4PPlugin(RadioPlugin):
                         if not k.startswith('_')}
 
         self._cfg_dict = cfg_dict
-        self._config = SimpleNamespace(**cfg_dict)
+        # AudioProcessor reads AUDIO_RATE; without it the HPF raised on every
+        # chunk and passed the audio through unfiltered.
+        self._config = SimpleNamespace(**{**cfg_dict, 'AUDIO_RATE': 48000})
         self._verbose = bool(_cfg(cfg_dict, 'verbose', False))
         self._port = str(_cfg(cfg_dict, 'port', _cfg(cfg_dict, 'device', '/dev/ttyUSB0')))
 
@@ -494,6 +501,8 @@ class KV4PPlugin(RadioPlugin):
 
     # ── Radio internals ─────────────────────────────────────────────
 
+    SILENT_OPENS_MAX = 3
+
     def _connect_radio(self):
         # One connect at a time: the poll loop and the web connect/reconnect
         # actions can both get here.
@@ -513,6 +522,21 @@ class KV4PPlugin(RadioPlugin):
             # open() resets the ESP32 and detects 1.x or 2.x firmware from its
             # boot HELLO; 2.x sends it only after the radio module answers.
             ver = self._radio.open(handshake_timeout=20)
+            if getattr(self._radio, 'protocol', None) == 2:
+                self._spoke_v2 = True
+            if ver and getattr(ver, 'is_valid', False):
+                self._silent_opens = 0
+            else:
+                # No answer at all. The library then assumes old 1.x firmware,
+                # but a 2.x board that missed its start-up (replugged,
+                # 2026-12-28) looks the same, and would sit there "connected"
+                # and deaf. Fail the connect: the next one resets the board.
+                # A board never heard as 2.x may really be a silent 1.x one,
+                # so that one is accepted after SILENT_OPENS_MAX tries.
+                self._silent_opens += 1
+                if self._spoke_v2 or self._silent_opens < self.SILENT_OPENS_MAX:
+                    raise RuntimeError(f"the radio didn't answer (try {self._silent_opens}); "
+                                       f"resetting it and trying again")
             self._connected = True
             self._serial_connected = True
 

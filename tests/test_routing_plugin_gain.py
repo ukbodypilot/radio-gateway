@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _gw import stub_gateway  # noqa: E402
 
 from web.routing_cmds import _RoutingCmdsMixin  # noqa: E402
 
@@ -30,7 +31,7 @@ def check(name, ok, detail=''):
 
 node = types.SimpleNamespace(audio_boost=1.0, tx_audio_boost=1.0, muted=False, tx_muted=False)
 saved = []
-gw = types.SimpleNamespace(
+gw = stub_gateway(
     sdr_plugin=None, link_endpoints={}, _external_plugins={'usrp': node},
     _source_gains={}, _save_source_gains=lambda: saved.append(1))
 

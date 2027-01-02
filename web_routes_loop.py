@@ -2,6 +2,7 @@
 
 from log_util import log_exc
 import json as json_mod
+from web.reply import send_json
 import os
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ def handle_loop_api(handler, parent):
     path = parsed.path
     params = urllib.parse.parse_qs(parsed.query)
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
 
     if path == '/loop/buses':
         if not lr:
@@ -169,7 +170,7 @@ def handle_loop_api(handler, parent):
                     pass
 
     elif path == '/loop/playback/status':
-        lps = getattr(gw, 'loop_playback_source', None) if gw else None
+        lps = gw.loop_playback_source if gw else None
         if lps:
             _loop_json(handler, lps.get_status_dict())
         else:
@@ -185,10 +186,10 @@ def handle_loop_post(handler, parent):
     parsed = urllib.parse.urlparse(handler.path)
     path = parsed.path
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
 
     if path == '/loop/playback':
-        lps = getattr(gw, 'loop_playback_source', None) if gw else None
+        lps = gw.loop_playback_source if gw else None
         if not lps:
             _loop_json(handler, {"ok": False, "error": "loop playback not available"}, 503)
             return
@@ -269,15 +270,4 @@ def handle_loop_post(handler, parent):
 
 def _loop_json(handler, data, status=200):
     """Helper to send JSON response for loop recorder endpoints."""
-    body = json_mod.dumps(data).encode('utf-8')
-    try:
-        handler.send_response(status)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except (BrokenPipeError, ConnectionResetError):
-        # Client (browser) went away before we finished — benign, common
-        # whenever a tab is closed mid-fetch. The HTTP server's default
-        # exception handler would dump a 15-line traceback otherwise.
-        pass
+    send_json(handler, data, code=status)

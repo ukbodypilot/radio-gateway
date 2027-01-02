@@ -12,6 +12,7 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _hwstubs  # noqa: E402,F401
+from _cfg import stub_config  # noqa: E402
 import sources.network as net  # noqa: E402
 
 FAILS = []
@@ -42,7 +43,7 @@ class _Counter:
 sys.modules['metrics'] = types.SimpleNamespace(link_audio_underruns_total=_Counter())
 
 CHUNK = b'\x10\x00' * 2400
-cfg = types.SimpleNamespace(AUDIO_CHUNK_SIZE=2400, AUDIO_CHANNELS=1, LINK_JITTER_PREFILL=4)
+cfg = stub_config(AUDIO_CHUNK_SIZE=2400, AUDIO_CHANNELS=1, LINK_JITTER_PREFILL=4)
 
 
 def source():

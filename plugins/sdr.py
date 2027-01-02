@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from audio_bus import DuckGroup, check_signal_instant, mix_audio_streams
+from audio_bus import check_signal_instant, mix_audio_streams
 from audio_util import AudioProcessor, rms_to_level, settle_filter_state, update_level
 from plugins._base import (
     CAPABILITY_AUDIO_RX, CAPABILITY_FREQUENCY, CAPABILITY_STATUS,
@@ -191,26 +191,18 @@ class _TunerCapture:
         self.enabled = True
         # Bus compat — allows direct registration as a source node
         self.ptt_control = True
-        self.duck = getattr(config, 'SDR_DUCK', True)
+        self.duck = config.SDR_DUCK
         self.priority = 2
         self.sdr_priority = 1
         self.volume = 1.0
-        self.mix_ratio = 1.0
-
         self._parec_proc = None
         self._reader_thread = None
         self._reader_running = False
         self._chunk_queue = _queue_mod.Queue(maxsize=16)
-        self._last_successful_read = time.monotonic()
-        self._last_serve_sample = 0
-        self._serve_discontinuity = 0.0
-        self._sub_buffer_after = 0
-        self.total_reads = 0
-        self.last_read_time = 0
         self._stream_trace = None  # set by gateway
 
-        self._audio_rate = getattr(config, 'AUDIO_RATE', 48000)
-        self._chunk_size = getattr(config, 'AUDIO_CHUNK_SIZE', 2400)
+        self._audio_rate = config.AUDIO_RATE
+        self._chunk_size = config.AUDIO_CHUNK_SIZE
         self._chunk_bytes = self._chunk_size * 2 * 2  # stereo 16-bit = 4 bytes/sample
         self.voice_filter = _VoiceFilter(self._audio_rate)
         # Diagnostics
@@ -308,7 +300,6 @@ class _TunerCapture:
                     break
                 if len(data) < chunk_bytes:
                     data += b'\x00' * (chunk_bytes - len(data))
-                self._last_successful_read = time.monotonic()
                 # Track level in reader thread (works without bus)
                 try:
                     arr = np.frombuffer(data, dtype=np.int16)
@@ -400,9 +391,6 @@ class _TunerCapture:
                 pass
             else:
                 mono_silence = b'\x00' * (self._chunk_size * 2)
-                self._last_serve_sample = 0
-                self._serve_discontinuity = 0.0
-                self._sub_buffer_after = 0
                 self.audio_level = update_level(self.audio_level, 0)
                 _st = self._stream_trace
                 if _st:
@@ -423,9 +411,6 @@ class _TunerCapture:
             self.audio_level = update_level(self.audio_level, 0)
             return None
 
-        self.total_reads += 1
-        self.last_read_time = time.time()
-
         # Stereo→mono
         arr = np.frombuffer(data, dtype=np.int16)
         if len(arr) >= 2:
@@ -434,14 +419,6 @@ class _TunerCapture:
             raw = arr.tobytes()
         else:
             raw = data
-
-        # Discontinuity tracking
-        if len(raw) >= 2:
-            first_sample = int.from_bytes(raw[0:2], byteorder='little', signed=True)
-            self._serve_discontinuity = float(abs(first_sample - self._last_serve_sample))
-            self._last_serve_sample = int.from_bytes(raw[-2:], byteorder='little', signed=True)
-
-        self._sub_buffer_after = self._chunk_queue.qsize() * self._chunk_bytes
 
         # Level metering + audio boost
         if len(arr) > 0:
@@ -512,6 +489,27 @@ class _TunerCapture:
     @property
     def active(self):
         return self._reader_running and self._parec_proc is not None
+
+    def parec_died(self):
+        """The capture is meant to be running but its parec has exited.
+        (The reader thread ends with it, but `active` stays true, so nothing
+        else notices: the bus only starts a tuner that isn't active.)"""
+        proc = self._parec_proc
+        if self._reader_running and proc is not None:
+            self.restart_failed = False         # started again, here or by the bus
+            return proc.poll() is not None
+        return self.restart_failed
+
+    # The last watchdog restart didn't take. A failed setup() leaves the tuner
+    # looking stopped on purpose, so without this the first failure was the last try.
+    restart_failed = False
+
+    def restart_parec(self):
+        """Stop what is left of this capture and start parec again."""
+        self.cleanup()
+        ok = self.setup()
+        self.restart_failed = not ok
+        return ok
 
 
 # ---------------------------------------------------------------------------
@@ -639,6 +637,20 @@ class SDRPlugin:
         self._daily_restart_last = None      # 'YYYY-mm-dd HH:MM:SS ok|error...'
         self._daily_restart_deferred_s = 0
 
+        # Watchdog (_watchdog_check): restarts rtl_airband or a tuner's parec
+        # when one dies while running. {component: {'attempts', 'next_at',
+        # 'healthy_since', 'gave_up'}}; components 'airband', 'SDR1', 'SDR2'.
+        self._wd = {}
+        self._wd_last = []                   # recent watchdog actions, for status
+        self._airband_stopped = False        # 'stop' command: leave it stopped
+        self._airband_seen_full = False      # saw every expected process since last start
+        self._last_restart_end = 0.0         # monotonic; any restart, deliberate or not
+        self._wd_stop = threading.Event()
+        # The receiver on USB (_wd_check_usb)
+        self._usb_id = None                  # what rtl_airband was started on
+        self._usb_seen = False               # an SDRplay receiver was on USB this run
+        self._usb_gone = False               # ...and is unplugged now
+
         # Tuner captures
         self._gateway = None  # set in setup(); used only by the PCM tap
         self._tuner1 = None  # master
@@ -649,7 +661,6 @@ class SDRPlugin:
         self._processor2 = None
 
         # Internal ducking (master ducks slave)
-        self._duck_group = None
         self._signal_threshold = -60.0
         self._master_has_signal_hyst = False
         self._master_signal_continuous_start = 0.0
@@ -711,9 +722,9 @@ class SDRPlugin:
         self._load_settings()
 
         # Signal detection config
-        self._signal_threshold = getattr(config, 'SDR_SIGNAL_THRESHOLD', -60.0)
-        self._signal_attack_time = getattr(config, 'SIGNAL_ATTACK_TIME', 2.0)
-        self._signal_release_time = getattr(config, 'SIGNAL_RELEASE_TIME', 3.0)
+        self._signal_threshold = config.SDR_SIGNAL_THRESHOLD
+        self._signal_attack_time = config.SIGNAL_ATTACK_TIME
+        self._signal_release_time = config.SIGNAL_RELEASE_TIME
 
         # Create processing chains (isolated IIR filter state per tuner)
         self._processor1 = AudioProcessor("sdr", config)
@@ -721,36 +732,25 @@ class SDRPlugin:
         self._sync_processor(self._processor1, config)
         self._sync_processor(self._processor2, config)
 
-        # Internal ducking
-        self._duck_group = DuckGroup(
-            switch_padding_time=0.0,  # no padding for internal SDR ducking
-            reduck_inhibit_time=getattr(config, 'SDR_DUCK_COOLDOWN', 3.0),
-            blob_gap_hold_time=0.5,
-        )
-
         # Bus compat
-        self.duck = getattr(config, 'SDR_DUCK', True)
+        self.duck = config.SDR_DUCK
 
         # Determine sink names
-        sdr1_device = getattr(config, 'SDR_DEVICE_NAME', 'pw:sdr_capture')
-        sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+        sdr1_device = config.SDR_DEVICE_NAME
+        sdr2_device = config.SDR2_DEVICE_NAME
         sink1 = sdr1_device.split(':', 1)[1] if ':' in sdr1_device else sdr1_device
         sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
 
         # SDR priority order: 'sdr1' / 'sdr2' pick which tuner ducks the other,
         # 'equal' mixes both. Unknown values fall back to 'sdr1'.
-        sdr_order = str(getattr(config, 'SDR_PRIORITY_ORDER', 'sdr1')).strip().lower()
+        sdr_order = str(config.SDR_PRIORITY_ORDER).strip().lower()
         if sdr_order not in ('sdr1', 'sdr2', 'equal'):
             sdr_order = 'sdr1'
         self._sdr_order = sdr_order
         if sdr_order == 'sdr2':
-            self._master_name, self._slave_name = 'SDR2', 'SDR1'
-            self._master_sink, self._slave_sink = sink2, sink1
-            self._master_proc, self._slave_proc = self._processor2, self._processor1
+            self._master_name = 'SDR2'
         else:
-            self._master_name, self._slave_name = 'SDR1', 'SDR2'
-            self._master_sink, self._slave_sink = sink1, sink2
-            self._master_proc, self._slave_proc = self._processor1, self._processor2
+            self._master_name = 'SDR1'
 
         # Start rtl_airband if not already running — retry in background if first attempt fails
         try:
@@ -761,7 +761,7 @@ class SDRPlugin:
         # Persisted mode from sdr_channels.json takes priority.
         # SDR_MODE config key only used as fallback if no persisted mode exists.
         if self._sdr_mode not in ('dual', 'single'):
-            self._sdr_mode = str(getattr(config, 'SDR_MODE', 'dual')).lower()
+            self._sdr_mode = str(config.SDR_MODE).lower()
 
         if _already_running:
             print(f"  rtl_airband already running (adopted, mode={self._sdr_mode})")
@@ -812,8 +812,8 @@ class SDRPlugin:
                 log_exc()
 
         # Create tuner captures
-        enable_sdr1 = getattr(config, 'ENABLE_SDR', True)
-        enable_sdr2 = (getattr(config, 'ENABLE_SDR2', False) and self._sdr_mode == 'dual') or \
+        enable_sdr1 = config.ENABLE_SDR
+        enable_sdr2 = (config.ENABLE_SDR2 and self._sdr_mode == 'dual') or \
                       (self._sdr_mode == 'single' and len(self._single_channels) >= 2)
 
         success = False
@@ -840,9 +840,9 @@ class SDRPlugin:
 
         # Set initial mute state
         if self._tuner1:
-            self._tuner1.muted = getattr(config, 'SDR_MUTE_DEFAULT', False)
+            self._tuner1.muted = config.SDR_MUTE_DEFAULT
         if self._tuner2:
-            self._tuner2.muted = getattr(config, 'SDR2_MUTE_DEFAULT', False)
+            self._tuner2.muted = config.SDR2_MUTE_DEFAULT
 
         # PipeWire link guard — remove unauthorized links to SDR sinks
         self._guard_sdr_links()
@@ -864,6 +864,9 @@ class SDRPlugin:
             threading.Thread(target=self._daily_restart_loop, daemon=True,
                              name="SDR-DailyRestart").start()
 
+        self._last_restart_end = time.monotonic()      # start-up counts as a restart
+        threading.Thread(target=self._watchdog_loop, daemon=True, name="SDR-Watchdog").start()
+
         return success
 
     def _guard_sdr_links(self):
@@ -877,6 +880,7 @@ class SDRPlugin:
             if result.returncode != 0:
                 return
         except Exception:
+            log_exc()
             return
 
         lines = result.stdout.splitlines()
@@ -897,7 +901,6 @@ class SDRPlugin:
             if stripped.startswith('|<-') and _current_sink in _sdr_sinks:
                 source_ref = stripped[4:].strip()  # "source_name:output_port"
                 source_name = source_ref.split(':')[0]
-                source_port = source_ref.split(':')[1] if ':' in source_ref else ''
                 if source_name not in _allowed_sources:
                     _bad_links.append((source_ref, f"{_current_sink}:{_current_port}"))
 
@@ -925,6 +928,7 @@ class SDRPlugin:
 
     def teardown(self):
         """Stop rtl_airband and clean up audio captures."""
+        self._wd_stop.set()
         if self._tuner1:
             self._tuner1.cleanup()
         if self._tuner2:
@@ -1004,15 +1008,35 @@ class SDRPlugin:
         else:
             return {"ok": False, "error": "invalid command"}
 
+        # Everything that kills or restarts rtl_airband runs under
+        # _restart_lock, so the watchdog never mistakes a deliberate restart
+        # for a crash (it skips its check while the lock is held).
+        if action in self._RESTARTING_CMDS:
+            with self._restart_lock:
+                if action != 'stop':
+                    self._airband_stopped = False   # anything that starts it again
+                try:
+                    return self._execute(action, cmd)
+                finally:
+                    self._last_restart_end = time.monotonic()
+                    self._airband_seen_full = False
+        return self._execute(action, cmd)
+
+    _RESTARTING_CMDS = frozenset({'tune', 'tune2', 'restart', 'stop', 'set_mode', 'single_tune',
+                                  'single_add_channel', 'single_remove_channel',
+                                  'single_update_channel'})
+
+    def _execute(self, action, cmd):
         # Dual-mode commands
         if action == 'tune':
             return self._apply_settings(**{k: v for k, v in cmd.items() if k != 'cmd'})
         elif action == 'tune2':
             return self._apply_settings_sdr2(**{k: v for k, v in cmd.items() if k != 'cmd'})
         elif action == 'restart':
-            with self._restart_lock:
-                return self._restart_now()
+            self._airband_stopped = False
+            return self._restart_now()
         elif action == 'stop':
+            self._airband_stopped = True
             self._stop_rtl_airband()
             return {"ok": True}
         elif action == 'mute':
@@ -1034,7 +1058,7 @@ class SDRPlugin:
         elif action == 'single_add_channel':
             return self._add_single_channel(cmd)
         elif action == 'single_remove_channel':
-            return self._remove_single_channel(cmd.get('index', -1))
+            return self._remove_single_channel(cmd.get('index', -1), cmd.get('freq'))
         elif action == 'single_update_channel':
             return self._update_single_channel(cmd.get('index', -1), cmd)
         elif action == 'set_voice_filter':
@@ -1079,6 +1103,9 @@ class SDRPlugin:
                     print(f"  [SDR] Scheduled daily restart (deferred {waited}s for signal)")
                     res = self._restart_now()
                 finally:
+                    self._last_restart_end = time.monotonic()
+                    self._airband_seen_full = False
+                    self._airband_stopped = False
                     self._restart_lock.release()
                 self._daily_restart_count += 1
                 stamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1087,6 +1114,204 @@ class SDRPlugin:
                 print(f"  [SDR] Daily restart: {self._daily_restart_last}")
             except Exception:
                 log_exc()
+
+    # ── Watchdog: restart what died ──────────────────────────────
+    # Nothing restarted rtl_airband or a tuner's parec if one died while the
+    # gateway ran: the start-up retry gives up after six tries, and the bus
+    # only starts a tuner capture that isn't "active" (a dead parec still is).
+    WATCHDOG_INTERVAL_S = 10
+    WATCHDOG_GRACE_S = 30          # after any restart (processes come up over ~15 s)
+    WATCHDOG_BACKOFF_S = (10, 30, 60, 120, 300)
+    WATCHDOG_MAX_ATTEMPTS = 5      # then give up and say so; a healthy spell resets
+    WATCHDOG_RESET_AFTER_S = 600   # this long healthy clears the attempt count
+
+    def _watchdog_loop(self):
+        while not self._wd_stop.wait(self.WATCHDOG_INTERVAL_S):
+            try:
+                self._watchdog_check(time.monotonic())
+            except Exception:
+                log_exc()
+
+    @staticmethod
+    def _airband_count():
+        """Live (non-zombie) rtl_airband processes, from /proc."""
+        n = 0
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f'/proc/{pid}/stat') as f:
+                    comm, rest = f.read().split('(', 1)[1].rsplit(')', 1)
+            except (OSError, IndexError):
+                continue
+            if comm == 'rtl_airband' and rest.split()[0] != 'Z':
+                n += 1
+        return n
+
+    def _airband_expected(self):
+        if self._sdr_mode == 'single':
+            return 1
+        return 2 if os.path.exists(self.CONFIG_PATH_SDR2) else 1
+
+    def _wd_note(self, msg):
+        import datetime
+        line = f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        print(f"  [SDR Watchdog] {msg}")
+        self._wd_last = (self._wd_last + [line])[-10:]
+
+    def _wd_due(self, comp, now):
+        """Record a failure of comp; True when a restart attempt may run now."""
+        st = self._wd.setdefault(comp, {'attempts': 0, 'next_at': 0.0,
+                                        'healthy_since': None, 'gave_up': False})
+        st['healthy_since'] = None
+        if st['gave_up']:
+            return False
+        if st['attempts'] >= self.WATCHDOG_MAX_ATTEMPTS:
+            st['gave_up'] = True
+            self._wd_note(f"{comp}: still down after {st['attempts']} restarts; giving up "
+                          f"(a restart from the SDR page or the daily restart tries again)")
+            return False
+        return now >= st['next_at']
+
+    def _wd_attempted(self, comp, now, ok):
+        st = self._wd[comp]
+        st['attempts'] += 1
+        wait = self.WATCHDOG_BACKOFF_S[min(st['attempts'], len(self.WATCHDOG_BACKOFF_S)) - 1]
+        st['next_at'] = now + wait
+        self._wd_note(f"{comp}: restart {st['attempts']}/{self.WATCHDOG_MAX_ATTEMPTS} "
+                      f"{'ok' if ok else 'failed'}; next try no sooner than {wait}s")
+
+    def _wd_healthy(self, comp, now):
+        st = self._wd.get(comp)
+        if not st:
+            return
+        if st['healthy_since'] is None:
+            st['healthy_since'] = now
+        elif now - st['healthy_since'] >= self.WATCHDOG_RESET_AFTER_S and st['attempts']:
+            self._wd_note(f"{comp}: healthy for {self.WATCHDOG_RESET_AFTER_S // 60} min; "
+                          f"restart count cleared")
+            self._wd.pop(comp, None)
+
+    def _watchdog_check(self, now):
+        """One pass. Skips while a deliberate restart holds _restart_lock and
+        for WATCHDOG_GRACE_S after any restart, and while the gateway shuts
+        down: systemd stops rtl_airband along with it, which is no crash."""
+        if not getattr(self._gateway, 'running', True):
+            return
+        if not self._restart_lock.acquire(blocking=False):
+            return                      # daily / retune / page restart running
+        try:
+            if now - self._last_restart_end < self.WATCHDOG_GRACE_S:
+                # The SDRplay service loads the receiver's firmware as it
+                # starts, which gives it a new USB number: look again after.
+                self._usb_id = None
+                if self._sdr_usb_id():
+                    self._usb_gone = False
+                return
+            if not self._wd_check_usb(now):
+                self._wd_check_airband(now)
+            for tuner in (self._tuner1, self._tuner2):
+                if tuner is None:
+                    continue
+                if tuner.parec_died():
+                    if self._wd_due(tuner.name, now):
+                        rc = tuner._parec_proc.poll() if tuner._parec_proc else None
+                        self._wd_note(f"{tuner.name}: parec exited (code {rc}); restarting only parec")
+                        ok = tuner.restart_parec()
+                        if ok:
+                            tuner._stream_trace = getattr(self._gateway, '_stream_trace', None)
+                        self._wd_attempted(tuner.name, now, ok)
+                else:
+                    self._wd_healthy(tuner.name, now)
+        finally:
+            self._restart_lock.release()
+
+    USB_DEVICES = '/sys/bus/usb/devices'
+
+    def _sdr_usb_id(self):
+        """'<port>#<devnum>' of the SDRplay receiver(s) on USB, None if there is none."""
+        import glob
+        found = []
+        for vid_file in glob.glob(os.path.join(self.USB_DEVICES, '*', 'idVendor')):
+            dev = os.path.dirname(vid_file)
+            try:
+                with open(vid_file) as f:
+                    if f.read().strip() != '1df7':
+                        continue
+                with open(os.path.join(dev, 'devnum')) as f:
+                    found.append(f"{os.path.basename(dev)}#{f.read().strip()}")
+            except OSError:                 # unplugged while we looked
+                continue
+        return ' '.join(sorted(found)) or None
+
+    def _wd_check_usb(self, now):
+        """Receiver unplugged or replugged? True when that is dealt with here.
+
+        rtl_airband doesn't exit when its receiver goes: it logs 'readStream
+        failed' about a thousand times a second and stays silent, also after
+        the receiver is back (2026-12-28). So its process count says nothing.
+        """
+        if self._airband_stopped:
+            self._usb_id = None
+            return False
+        cur = self._sdr_usb_id()
+        if cur is None:
+            if not self._usb_seen:          # not a receiver we can see on USB
+                return False
+            if not self._usb_gone:
+                self._usb_gone = True
+                self._wd_note("the SDR receiver is unplugged; waiting for it to come back")
+            if self._airband_count():
+                self._stop_rtl_airband()
+            return True                     # restarting without it is no use
+        self._usb_seen = True
+        replugged = self._usb_gone or (self._usb_id is not None and cur != self._usb_id)
+        self._usb_id, self._usb_gone = cur, False
+        if not replugged:
+            return False
+        self._wd.pop('airband', None)       # a fresh start: all attempts again
+        self._wd_due('airband', now)
+        self._wd_note("the SDR receiver was replugged; restarting rtl_airband")
+        self._wd_restart_airband(now)
+        return True
+
+    def _wd_check_airband(self, now):
+        if self._airband_stopped:
+            return
+        have, want = self._airband_count(), self._airband_expected()
+        if have >= want:
+            self._airband_seen_full = True
+            self._wd_healthy('airband', now)
+            return
+        # One of two missing counts only once both were seen running since the
+        # last start: on a box where the SDR2 process never comes up, a full
+        # restart every few minutes would only cut SDR1 off each time.
+        if have and not self._airband_seen_full:
+            return
+        if not self._wd_due('airband', now):
+            return
+        self._wd_note(f"rtl_airband: {have} of {want} processes running; restarting rtl_airband")
+        self._wd_restart_airband(now)
+
+    def _wd_restart_airband(self, now):
+        try:
+            res = self._restart_now()
+        except Exception as e:
+            res = {'ok': False, 'error': str(e)}
+        self._last_restart_end = time.monotonic()
+        self._airband_seen_full = False
+        self._wd_attempted('airband', now, bool(res.get('ok')))
+        if not res.get('ok'):
+            self._wd_note(f"rtl_airband: restart error: {res.get('error')}")
+
+    def watchdog_status(self):
+        return {
+            'components': {k: {'attempts': v['attempts'], 'gave_up': v['gave_up']}
+                           for k, v in self._wd.items()},
+            'recent': list(self._wd_last),
+            'airband_stopped': self._airband_stopped,
+            'receiver_unplugged': self._usb_gone,
+        }
 
     def _set_pcm_tap(self, cmd):
         """Monitor one tuner in the browser PCM stream (SDR1/SDR2 buttons).
@@ -1169,6 +1394,7 @@ class SDRPlugin:
         d['plugin'] = self.name
         d['daily_restart_time'] = self._config.SDR_DAILY_RESTART_TIME if self._config else ''
         d['daily_restart_count'] = self._daily_restart_count
+        d['watchdog'] = self.watchdog_status()
         d['daily_restart_last'] = self._daily_restart_last
         d['daily_restart_deferred_s'] = self._daily_restart_deferred_s
 
@@ -1379,14 +1605,14 @@ class SDRPlugin:
     @staticmethod
     def _sync_processor(proc, config):
         """Sync config flags into an AudioProcessor instance."""
-        proc.enable_noise_gate = getattr(config, 'SDR_PROC_ENABLE_NOISE_GATE', False)
-        proc.gate_threshold = getattr(config, 'SDR_PROC_NOISE_GATE_THRESHOLD', -40)
-        proc.gate_attack = getattr(config, 'SDR_PROC_NOISE_GATE_ATTACK', 0.01)
-        proc.gate_release = getattr(config, 'SDR_PROC_NOISE_GATE_RELEASE', 0.1)
-        proc.enable_hpf = getattr(config, 'SDR_PROC_ENABLE_HPF', True)
-        proc.hpf_cutoff = getattr(config, 'SDR_PROC_HPF_CUTOFF', 300)
-        proc.enable_lpf = getattr(config, 'SDR_PROC_ENABLE_LPF', True)
-        proc.lpf_cutoff = getattr(config, 'SDR_PROC_LPF_CUTOFF', 3000)
+        proc.enable_noise_gate = config.SDR_PROC_ENABLE_NOISE_GATE
+        proc.gate_threshold = config.SDR_PROC_NOISE_GATE_THRESHOLD
+        proc.gate_attack = config.SDR_PROC_NOISE_GATE_ATTACK
+        proc.gate_release = config.SDR_PROC_NOISE_GATE_RELEASE
+        proc.enable_hpf = config.SDR_PROC_ENABLE_HPF
+        proc.hpf_cutoff = config.SDR_PROC_HPF_CUTOFF
+        proc.enable_lpf = config.SDR_PROC_ENABLE_LPF
+        proc.lpf_cutoff = config.SDR_PROC_LPF_CUTOFF
 
     # -- Internal: tuning settings persistence --
 
@@ -1407,7 +1633,7 @@ class SDRPlugin:
                         try:
                             setattr(self, key, typ(saved[key]))
                         except (ValueError, TypeError):
-                            pass
+                            log_exc()
                 # Single-tuner settings
                 single = data.get('single', {})
                 if single:
@@ -1756,7 +1982,7 @@ class SDRPlugin:
                 try:
                     setattr(self, key, typ(kwargs[key]))
                 except (ValueError, TypeError):
-                    pass
+                    log_exc()
         return self._restart_rtl_airband()
 
     def _apply_settings_sdr2(self, **kwargs):
@@ -1768,7 +1994,7 @@ class SDRPlugin:
                 try:
                     setattr(self, key, typ(kwargs[key]))
                 except (ValueError, TypeError):
-                    pass
+                    log_exc()
         return self._restart_rtl_airband()
 
     # ── Single-tuner mode ───────────────────────────────────────────────────
@@ -2002,25 +2228,25 @@ class SDRPlugin:
 
         # Step 5: Re-setup captures
         config = self._config
-        sdr1_device = getattr(config, 'SDR_DEVICE_NAME', 'pw:sdr_capture')
+        sdr1_device = config.SDR_DEVICE_NAME
         sink1 = sdr1_device.split(':', 1)[1] if ':' in sdr1_device else sdr1_device
 
         if new_mode == 'single':
             self._tuner1 = _TunerCapture('SDR-Ch1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
-            capture_ok = self._tuner1.setup()
+            self._tuner1.setup()
             if len(self._single_channels) >= 2:
-                sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+                sdr2_device = config.SDR2_DEVICE_NAME
                 sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
                 self._tuner2 = _TunerCapture('SDR-Ch2', config, sink2, self._processor2, filter_spec=lambda: self._voice_filter_spec(2))
                 self._tuner2.setup()
             else:
                 self._tuner2 = None
         else:
-            sdr2_device = getattr(config, 'SDR2_DEVICE_NAME', 'pw:sdr_capture2')
+            sdr2_device = config.SDR2_DEVICE_NAME
             sink2 = sdr2_device.split(':', 1)[1] if ':' in sdr2_device else sdr2_device
             self._tuner1 = _TunerCapture('SDR1', config, sink1, self._processor1, filter_spec=lambda: self._voice_filter_spec(1))
-            capture_ok = self._tuner1.setup()
-            if getattr(config, 'ENABLE_SDR2', False):
+            self._tuner1.setup()
+            if config.ENABLE_SDR2:
                 self._tuner2 = _TunerCapture('SDR2', config, sink2, self._processor2, filter_spec=lambda: self._voice_filter_spec(2))
                 self._tuner2.setup()
 
@@ -2100,8 +2326,10 @@ class SDRPlugin:
         self._single_channels.append(ch)
         return self._restart_rtl_airband_single()
 
-    def _remove_single_channel(self, index):
-        """Remove a channel by index."""
+    def _remove_single_channel(self, index, freq=None):
+        """Remove a channel by index. With `freq` (MHz, as the page saw it) the
+        channel at that index must still be on it: a page whose list was out
+        of date could otherwise remove a different channel."""
         try:
             index = int(index)
         except (ValueError, TypeError):
@@ -2110,6 +2338,15 @@ class SDRPlugin:
             return {'ok': False, 'error': f'Invalid channel index: {index}'}
         if len(self._single_channels) <= 1:
             return {'ok': False, 'error': 'Cannot remove last channel'}
+        if freq is not None:
+            ch = self._single_channels[index]
+            have = ch.get('frequency', ch.get('freq'))
+            try:
+                if have is None or abs(float(have) - float(freq)) > 0.0005:
+                    return {'ok': False, 'error': f'Channel {index + 1} is now {have} MHz, not {freq}: '
+                                                  'reload the page and try again'}
+            except (TypeError, ValueError):
+                return {'ok': False, 'error': f'Invalid frequency: {freq}'}
         self._single_channels.pop(index)
         return self._restart_rtl_airband_single()
 

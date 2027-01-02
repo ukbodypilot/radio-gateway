@@ -28,17 +28,15 @@ What's optional (use what your hardware actually has):
 * ``mcp_tools()`` — return a list of ``@mcp.tool()``-decorated callables to
   contribute MCP tools. Lets the plugin expose AI-controllable functions
   without touching ``mcp_server/``.
-* ``on_bus_attach(bus_id)`` / ``on_bus_detach(bus_id)`` — fire when a
-  routing connection is made or broken. Most plugins don't need this.
-* ``on_ptt_change(state)`` — fire when PTT state changes upstream. Useful
-  for plugins that need to react (e.g., switch a relay).
 
-Existing in-tree plugins (``sdr_plugin.py``, ``th9800_plugin.py``,
-``packet_radio.py``) predate this file. They satisfy the required parts
-of the Protocol by duck-typing — the loader does not enforce inheritance.
-Plugins migrated under ``plugins/`` are encouraged to declare
-``CAPABILITIES`` explicitly so the routing UI can light up the right
-controls without inspecting plugin internals.
+There are no bus-attach or PTT-change callbacks: the gateway never had
+callers for them (removed 2026-12-27). A plugin that must react to PTT
+handles ``execute({'cmd': 'ptt', 'state': ...})``.
+
+The in-tree plugins (``plugins/sdr.py``, ``th9800.py``, ``packet.py``,
+``usrp.py``) satisfy the Protocol by duck-typing; the loader does not
+enforce inheritance. Declare ``CAPABILITIES`` so the routing UI and meters
+know what to show.
 
 Audio format everywhere: 48000 Hz, signed 16-bit little-endian, mono.
 One chunk = 2400 samples = 4800 bytes = 50 ms.
@@ -93,14 +91,12 @@ class RadioPlugin(Protocol):
 
     def cleanup(self) -> None: ...
 
-    # Audio I/O is OPTIONAL — declared by the CAPABILITIES set:
-    #   * CAPABILITY_AUDIO_RX → plugin implements ``get_audio(chunk_size)``
-    #     returning ``(pcm_bytes | None, ptt_required)``
-    #   * CAPABILITY_AUDIO_TX → plugin implements ``put_audio(pcm)``
-    # The bus tick checks the capability set before calling either method.
-    # RX-only plugins (e.g. SDR) and TX-only plugins (e.g. announcement
-    # sinks) should leave the unused method off entirely rather than
-    # stubbing a no-op — that keeps the capability set authoritative.
+    # Audio I/O is OPTIONAL:
+    #   * ``get_audio(chunk_size)`` returning ``(pcm_bytes | None, ptt_required)``
+    #   * ``put_audio(pcm)``
+    # The bus looks for the methods themselves (hasattr), not CAPABILITIES,
+    # so an RX-only plugin (e.g. SDR) leaves put_audio off entirely rather
+    # than stubbing a no-op. Declare CAPABILITY_AUDIO_RX/TX to match.
 
 
 # ── Optional-hook helpers ──────────────────────────────────────────
@@ -130,31 +126,3 @@ def get_mcp_tools(plugin) -> list:
     except Exception as e:
         print(f"  [Plugins] {plugin.PLUGIN_ID}.mcp_tools() raised: {e}")
         return []
-
-
-def fire_bus_attach(plugin, bus_id: str) -> None:
-    """Notify the plugin that it has been routed into a bus."""
-    fn = getattr(plugin, 'on_bus_attach', None)
-    if callable(fn):
-        try:
-            fn(bus_id)
-        except Exception as e:
-            print(f"  [Plugins] {plugin.PLUGIN_ID}.on_bus_attach({bus_id}) raised: {e}")
-
-
-def fire_bus_detach(plugin, bus_id: str) -> None:
-    fn = getattr(plugin, 'on_bus_detach', None)
-    if callable(fn):
-        try:
-            fn(bus_id)
-        except Exception as e:
-            print(f"  [Plugins] {plugin.PLUGIN_ID}.on_bus_detach({bus_id}) raised: {e}")
-
-
-def fire_ptt_change(plugin, state: bool) -> None:
-    fn = getattr(plugin, 'on_ptt_change', None)
-    if callable(fn):
-        try:
-            fn(state)
-        except Exception as e:
-            print(f"  [Plugins] {plugin.PLUGIN_ID}.on_ptt_change({state}) raised: {e}")

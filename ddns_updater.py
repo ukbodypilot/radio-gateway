@@ -42,9 +42,9 @@ class DDNSUpdater:
         self._last_alert = 0       # time.time() of last alert email
 
     def start(self):
-        username = str(getattr(self.config, 'DDNS_USERNAME', '') or '')
-        password = str(getattr(self.config, 'DDNS_PASSWORD', '') or '')
-        hostname = str(getattr(self.config, 'DDNS_HOSTNAME', '') or '')
+        username = str(self.config.DDNS_USERNAME or '')
+        password = str(self.config.DDNS_PASSWORD or '')
+        hostname = str(self.config.DDNS_HOSTNAME or '')
         if not username or not password or not hostname:
             print("  [DDNS] Missing username, password, or hostname — skipping")
             return
@@ -174,18 +174,16 @@ class DDNSUpdater:
         username = str(self.config.DDNS_USERNAME)
         password = str(self.config.DDNS_PASSWORD)
         hostname = str(self.config.DDNS_HOSTNAME)
-        url_base = str(getattr(self.config, 'DDNS_UPDATE_URL',
-                                'https://dynupdate.no-ip.com/nic/update') or
+        url_base = str(self.config.DDNS_UPDATE_URL or
                        'https://dynupdate.no-ip.com/nic/update')
-        checkip_url = str(getattr(self.config, 'DDNS_CHECKIP_URL',
-                                  'https://api.ipify.org') or
+        checkip_url = str(self.config.DDNS_CHECKIP_URL or
                           'https://api.ipify.org')
-        interval = max(60, int(getattr(self.config, 'DDNS_UPDATE_INTERVAL', 300)))
+        interval = max(60, int(self.config.DDNS_UPDATE_INTERVAL))
         force_interval = max(interval,
-                             int(getattr(self.config, 'DDNS_FORCE_INTERVAL', 86400)))
-        verify = bool(getattr(self.config, 'DDNS_VERIFY_DNS', True))
-        grace = max(1, int(getattr(self.config, 'DDNS_MISMATCH_GRACE', 3)))
-        alert_interval = int(getattr(self.config, 'DDNS_ALERT_INTERVAL', 86400))
+                             int(self.config.DDNS_FORCE_INTERVAL))
+        verify = bool(self.config.DDNS_VERIFY_DNS)
+        grace = max(1, int(self.config.DDNS_MISMATCH_GRACE))
+        alert_interval = int(self.config.DDNS_ALERT_INTERVAL)
         creds = base64.b64encode(f"{username}:{password}".encode()).decode()
 
         # Codes that will never fix themselves — worth shouting about rather

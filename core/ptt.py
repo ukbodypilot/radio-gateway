@@ -19,7 +19,7 @@ class _PTTMixin:
         The release goes to the radio that was keyed, whatever TX_RADIO says
         by then.
         """
-        tx_radio = str(getattr(self.config, 'TX_RADIO', 'th9800')).lower()
+        tx_radio = str(self.config.TX_RADIO).lower()
         if not state_on and self._ptt_radio:
             tx_radio = self._ptt_radio
         if not self._key_tx_radio(tx_radio, state_on) and state_on:

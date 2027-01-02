@@ -142,7 +142,6 @@ def repeater_refresh() -> str:
     Force re-download of repeater database from ARD GitHub.
     Use after changing GPS position or to get fresh data.
     """
-    data = _post('/gpscmd', {'cmd': 'status'})
     # Trigger refresh via the gateway
     status = _get('/repeaterstatus?radius=1')
     st = status.get('status', {})

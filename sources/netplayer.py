@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 import numpy as np
 
 from atomic_json import save_json
-from audio_util import pcm_level
+from audio_util import apply_gain, pcm_level
 from log_util import log_exc
 from sources.base import AudioSource
 
@@ -151,14 +151,14 @@ class NetPlayerSource(AudioSource):
     @property
     def _rate(self):
         try:
-            return int(getattr(self.config, 'AUDIO_RATE', 48000) or 48000)
+            return int(self.config.AUDIO_RATE or 48000)
         except (TypeError, ValueError):
             return 48000
 
     @property
     def _channels(self):
         try:
-            return max(1, int(getattr(self.config, 'AUDIO_CHANNELS', 1) or 1))
+            return max(1, int(self.config.AUDIO_CHANNELS or 1))
         except (TypeError, ValueError):
             return 1
 
@@ -178,7 +178,7 @@ class NetPlayerSource(AudioSource):
     def audio_dir(self):
         ps = getattr(self.gateway, 'playback_source', None)
         base = (getattr(ps, 'announcement_directory', None)
-                or getattr(self.config, 'PLAYBACK_DIRECTORY', './audio/'))
+                or self.config.PLAYBACK_DIRECTORY)
         return os.path.join(base, 'net')
 
     def file_path(self, name):
@@ -546,7 +546,7 @@ class NetPlayerSource(AudioSource):
                 return None, False
             if self.volume != 1.0:
                 arr = np.frombuffer(out, dtype=np.int16).astype(np.float32)
-                out = np.clip(arr * self.volume, -32768, 32767).astype(np.int16).tobytes()
+                out = apply_gain(arr, self.volume).tobytes()
             self.audio_level = pcm_level(out, self.audio_level)
         if finished is not None:
             print(f"[NetPlayer] File {finished} finished")

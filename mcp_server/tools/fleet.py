@@ -14,30 +14,52 @@ from mcp_server.server import mcp, _get, _post, GW_BASE_URL, GW_ROOT, _auth_head
 # ---------------------------------------------------------------------------
 # Tools — D75 Endpoint Management (SSH)
 # ---------------------------------------------------------------------------
-def _ssh_cmd(host: str, user: str, password: str, cmd: str, timeout: int = 15) -> str:
-    """Run a command on a remote host via sshpass + SSH."""
+# SSH to endpoints uses keys, never a password on the command line (sshpass -p
+# showed it in `ps`), and remembers each host key on first contact
+# (accept-new) so a changed key is refused instead of silently trusted. Set up
+# once per endpoint from the gateway user:  ssh-copy-id user@<endpoint-ip>
+# A box that can't take a key yet can still be reached with
+# RG_ENDPOINT_SSH_PASSWORD in the MCP server's environment (passed to sshpass
+# through its environment, not argv).
+ENDPOINT_SSH_USER = os.environ.get('RG_ENDPOINT_SSH_USER', 'user')
+_SSH_OPTS = ['-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5']
+_LOOPBACK = ('127.', '::1', 'localhost', '0.0.0.0')
+
+
+def _ssh_cmd(host: str, user: str, cmd: str, timeout: int = 15) -> str:
+    """Run a command on a remote host over SSH (keys; see above)."""
+    password = os.environ.get('RG_ENDPOINT_SSH_PASSWORD', '')
+    if password:
+        argv = ['sshpass', '-e', 'ssh', *_SSH_OPTS, f'{user}@{host}', cmd]
+        env = {**os.environ, 'SSHPASS': password}
+    else:
+        argv = ['ssh', '-o', 'BatchMode=yes', *_SSH_OPTS, f'{user}@{host}', cmd]
+        env = None
     try:
-        r = subprocess.run(
-            ['sshpass', '-p', password, 'ssh',
-             '-o', 'StrictHostKeyChecking=no',
-             '-o', 'ConnectTimeout=5',
-             f'{user}@{host}', cmd],
-            capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
         out = (r.stdout.strip() + '\n' + r.stderr.strip()).strip()
         if r.returncode == 0:
             return out or 'OK'
+        if r.returncode == 255 and 'Permission denied' in out and not password:
+            return (f"SSH key login to {user}@{host} refused. Set it up once from the gateway: "
+                    f"ssh-copy-id {user}@{host}")
+        if 'REMOTE HOST IDENTIFICATION HAS CHANGED' in out or 'Host key verification failed' in out:
+            return (f"{host}'s SSH host key changed since it was first seen, so I didn't connect. "
+                    f"If the endpoint was reinstalled: ssh-keygen -R {host}")
         return f"Exit {r.returncode}: {out}"
     except subprocess.TimeoutExpired:
         return f"SSH timeout ({timeout}s)"
     except FileNotFoundError:
-        return "Error: sshpass not installed"
+        return "Error: sshpass not installed" if password else "Error: ssh not installed"
     except Exception as e:
         return f"SSH error: {e}"
 
 
 def _resolve_endpoint_host(name: str) -> tuple:
-    """Resolve endpoint name to (ip, user, password) from connected endpoints.
-    Returns (host, 'user', 'user') or raises ValueError."""
+    """Resolve endpoint name to (ip, user) from connected endpoints, or raise
+    ValueError. An endpoint linked through the Cloudflare tunnel shows up as
+    127.0.0.1 (cloudflared's side), which is the gateway itself: refused, so
+    endpoint_ssh / endpoint_reboot can't land on the gateway by mistake."""
     result = _get('/status')
     endpoints = result.get('link_endpoints', [])
     name_lower = name.lower().strip()
@@ -47,8 +69,13 @@ def _resolve_endpoint_host(name: str) -> tuple:
         if name_lower in (ep_name, ep_sid, ep_name.replace('-', '_'), ep_sid.replace('_', '-')):
             addr = ep.get('addr', '')
             if addr:
-                host = addr.split(':')[0]
-                return (host, 'user', 'user')
+                host = addr.rsplit(':', 1)[0].strip('[]') if addr.count(':') == 1 or addr.startswith('[') \
+                    else addr
+                if host.lower().startswith(_LOOPBACK):
+                    raise ValueError(
+                        f"Endpoint '{name}' is linked through the tunnel (address {host}), "
+                        "so its real address isn't known; not connecting to the gateway itself.")
+                return (host, ENDPOINT_SSH_USER)
     # List available endpoints for error message
     names = [ep.get('name', '?') for ep in endpoints]
     raise ValueError(f"Endpoint '{name}' not found. Connected: {', '.join(names) or 'none'}")
@@ -64,10 +91,10 @@ def endpoint_reboot(endpoint: str) -> str:
         endpoint: Endpoint name (e.g. 'd75-pi', 'ftm-150', 'celeron-aioc').
     """
     try:
-        host, user, pw = _resolve_endpoint_host(endpoint)
+        host, user = _resolve_endpoint_host(endpoint)
     except ValueError as e:
         return str(e)
-    result = _ssh_cmd(host, user, pw, 'sudo -n reboot', timeout=10)
+    result = _ssh_cmd(host, user, 'sudo -n reboot', timeout=10)
     return f"Reboot sent to {endpoint} ({host}): {result}"
 
 
@@ -85,10 +112,10 @@ def endpoint_ssh(
         endpoint: Endpoint name (e.g. 'd75-pi', 'ftm-150', 'celeron-aioc').
     """
     try:
-        host, user, pw = _resolve_endpoint_host(endpoint)
+        host, user = _resolve_endpoint_host(endpoint)
     except ValueError as e:
         return str(e)
-    return _ssh_cmd(host, user, pw, command)
+    return _ssh_cmd(host, user, command)
 
 
 @mcp.tool()
@@ -101,7 +128,7 @@ def endpoint_ping(endpoint: str) -> str:
         endpoint: Endpoint name (e.g. 'd75-pi', 'ftm-150', 'celeron-aioc').
     """
     try:
-        host, _, _ = _resolve_endpoint_host(endpoint)
+        host, _ = _resolve_endpoint_host(endpoint)
     except ValueError as e:
         return str(e)
     try:

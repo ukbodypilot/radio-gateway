@@ -15,8 +15,11 @@ Conventions:
     PortAudio init); CAT serial connect must come after TH9800Plugin
     has produced the cat_client.
 
-Add a new phase by writing a new top-level function here and adding a call
-in RadioGateway.setup_audio().
+Add a new phase by writing a new top-level function here and adding it to
+SETUP_STEPS at the bottom, where the order and its reasons are listed.
+run_steps() runs a list of steps: each is timed and isolated, so one that
+raises is reported and the rest still run, and the gateway keeps the record
+in gw._startup_steps.
 """
 
 from log_util import log_exc
@@ -36,7 +39,7 @@ def setup_sdr(gw):
     will SIGSEGV if a fork happens after init).
     """
     gw.sdr_plugin = None
-    if not (gw.config.ENABLE_SDR or getattr(gw.config, 'ENABLE_SDR2', False)):
+    if not (gw.config.ENABLE_SDR or gw.config.ENABLE_SDR2):
         return
     try:
         from plugins.sdr import SDRPlugin
@@ -54,7 +57,6 @@ def setup_sdr(gw):
         gw.sdr_plugin = None
     if gw.sdr_plugin:
         gw.sdr_processor = gw.sdr_plugin._processor1
-        gw.sdr2_processor = gw.sdr_plugin._processor2
 
 
 # ── Phase 2: TH-9800 (AIOC + CAT + relays + audio streams) ─────────────────
@@ -168,7 +170,7 @@ def _make_kokoro(gw):
     Kokoro, loaded only when first needed. Off: the local Kokoro, loaded now.
     Raises if the local model can't load and no remote path is configured.
     """
-    if getattr(gw.config, 'TTS_REMOTE_WORKER', True):
+    if gw.config.TTS_REMOTE_WORKER:
         import os as _os
         import tts_offload
         # Check the fallback exists NOW (cheap), load it later. Otherwise a
@@ -191,9 +193,6 @@ def apply_tts_engine(gw, backend):
     therefore leaves the previous working engine in place rather than dropping
     TTS entirely.
     """
-    import threading
-    if not hasattr(gw, '_tts_lock'):
-        gw._tts_lock = threading.Lock()
     backend = str(backend or '').lower().strip()
     if backend not in TTS_ENGINES:
         return False, f"unknown engine '{backend}' (expected one of {', '.join(TTS_ENGINES)})"
@@ -203,7 +202,7 @@ def apply_tts_engine(gw, backend):
         if backend == 'kokoro':
             # Reuse an already-built Kokoro rather than paying the model load
             # again on every switch back to it.
-            engine = getattr(gw, '_kokoro_instance', None)
+            engine = gw._kokoro_instance
             if engine is None:
                 engine = _make_kokoro(gw)
             gw._kokoro_instance = engine
@@ -219,9 +218,7 @@ def apply_tts_engine(gw, backend):
     except Exception as e:
         return False, f"could not initialise {backend}: {e}"
 
-    with gw._tts_lock:
-        gw.tts_engine = engine
-        gw._tts_backend = backend
+    gw.tts.publish(engine, backend)
     return True, TTS_ENGINE_LABELS.get(backend, backend)
 
 
@@ -241,7 +238,7 @@ def setup_tts(gw):
     import threading
     gw.tts_engine = None
     gw._tts_lock = threading.Lock()
-    gw._tts_backend = str(getattr(gw.config, 'TTS_ENGINE', 'kokoro')).lower().strip()
+    gw._tts_backend = str(gw.config.TTS_ENGINE).lower().strip()
     gw._kokoro_instance = None  # lazy-initialised on first use
     if not gw.config.ENABLE_TTS:
         print("  Text-to-speech: DISABLED (set ENABLE_TTS = true to enable)")
@@ -251,7 +248,7 @@ def setup_tts(gw):
         if gw._tts_backend == 'kokoro':
             import os as _os
             _base, _model, _voices = _kokoro_files()
-            _remote = bool(getattr(gw.config, 'TTS_REMOTE_WORKER', True))
+            _remote = bool(gw.config.TTS_REMOTE_WORKER)
             if not _remote and (not _os.path.exists(_model) or not _os.path.exists(_voices)):
                 print(f"⚠ Kokoro model files missing in {_base}")
                 print(f"  Download with:")
@@ -294,7 +291,7 @@ def setup_tts(gw):
 def setup_remote_audio(gw):
     """Initialize remote-audio TX server and RX source if enabled."""
     from audio_sources import RemoteAudioServer, RemoteAudioSource
-    role = getattr(gw.config, 'REMOTE_AUDIO_ROLE', 'disabled').lower().strip("'\"")
+    role = gw.config.REMOTE_AUDIO_ROLE.lower().strip("'\"")
     if role == 'disabled':
         return
 
@@ -306,7 +303,7 @@ def setup_remote_audio(gw):
             gw.remote_audio_server = RemoteAudioServer(gw.config)
             # Same machine as the RX peer: dial its live address when up.
             gw.remote_audio_server.peer_host_fn = (
-                lambda: getattr(getattr(gw, 'remote_audio_source', None), 'peer_host', None))
+                lambda: getattr(gw.remote_audio_source, 'peer_host', None))
             gw.remote_audio_server.start()
     except Exception as e:
         print(f"⚠ Warning: Could not start remote audio TX server: {e}")
@@ -314,7 +311,7 @@ def setup_remote_audio(gw):
 
     # RX source: listens for inbound audio
     try:
-        rx_port = int(getattr(gw.config, 'REMOTE_AUDIO_RX_PORT', 9602))
+        rx_port = int(gw.config.REMOTE_AUDIO_RX_PORT)
         print(f"Initializing remote audio RX source (listening on 0.0.0.0:{rx_port})...")
         gw.remote_audio_source = RemoteAudioSource(gw.config, gw)
         if gw.remote_audio_source.setup_audio(port_override=rx_port):
@@ -334,7 +331,7 @@ def setup_remote_audio(gw):
 
 def setup_announce_input(gw):
     from audio_sources import NetworkAnnouncementSource
-    if not getattr(gw.config, 'ENABLE_ANNOUNCE_INPUT', False):
+    if not gw.config.ENABLE_ANNOUNCE_INPUT:
         return
     try:
         bind_host = gw.config.ANNOUNCE_INPUT_HOST or '0.0.0.0'
@@ -358,7 +355,7 @@ def setup_announce_input(gw):
 def setup_web_audio(gw):
     """Browser mic → radio TX, and browser mic → mixer (no PTT)."""
     from audio_sources import WebMicSource, WebMonitorSource
-    if getattr(gw.config, 'ENABLE_WEB_MIC', True):
+    if gw.config.ENABLE_WEB_MIC:
         try:
             gw.web_mic_source = WebMicSource(gw.config, gw)
             if gw.web_mic_source.setup_audio():
@@ -367,7 +364,7 @@ def setup_web_audio(gw):
             print(f"⚠ Warning: Could not initialize web mic source: {e}")
             gw.web_mic_source = None
 
-    if getattr(gw.config, 'ENABLE_WEB_MONITOR', True):
+    if gw.config.ENABLE_WEB_MONITOR:
         try:
             gw.web_monitor_source = WebMonitorSource(gw.config, gw)
             if gw.web_monitor_source.setup_audio():
@@ -408,7 +405,7 @@ def setup_kv4p_loopback_endpoints(gw):
     if not sections:
         return
 
-    link_port = int(getattr(gw.config, 'LINK_PORT', 9700))
+    link_port = int(gw.config.LINK_PORT)
     repo_root = os.path.dirname(os.path.abspath(__file__))
     endpoint_script = os.path.join(repo_root, 'tools', 'link_endpoint.py')
 
@@ -446,7 +443,7 @@ def setup_kv4p_loopback_endpoints(gw):
             # doesn't show in `ps`. These are ours, so no first-use enrollment.
             from gateway_link import LINK_SECRET_ENV
             env = dict(os.environ)
-            _ls = getattr(gw, 'link_server', None)
+            _ls = gw.link_server
             env[LINK_SECRET_ENV] = _ls.key_for(name) if _ls else ''
             gw.process_supervisor.add(
                 name, argv,
@@ -468,7 +465,7 @@ def setup_kv4p_loopback_endpoints(gw):
 
 def setup_packet(gw):
     gw.packet_plugin = None
-    if not getattr(gw.config, 'ENABLE_PACKET', False):
+    if not gw.config.ENABLE_PACKET:
         return
     try:
         from plugins.packet import PacketRadioPlugin
@@ -498,6 +495,11 @@ def _is_display(capabilities):
         capabilities.get(k) for k in ('audio_rx', 'audio_tx', 'ptt'))
 
 
+# After the saved settings are sent to a KV4P, how long until its reports are
+# saved again: time for it to apply them and report back.
+_RESTORE_SETTLE_S = 2.0
+
+
 def _make_link_callbacks(gw):
     """Build the four endpoint callbacks for GatewayLinkServer.
 
@@ -505,34 +507,47 @@ def _make_link_callbacks(gw):
     polluting the module namespace.
     """
     from audio_sources import LinkAudioSource
-    from endpoints_state import (build_restore_commands, extract_state_from_status,
-                                 get_endpoint as _get_saved,
-                                 update_endpoint as _save_state)
+    from endpoints_state import (StateSaver, build_restore_commands,
+                                 extract_state_from_status,
+                                 get_endpoint as _get_saved)
+    _state_saver = StateSaver()
+    _restoring = {}      # name -> token of the restore still under way
 
     def _is_kv4p(name):
         return isinstance(name, str) and name.startswith('kv4p-')
 
     def _push_restore(name):
-        """Send last-known freq/CTCSS/power to a kv4p endpoint after it connects."""
+        """Send last-known freq/CTCSS/power to a kv4p endpoint after it connects.
+
+        Until they are applied the endpoint reports its config defaults. Those
+        are not saved: if it drops and reconnects before the restore (it does
+        after updating itself), they would replace the settings for good.
+        """
         saved = _get_saved(name)
         cmds = build_restore_commands(saved)
         if not cmds:
+            _restoring.pop(name, None)
             return
+        token = _restoring[name] = object()
         # Brief delay so the endpoint-side plugin has finished setup()
         # before commands start arriving.
         def _send():
             time.sleep(1.5)
-            srv = getattr(gw, 'link_server', None)
-            if not srv:
-                return
-            for c in cmds:
+            srv = gw.link_server
+            for c in cmds if srv else ():
+                if _restoring.get(name) is not token:
+                    return      # it reconnected: the newer restore takes over
                 try:
                     srv.send_command_to(name, c)
                     time.sleep(0.2)
                 except Exception as e:
                     print(f"  [Link] restore '{c.get('cmd')}' "
                           f"to {name} failed: {e}")
-            print(f"  [Link] Restored {len(cmds)} settings on {name}")
+            if srv:
+                print(f"  [Link] Restored {len(cmds)} settings on {name}")
+            time.sleep(_RESTORE_SETTLE_S)
+            if _restoring.get(name) is token:
+                del _restoring[name]
         threading.Thread(target=_send, daemon=True,
                          name=f'restore-{name}').start()
 
@@ -542,8 +557,7 @@ def _make_link_callbacks(gw):
             return None
         if _is_display(info.get('capabilities') or {}):
             # A screen, not a radio: no audio source, routing nodes or bus reload.
-            gw.link_displays[name] = info
-            gw._link_last_status[name] = {}
+            gw.link.display_registered(name, info)
             print(f"  [Link] {name} registered as a display")
             return None
         src = LinkAudioSource(gw.config, gw, endpoint_name=name)
@@ -593,14 +607,11 @@ def _make_link_callbacks(gw):
         src.server_connected = True
         src._stream_trace = gw._stream_trace
         src._endpoint_caps = info.get('capabilities', {})
-        gw.link_endpoints[name] = src
+        gw.link.endpoint_registered(name, src)
         print(f"  [Link] {name} registered (routing managed by BusManager)")
-        gw._link_ptt_active[name] = False
-        gw._link_last_status[name] = {}
-        gw._link_tx_levels[name] = 0
         if _is_kv4p(name):
             _push_restore(name)
-        if hasattr(gw, 'bus_manager') and gw.bus_manager:
+        if gw.bus_manager:
             try:
                 gw.bus_manager.reload()
                 print(f"  [Link] Bus manager reloaded for {name}")
@@ -618,39 +629,19 @@ def _make_link_callbacks(gw):
         return src
 
     def on_disconnect(name):
-        gw.link_displays.pop(name, None)
-        src = gw.link_endpoints.pop(name, None)
+        src = gw.link.forget(name)
         if src:
             src.server_connected = False
             if gw.bus_manager and gw.bus_manager.listen_bus:
                 gw.bus_manager.listen_bus.remove_source(src.name)
-        gw._link_ptt_active.pop(name, None)
-        gw._link_last_status.pop(name, None)
-        gw._link_tx_levels.pop(name, None)
 
     def on_ack(name, ack):
         cmd = ack.get('cmd', '')
         result = ack.get('result', {})
         if not isinstance(result, dict):
             return
-        if cmd == 'ptt':
-            gw._link_ptt_active[name] = result.get('ptt', False)
-            return
-        if name not in gw._link_last_status:
-            gw._link_last_status[name] = {}
-        if cmd == 'status':
-            gw._link_last_status[name].update(result.get('status', result))
-            if _is_kv4p(name):
-                _persist_kv4p(name, result.get('status', result))
-            return
-        # Any other command — merge its result fields (squelch, rf_power,
-        # rit_hz, agc, rx_gain_db, ...) straight into the cached endpoint
-        # status. Without this the cache only refreshes on the endpoint's
-        # periodic status push (up to _POLL_INTERVAL seconds away), so a
-        # web knob/slider snaps back to the stale value in the meantime.
-        gw._link_last_status[name].update(
-            {k: v for k, v in result.items()
-             if k not in ('ok', 'error', 'response')})
+        if gw.link.note_ack(name, cmd, result) and _is_kv4p(name):
+            _persist_kv4p(name, result.get('status', result))
 
     def on_endpoint_status(name, status):
         if not isinstance(status, dict) or status.get('type') == 'heartbeat':
@@ -658,20 +649,21 @@ def _make_link_callbacks(gw):
         # Forward Direwolf log lines to packet plugin
         # direwolf_log status frames are no longer sent — direwolf is a
         # gateway-side process now (packet_tnc.py captures its stdout).
-        if name not in gw._link_last_status:
-            gw._link_last_status[name] = {}
-        gw._link_last_status[name].update(status)
-        if 'ptt_active' in status:
-            gw._link_ptt_active[name] = status['ptt_active']
+        gw.link.note_status(name, status)
         if _is_kv4p(name):
             _persist_kv4p(name, status)
 
     def _persist_kv4p(name, status):
-        """Extract persistable fields from a status dict and update state JSON."""
+        """Hand the persistable fields of a status dict to the saver thread.
+
+        Runs on the link reader thread, which also takes in the audio.
+        """
+        if name in _restoring:
+            return
         try:
             fields = extract_state_from_status(status)
             if fields:
-                _save_state(name, fields)
+                _state_saver.note(name, fields)
         except Exception as e:
             print(f"  [Link] persist {name} state error: {e}")
 
@@ -680,11 +672,11 @@ def _make_link_callbacks(gw):
 
 def setup_gateway_link(gw):
     """Start the Gateway Link server (duplex audio + command protocol)."""
-    if not getattr(gw.config, 'ENABLE_GATEWAY_LINK', False):
+    if not gw.config.ENABLE_GATEWAY_LINK:
         return
     try:
-        from gateway_link import GatewayLinkServer
-        link_port = int(getattr(gw.config, 'LINK_PORT', 9700))
+        from link_server import GatewayLinkServer
+        link_port = int(gw.config.LINK_PORT)
         print(f"Initializing Gateway Link server (port {link_port})...")
         gw._load_link_settings()
 
@@ -704,11 +696,11 @@ def setup_gateway_link(gw):
             on_endpoint_status=on_endpoint_status,
             on_log_lines=gw.endpoint_log_store.append,
             supervisor=gw.process_supervisor,
-            ptt_timeout=getattr(gw.config, 'PTT_TIMEOUT_SECONDS', 180),
+            ptt_timeout=gw.config.PTT_TIMEOUT_SECONDS,
             on_ptt_timeout=lambda name: gw._link_ptt_active.__setitem__(name, False),
-            bind=str(getattr(gw.config, 'LINK_BIND', '') or ''),
+            bind=str(gw.config.LINK_BIND or ''),
             secret=_link_master_secret(gw.config),
-            enroll_new=bool(getattr(gw.config, 'LINK_ENROLL_NEW', True)),
+            enroll_new=bool(gw.config.LINK_ENROLL_NEW),
             enroll_path=os.path.expanduser('~/.config/radio-gateway/link_enrolled.json'),
         )
         gw.link_server.start()
@@ -717,13 +709,12 @@ def setup_gateway_link(gw):
         print(f"  Gateway Link error: {e}")
         traceback.print_exc()
         gw.link_server = None
-        gw.link_audio_source = None
 
 
 # ── Phase 11: Mumble local servers ─────────────────────────────────────────
 
 def setup_mumble_servers(gw):
-    from gateway_utils import MumbleServerManager
+    from mumble_server import MumbleServerManager
     for i in (1, 2):
         cfg_key = f'ENABLE_MUMBLE_SERVER_{i}'
         attr_key = f'mumble_server_{i}'
@@ -752,7 +743,7 @@ def setup_mumble_servers(gw):
 # ── Phase 12-21: small services with the same pattern ─────────────────────
 
 def setup_smart_announce(gw):
-    if not getattr(gw.config, 'ENABLE_SMART_ANNOUNCE', False):
+    if not gw.config.ENABLE_SMART_ANNOUNCE:
         return
     try:
         from smart_announce import SmartAnnouncementManager
@@ -763,7 +754,7 @@ def setup_smart_announce(gw):
 
 
 def setup_web_config(gw):
-    if not getattr(gw.config, 'ENABLE_WEB_CONFIG', False):
+    if not gw.config.ENABLE_WEB_CONFIG:
         return
     try:
         from web_server import WebConfigServer
@@ -791,14 +782,13 @@ def setup_alert_engine(gw):
     fine without it, the only loss is alerting (and the Manager docs already
     cover threshold queries from their side).
     """
-    if not getattr(gw.config, 'ENABLE_ALERT_ENGINE', False):
+    if not gw.config.ENABLE_ALERT_ENGINE:
         print(f"  [Alerts] disabled via config")
         return
     try:
         from alerts import AlertEngine
-        prom_url = str(getattr(gw.config, 'PROMETHEUS_URL',
-                               'http://127.0.0.1:9090/prometheus')).strip()
-        poll = int(getattr(gw.config, 'ALERT_POLL_INTERVAL', 30))
+        prom_url = str(gw.config.PROMETHEUS_URL).strip()
+        poll = int(gw.config.ALERT_POLL_INTERVAL)
         gw.alert_engine = AlertEngine(gw, prom_url=prom_url, poll_interval=poll)
         gw.alert_engine.start()
     except Exception as e:
@@ -806,10 +796,10 @@ def setup_alert_engine(gw):
 
 
 def setup_ddns(gw):
-    if not getattr(gw.config, 'ENABLE_DDNS', False):
+    if not gw.config.ENABLE_DDNS:
         return
     try:
-        from gateway_utils import DDNSUpdater
+        from ddns_updater import DDNSUpdater
         gw.ddns_updater = DDNSUpdater(gw.config, gw)
         gw.ddns_updater.start()
     except Exception as e:
@@ -823,11 +813,11 @@ def setup_supervised_streamers(gw):
     behaviour. When SUPERVISE_MUMBLE=true, the gateway becomes the
     supervisor and restarts the service on death.
     """
-    sup = getattr(gw, 'process_supervisor', None)
+    sup = gw.process_supervisor
     if not sup:
         return
 
-    if bool(getattr(gw.config, 'SUPERVISE_MUMBLE', False)):
+    if bool(gw.config.SUPERVISE_MUMBLE):
         # mumble-server-gw1.service / -gw2 are still defined; flipping this
         # flag tells the supervisor to spawn murmurd directly so the gateway
         # owns the process. Requires running as root or with sudoers entries.
@@ -866,19 +856,19 @@ def setup_supervised_streamers(gw):
 def _link_master_secret(config):
     """LINK_SECRET if set, else the gateway's own generated secret, kept
     0600 in ~/.config/radio-gateway/link_secret (created on first start)."""
-    secret = str(getattr(config, 'LINK_SECRET', '') or '').strip()
+    secret = str(config.LINK_SECRET or '').strip()
     if secret:
         return secret
-    from gateway_link import load_or_create_master_secret
+    from link_server import load_or_create_master_secret
     return load_or_create_master_secret(
         os.path.expanduser('~/.config/radio-gateway/link_secret'))
 
 
 def setup_cloudflare_tunnel(gw):
-    if not getattr(gw.config, 'ENABLE_CLOUDFLARE_TUNNEL', False):
+    if not gw.config.ENABLE_CLOUDFLARE_TUNNEL:
         return
-    if not getattr(gw.config, 'WEB_CONFIG_PASSWORD', ''):
-        if getattr(gw.config, 'WEB_TUNNEL_ALLOW_NO_PASSWORD', False):
+    if not gw.config.WEB_CONFIG_PASSWORD:
+        if gw.config.WEB_TUNNEL_ALLOW_NO_PASSWORD:
             print("  [Tunnel] WARNING: no WEB_CONFIG_PASSWORD and "
                   "WEB_TUNNEL_ALLOW_NO_PASSWORD = true — the whole web UI, "
                   "including the manager, is open to anyone with the URL")
@@ -887,7 +877,7 @@ def setup_cloudflare_tunnel(gw):
                   "link endpoints and updates; the web UI answers 403 there "
                   "until a password is set")
     try:
-        from gateway_utils import CloudflareTunnel
+        from cloudflare_tunnel import CloudflareTunnel
         gw.cloudflare_tunnel = CloudflareTunnel(
             gw.config,
             on_url_changed=gw._on_tunnel_url_changed,
@@ -898,16 +888,16 @@ def setup_cloudflare_tunnel(gw):
 
 
 def setup_email(gw):
-    if not getattr(gw.config, 'ENABLE_EMAIL', False):
+    if not gw.config.ENABLE_EMAIL:
         return
     try:
-        from gateway_utils import EmailNotifier
+        from email_notifier import EmailNotifier
         gw.email_notifier = EmailNotifier(gw.config, gw)
         if gw.email_notifier.is_configured():
             print(f"  [Email] Notifier ready ({gw.email_notifier._recipient})")
-            if getattr(gw.config, 'EMAIL_ON_STARTUP', True):
+            if gw.config.EMAIL_ON_STARTUP:
                 gw.email_notifier.send_startup_delayed()
-            periodic_hours = int(getattr(gw.config, 'EMAIL_PERIODIC_HOURS', 24) or 0)
+            periodic_hours = int(gw.config.EMAIL_PERIODIC_HOURS or 0)
             if periodic_hours > 0:
                 gw.email_notifier.start_periodic_status(periodic_hours * 3600)
         else:
@@ -919,13 +909,13 @@ def setup_email(gw):
 
 def setup_gdrive(gw):
     gw.gdrive = None
-    if not getattr(gw.config, 'ENABLE_GDRIVE', False):
+    if not gw.config.ENABLE_GDRIVE:
         return
     try:
         from gdrive import GDriveClient
-        _remote = str(getattr(gw.config, 'GDRIVE_REMOTE', 'gdrive'))
-        _folder = str(getattr(gw.config, 'GDRIVE_FOLDER', 'radio-gateway'))
-        _rclone_conf = str(getattr(gw.config, 'GDRIVE_RCLONE_CONFIG', '') or '')
+        _remote = str(gw.config.GDRIVE_REMOTE)
+        _folder = str(gw.config.GDRIVE_FOLDER)
+        _rclone_conf = str(gw.config.GDRIVE_RCLONE_CONFIG or '')
         gw.gdrive = GDriveClient(
             remote=_remote,
             folder_path=_folder,
@@ -938,10 +928,10 @@ def setup_gdrive(gw):
 
 
 def setup_gps(gw):
-    if not getattr(gw.config, 'ENABLE_GPS', False):
+    if not gw.config.ENABLE_GPS:
         return
     try:
-        from gateway_utils import GPSManager
+        from gps_manager import GPSManager
         gw.gps_manager = GPSManager(gw.config)
         gw.gps_manager.start()
     except Exception as e:
@@ -949,7 +939,7 @@ def setup_gps(gw):
 
 
 def setup_repeaters(gw):
-    if not getattr(gw.config, 'ENABLE_REPEATER_DB', False):
+    if not gw.config.ENABLE_REPEATER_DB:
         return
     try:
         from repeater_manager import RepeaterManager
@@ -1018,7 +1008,7 @@ def setup_cat_connect(gw):
         print("  CAT server not reachable yet: it keeps trying, and opens the radio's "
               "serial port when it answers")
         return
-    cat, plugin = gw.cat_client, getattr(gw, 'th9800_plugin', None)
+    cat, plugin = gw.cat_client, gw.th9800_plugin
     if plugin:
         plugin.setup_busy = True        # before the thread, so before any bus
 
@@ -1065,3 +1055,62 @@ def _cat_connect(gw, cat):
     cat.setup_radio(gw.config)
     if cat._stop:
         print("\n  CAT setup interrupted")
+
+
+# ── The start-up order ─────────────────────────────────────────────────────
+# (name, function). The order is the contract; tests/test_startup_steps.py
+# checks the constraints marked "before".
+SETUP_STEPS = (
+    ('SDR', setup_sdr),                        # before TH-9800: rtl_airband forks before PortAudio starts
+    ('TH-9800', setup_th9800),                 # makes gw.cat_client, so before CAT connect
+    ('Playback', setup_playback),
+    ('Text-to-speech', setup_tts),
+    ('Remote audio', setup_remote_audio),
+    ('Announcement input', setup_announce_input),
+    ('Web audio', setup_web_audio),
+    ('Gateway link', setup_gateway_link),      # before KV4P: its endpoints connect to 127.0.0.1:9700
+    ('KV4P endpoints', setup_kv4p_loopback_endpoints),
+    ('Packet', setup_packet),
+    ('Mumble servers', setup_mumble_servers),
+    ('Smart announcements', setup_smart_announce),
+    ('Web server', setup_web_config),
+    ('Fleet Manager', setup_manager_engine),
+    ('Alert engine', setup_alert_engine),
+    ('DDNS', setup_ddns),
+    ('Cloudflare tunnel', setup_cloudflare_tunnel),   # before Google Drive, which publishes its URL
+    ('Supervised streamers', setup_supervised_streamers),
+    ('Email', setup_email),
+    ('Google Drive', setup_gdrive),
+    ('GPS', setup_gps),
+    ('Repeaters', setup_repeaters),
+    ('EchoLink', setup_echolink),
+    ('Broadcastify', setup_streaming),
+    ('CAT connect', setup_cat_connect),
+)
+
+SLOW_STEP_S = 2.0
+
+
+def run_steps(gw, steps, phase):
+    """Run (name, fn) steps in order, each given gw. A step that raises is
+    reported and the next one still runs: the steps leave their attribute
+    None on failure, so later steps cope. Each step's time and result is kept
+    in gw._startup_steps, and a slow one is printed (a restart is silence on
+    every bus, so the slow steps are worth knowing)."""
+    for name, fn in steps:
+        t0 = time.monotonic()
+        ok, err = True, ''
+        try:
+            fn(gw)
+        except Exception as e:
+            ok, err = False, f'{type(e).__name__}: {e}'
+            print(f"✗ Start-up step '{name}' failed: {err}")
+            traceback.print_exc()
+            notify = getattr(gw, 'notify', None)     # the web UI's toast list
+            if notify:
+                notify(f"Start-up step '{name}' failed: {err}")
+        took = time.monotonic() - t0
+        gw._startup_steps.append({'phase': phase, 'name': name, 'seconds': round(took, 3),
+                                  'ok': ok, 'error': err})
+        if took > SLOW_STEP_S:
+            print(f"  [Startup] {name} took {took:.1f}s")

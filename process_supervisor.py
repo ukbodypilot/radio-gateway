@@ -161,18 +161,36 @@ class ProcessSupervisor:
         self.start(name)
 
     def shutdown_all(self, timeout=5.0):
+        """Stop (or, for persist_across_restart, detach from) every entry.
+
+        The children are independent, so they are stopped side by side:
+        one after another this took ~4.5 s of every gateway shutdown.
+        Returns once all are done, or after about timeout + 3 s.
+        """
         # Snapshot to avoid mutation during iteration
         with self._lock:
             names = list(self._entries.keys())
-        for n in names:
+
+        def _one(n):
             e = self._entries[n]
-            if e.persist_across_restart:
-                # Detach: stop supervising but leave the child running
-                e.stop_event.set()
-                if e.thread:
-                    e.thread.join(timeout=timeout)
-                continue
-            self.stop(n, timeout=timeout)
+            try:
+                if e.persist_across_restart:
+                    # Detach: stop supervising but leave the child running
+                    e.stop_event.set()
+                    if e.thread:
+                        e.thread.join(timeout=timeout)
+                else:
+                    self.stop(n, timeout=timeout)
+            except Exception as ex:
+                print(f"  [Sup:{n}] stop failed: {type(ex).__name__}: {ex}", flush=True)
+
+        threads = [threading.Thread(target=_one, args=(n,), daemon=True, name=f'sup-stop-{n}')
+                   for n in names]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic() + timeout + 3.0
+        for t in threads:
+            t.join(max(0.0, deadline - time.monotonic()))
 
     # ── Status ──────────────────────────────────────────────────────
 
@@ -347,11 +365,11 @@ def _open_log(path):
                     try:
                         os.replace(src, dst)
                     except OSError:
-                        pass
+                        log_exc()
             try:
                 os.replace(path, f'{path}.1')
             except OSError:
-                pass
+                log_exc()
     except Exception:
         log_exc()
     return open(path, 'a', buffering=1)

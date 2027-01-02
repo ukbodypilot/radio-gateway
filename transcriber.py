@@ -178,7 +178,8 @@ def _resolve_freq_tag(gateway, source_id):
                 if f1 and f2:
                     return f'{f1:.3f}/{f2:.3f}'
                 return f'{f1:.3f}' if f1 else ''
-        if source_id in ('th9800', 'aioc'):
+        from audio_registry import TH9800_ID, TH9800_SOURCE
+        if source_id in (TH9800_ID, TH9800_SOURCE):
             cat = getattr(gateway, 'cat_client', None)
             if cat:
                 # TH-9800 always receives on the LEFT VFO. _vfo_text is the
@@ -239,45 +240,18 @@ def _resample_48k_to_16k(audio_48k_f32):
     Stateless — fine for a whole buffer. Do NOT call it per bus chunk: each
     call zero-pads both ends, so a 50 ms chunk stream gets a filter transient
     at every boundary (measured 37.6 dB SNR vs a whole-file resample). The
-    live feed uses _StreamDecimator instead.
+    live feed uses _StreamDecimator() instead.
     """
     from scipy.signal import resample_poly
     return resample_poly(audio_48k_f32, 1, 3).astype(np.float32)
 
 
-class _StreamDecimator:
-    """Stateful 48 kHz → 16 kHz decimator for a chunked stream.
-
-    Same anti-alias FIR as resample_poly(…, 1, 3) uses, but the filter state
-    and the decimation phase carry across calls, so chunk boundaries are
-    seamless. Output equals filtering the concatenated stream (delayed by the
-    FIR's group delay, ~1 ms), regardless of how it was chunked.
-    """
-    __slots__ = ('_h', '_zi', '_phase')
-    _TAPS = None
-
-    def __init__(self):
-        if _StreamDecimator._TAPS is None:
-            from scipy.signal import firwin
-            # resample_poly's default design: Kaiser β=5, half-length 10*max(up,down).
-            _StreamDecimator._TAPS = firwin(
-                2 * 10 * 3 + 1, 1.0 / 3, window=('kaiser', 5.0)).astype(np.float32)
-        self._h = _StreamDecimator._TAPS
-        self.reset()
-
-    def reset(self):
-        self._zi = np.zeros(len(self._h) - 1, dtype=np.float32)
-        self._phase = 0
-
-    def process(self, x_48k):
-        from scipy.signal import lfilter
-        if len(x_48k) == 0:
-            return np.zeros(0, dtype=np.float32)
-        y, self._zi = lfilter(self._h, 1.0, x_48k.astype(np.float32), zi=self._zi)
-        out = y[self._phase::3]
-        # Index of the next kept sample, relative to the start of the next chunk.
-        self._phase = (self._phase - len(x_48k)) % 3
-        return out.astype(np.float32)
+def _StreamDecimator():
+    """Stateful 48 kHz -> 16 kHz for the chunked live feed:
+    gateway_link.StreamResampler, with resample_poly(..., 1, 3)'s filter, so
+    chunk boundaries are seamless (~1 ms of delay)."""
+    from gateway_link import StreamResampler
+    return StreamResampler(1, 3)
 
 
 class _SileroVAD:
@@ -428,14 +402,14 @@ class RadioTranscriber:
         # VAD config — threshold is now a probability [0.0–1.0].
         # Legacy dB values (<0) from pre-A2 saves are silently reset.
         _raw_thresh = float(_saved.get('vad_threshold',
-                                       getattr(config, 'TRANSCRIBE_VAD_THRESHOLD', 0.5)))
+                                       config.TRANSCRIBE_VAD_THRESHOLD))
         if _raw_thresh < 0 or _raw_thresh > 1:
             print(f"  [Transcribe] Ignoring legacy vad_threshold={_raw_thresh}; "
                   f"using default 0.5 (threshold is now a probability 0.0-1.0)")
             _raw_thresh = 0.5
         self._vad_threshold = _raw_thresh
-        self._vad_hold_time = float(_saved.get('vad_hold', getattr(config, 'TRANSCRIBE_VAD_HOLD', 1.0)))
-        self._min_duration = float(_saved.get('min_duration', getattr(config, 'TRANSCRIBE_MIN_DURATION', 0.5)))
+        self._vad_hold_time = float(_saved.get('vad_hold', config.TRANSCRIBE_VAD_HOLD))
+        self._min_duration = float(_saved.get('min_duration', config.TRANSCRIBE_MIN_DURATION))
 
         # Per-bus pipeline state. {source_id (=bus id): _StreamState}. Created
         # lazily on first feed() from that bus. Lock guards dict mutation
@@ -459,7 +433,7 @@ class RadioTranscriber:
         # Speaker ID attaches itself here rather than at each construction
         # site: web_routes_transcribe rebuilds the transcriber on a model
         # switch, and a listener added only at boot would silently stop.
-        _sid = getattr(gateway, 'speaker_id', None) if gateway else None
+        _sid = gateway.speaker_id if gateway else None
         if _sid is not None:
             self.add_listener(_sid)
 
@@ -496,13 +470,13 @@ class RadioTranscriber:
         self._model_key = _raw_model
 
         # Mode: off / local / remote / pool
-        _saved_mode = _saved.get('mode', str(getattr(config, 'TRANSCRIBE_MODE', 'local') or 'local').lower())
+        _saved_mode = _saved.get('mode', str(config.TRANSCRIBE_MODE or 'local').lower())
         self._mode = _saved_mode if _saved_mode in ('off', 'local', 'remote', 'pool') else 'local'
 
         # Remote worker URLs — comma-separated; TRANSCRIBE_REMOTE_URL for compat
         _saved_urls = _saved.get('remote_urls', '')
-        _cfg_urls = str(getattr(config, 'TRANSCRIBE_REMOTE_URLS', '') or
-                        getattr(config, 'TRANSCRIBE_REMOTE_URL', '') or '').strip()
+        _cfg_urls = str(config.TRANSCRIBE_REMOTE_URLS or
+                        config.TRANSCRIBE_REMOTE_URL or '').strip()
         self._remote_urls = [u.strip() for u in (_saved_urls or _cfg_urls).split(',') if u.strip()]
 
         # Self-registering workers. Every other machine in the fleet dials
@@ -513,8 +487,8 @@ class RadioTranscriber:
         # Config URLs still work and take precedence — a pinned worker is
         # never TTL-expired.
         self._allow_registration = _as_bool(
-            getattr(config, 'TRANSCRIBE_ALLOW_WORKER_REGISTRATION', True), True)
-        self._worker_ttl = float(getattr(config, 'TRANSCRIBE_WORKER_TTL_SECS', 90) or 90)
+            config.TRANSCRIBE_ALLOW_WORKER_REGISTRATION, True)
+        self._worker_ttl = float(config.TRANSCRIBE_WORKER_TTL_SECS or 90)
         # url -> {'name', 'last_seen' (monotonic), 'engine', 'first_seen'}
         self._registered: dict = {}
         # Guards _pool and _registered. Registration arrives on an HTTP
@@ -546,12 +520,12 @@ class RadioTranscriber:
                         if self._pool and isinstance(self._pool[0], LocalInferenceEngine)
                         else 'remote')
 
-        self._sample_rate = int(getattr(config, 'AUDIO_RATE', 48000))
-        self._forward_mumble = _saved.get('forward_mumble', bool(getattr(config, 'TRANSCRIBE_FORWARD_MUMBLE', True)))
+        self._sample_rate = int(config.AUDIO_RATE)
+        self._forward_mumble = _saved.get('forward_mumble', bool(config.TRANSCRIBE_FORWARD_MUMBLE))
         self._keyword_last_sent = {}    # keyword -> monotonic time of last email
         self._audio_boost = float(_saved.get('audio_boost', 100)) / 100.0
-        self._log_results = _saved.get('log_results', bool(getattr(config, 'TRANSCRIBE_LOG_RESULTS', False)))
-        self._alert_keywords = _saved.get('alert_keywords', str(getattr(config, 'TRANSCRIPTION_ALERT_KEYWORDS', '') or ''))
+        self._log_results = _saved.get('log_results', bool(config.TRANSCRIBE_LOG_RESULTS))
+        self._alert_keywords = _saved.get('alert_keywords', str(config.TRANSCRIPTION_ALERT_KEYWORDS or ''))
         # NOTE: denoise moved entirely to the per-bus "D" filter on the
         # routing page. The transcription sink receives whatever audio the
         # bus produces (denoised by the bus's AudioProcessor if D is on),
@@ -603,10 +577,6 @@ class RadioTranscriber:
         """listener.on_utterance(item) and listener.on_result(uid, result); must not block."""
         if listener not in self._listeners:
             self._listeners.append(listener)
-
-    def remove_listener(self, listener):
-        if listener in self._listeners:
-            self._listeners.remove(listener)
 
     def register_worker(self, url: str, name: str = '', meta: dict | None = None) -> dict:
         """Add or refresh a self-registering remote worker.
@@ -766,7 +736,7 @@ class RadioTranscriber:
             self._feed_stats['enqueued'] += 1
             if _lock_ms > 5.0:
                 self._feed_stats['enqueue_blocks'] += 1
-        _st = getattr(self._gateway, '_stream_trace', None) if self._gateway else None
+        _st = self._gateway._stream_trace if self._gateway else None
         if _st and _st.active:
             _extra = f'drop_full qd={_qd}' if _dropped else (f'lock={_lock_ms:.1f}ms' if _lock_ms > 1 else '')
             _st.record(f'trans_feed_{source_id}', 'enqueue', pcm_48k, _qd, _extra)
@@ -805,7 +775,7 @@ class RadioTranscriber:
                         _stats['proc_max_ms'] = _dur_ms
                     _stats['per_stream_ms'][source_id] = (
                         _stats['per_stream_ms'].get(source_id, 0.0) + _dur_ms)
-                _st = getattr(self._gateway, '_stream_trace', None) if self._gateway else None
+                _st = self._gateway._stream_trace if self._gateway else None
                 if _st and _st.active and _dur_ms > 5.0:
                     _st.record(f'trans_proc_{source_id}', 'process', pcm_48k, -1, f'{_dur_ms:.1f}ms')
 
@@ -1392,7 +1362,7 @@ class RadioTranscriber:
         if result is None:
             return
         self._store_result_ordered(result)
-        _tl = getattr(self._gateway, 'transcription_log', None) if self._gateway else None
+        _tl = self._gateway.transcription_log if self._gateway else None
         if _tl:
             try:
                 result['tx_id'] = _tl.insert(result)
@@ -1434,7 +1404,7 @@ class RadioTranscriber:
         last = self._keyword_last_sent.get(keyword)
         if last is not None and now - last < self._KEYWORD_EMAIL_COOLDOWN:
             return
-        notifier = getattr(self._gateway, 'email_notifier', None) if self._gateway else None
+        notifier = self._gateway.email_notifier if self._gateway else None
         if notifier is None or not notifier.is_configured():
             print(f"  [Transcribe] keyword '{keyword}' heard but email is not configured")
             return

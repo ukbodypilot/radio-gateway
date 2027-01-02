@@ -30,52 +30,16 @@ class _SetupAudioMumbleMixin:
     def setup_audio(self):
         """Initialize plugins, audio sources, and external services.
 
-        Each phase is a function in gateway_setup.py. They run in order
-        because some have dependencies (SDR before TH-9800 for the fork
-        safety constraint; TH-9800 before CAT connect because the plugin
-        produces the cat_client; tunnel before GDrive because GDrive
-        publishes the tunnel URL on startup).
-
-        Phases catch their own exceptions and leave the relevant attribute
-        as None on failure — they don't raise. The single outer try/except
-        is a last-resort safety net for the orchestrator itself.
+        The phases and their order, with the reasons for it, are
+        gateway_setup.SETUP_STEPS. A phase that raises is reported and the
+        rest still run (before, one exception stopped every later phase and
+        the gateway exited).
         """
         if self.config.VERBOSE_LOGGING:
             print("Initializing audio...")
-        try:
-            import gateway_setup as gs
-            gs.setup_sdr(self)
-            gs.setup_th9800(self)
-            gs.setup_playback(self)
-            gs.setup_tts(self)
-            gs.setup_remote_audio(self)
-            gs.setup_announce_input(self)
-            gs.setup_web_audio(self)
-            # setup_gateway_link must run BEFORE kv4p loopback endpoints —
-            # the endpoints connect to the link server at 127.0.0.1:9700.
-            gs.setup_gateway_link(self)
-            gs.setup_kv4p_loopback_endpoints(self)
-            gs.setup_packet(self)
-            gs.setup_mumble_servers(self)
-            gs.setup_smart_announce(self)
-            gs.setup_web_config(self)
-            gs.setup_manager_engine(self)
-            gs.setup_alert_engine(self)
-            gs.setup_ddns(self)
-            gs.setup_cloudflare_tunnel(self)
-            gs.setup_supervised_streamers(self)
-            gs.setup_email(self)
-            gs.setup_gdrive(self)
-            gs.setup_gps(self)
-            gs.setup_repeaters(self)
-            gs.setup_echolink(self)
-            gs.setup_streaming(self)
-            gs.setup_cat_connect(self)
-            return True
-        except Exception as e:
-            print(f"✗ Could not initialize audio: {e}")
-            import traceback; traceback.print_exc()
-            return False
+        import gateway_setup as gs
+        gs.run_steps(self, gs.SETUP_STEPS, 'setup')
+        return True
 
     def setup_mumble(self):
         """Initialize Mumble connection"""

@@ -8,6 +8,7 @@ import subprocess
 import threading
 
 from cat_client import RadioCATClient
+from web.reply import send_json
 
 
 # IC-7100 HF / DSP / FM-squelch panel commands (Phase C). The /ic7100 page
@@ -32,10 +33,10 @@ def handle_d75cmd(handler, parent):
         gw = parent.gateway
 
         # Check for D75 link endpoint first (new path)
-        _link = getattr(gw, 'link_server', None) if gw else None
+        _link = gw.link_server if gw else None
         _d75_ep = None
         if _link:
-            for ep_name, ep_src in gw.link_endpoints.items():
+            for ep_name, ep_src in list(gw.link_endpoints.items()):
                 if getattr(ep_src, 'plugin_type', None) == 'd75':
                     _d75_ep = ep_name
                     break
@@ -45,9 +46,11 @@ def handle_d75cmd(handler, parent):
             if cmd == 'cat':
                 _link.send_command_to(_d75_ep, {'cmd': 'cat', 'raw': args})
                 result = {'ok': True, 'response': f'sent via link endpoint'}
+            elif cmd == 'ptt_hold':
+                result = _link_ptt_hold(gw, _link, _d75_ep, data)
             elif cmd == 'ptt':
                 # Toggle: check current state from cached endpoint status
-                _ptt_now = getattr(gw, '_link_ptt_active', {}).get(_d75_ep, False)
+                _ptt_now = gw._link_ptt_active.get(_d75_ep, False)
                 _link.send_command_to(_d75_ep, {'cmd': 'ptt', 'state': not _ptt_now})
                 result = {'ok': True, 'response': f'PTT {"off" if _ptt_now else "on"} via link'}
             elif cmd == 'freq':
@@ -62,7 +65,7 @@ def handle_d75cmd(handler, parent):
             elif cmd == 'mute':
                 # Mute the link audio source on the gateway side
                 _link_src = None
-                for _src_name, _src in getattr(gw, 'link_endpoints', {}).items():
+                for _src_name, _src in gw.link_endpoints.items():
                     if getattr(_src, 'plugin_type', None) == 'd75':
                         _link_src = _src
                         break
@@ -92,39 +95,41 @@ def handle_d75cmd(handler, parent):
             result = {'ok': False, 'error': 'D75 not connected (no link endpoint or plugin)'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 class _HoldTimer:
-    """The gateway's side of IC-7100 hold-to-talk.
+    """The gateway's side of hold-to-talk: a dead-man for a key held from a page.
 
-    The endpoint unkeys by itself when keepalives stop, but the gateway's own
-    PTT bookkeeping (the operator's hold, the time-out timer) would stay set,
-    and a stale operator hold stops a bus from releasing the radio later. So
-    when no keepalive has come for TIMEOUT seconds, or the endpoint says it
-    is no longer keyed, the gateway does a normal operator release.
+    The page re-sends the key about once a second while the button is held.
+    When no keepalive has come for TIMEOUT seconds (tab closed, phone locked,
+    network gone, the button release lost) the gateway releases the key
+    itself, so a lost "release" costs at most TIMEOUT seconds on air, not
+    PTT_TIMEOUT_SECONDS. The IC-7100 endpoint also unkeys by itself at 2.0 s;
+    other radios rely on this timer.
     """
 
-    TIMEOUT = 2.5   # endpoint unkeys at 2.0 s; this follows it
+    TIMEOUT = 2.5   # pages send a keepalive every 1 s
 
-    def __init__(self):
+    def __init__(self, label='IC7100'):
+        self.label = label
         self._lock = threading.Lock()
-        self._timers = {}     # endpoint name -> threading.Timer
+        self._timers = {}     # key (endpoint name) -> threading.Timer
+        self._ops = {}        # key -> RLock: one press/release/expiry at a time
+        self._released = {}   # key -> ids of the last presses that were let go
 
-    def arm(self, link, ep):
+    def arm(self, link, ep, release=None):
+        """(Re)start the dead-man for `ep`. `release` is called on expiry;
+        the default sends a link PTT-off to `ep`."""
+        if release is None:
+            release = lambda: self.release(link, ep)  # noqa: E731
         with self._lock:
             old = self._timers.get(ep)
             if old:
                 old.cancel()
-            t = threading.Timer(self.TIMEOUT, self._expired, args=(link, ep))
+            t = threading.Timer(self.TIMEOUT, self._expired, args=(ep, release))
             t.daemon = True
-            t.name = 'ic7100-hold'
+            t.name = f'{self.label.lower()}-hold'
             self._timers[ep] = t
             t.start()
 
@@ -135,14 +140,39 @@ class _HoldTimer:
             t.cancel()
         return t is not None
 
-    def _expired(self, link, ep):
+    def held(self, ep):
         with self._lock:
-            if self._timers.get(ep) is not threading.current_thread():
-                return            # re-armed or cancelled meanwhile
-            self._timers.pop(ep, None)
-        print(f"[IC7100] Hold-to-talk: no keepalive from the page for "
-              f"{self.TIMEOUT:g}s, releasing", flush=True)
-        self.release(link, ep)
+            return ep in self._timers
+
+    def op(self, ep):
+        """Lock for one radio, held from the decision until the command is sent.
+        Each request has its own thread: without it a release could go out
+        between a press's decision and its key-on, with no dead-man left."""
+        with self._lock:
+            return self._ops.setdefault(ep, threading.RLock())
+
+    def let_go(self, ep, hold_id):
+        """Remember a released press, so its late messages can't key again."""
+        if hold_id:
+            with self._lock:
+                self._released[ep] = (self._released.get(ep, []) + [hold_id])[-16:]
+
+    def was_let_go(self, ep, hold_id):
+        with self._lock:
+            return bool(hold_id) and hold_id in self._released.get(ep, ())
+
+    def _expired(self, ep, release):
+        with self.op(ep):
+            with self._lock:
+                if self._timers.get(ep) is not threading.current_thread():
+                    return            # re-armed or cancelled meanwhile
+                self._timers.pop(ep, None)
+            print(f"[{self.label}] Hold-to-talk: no keepalive from the page for "
+                  f"{self.TIMEOUT:g}s, releasing {ep}", flush=True)
+            try:
+                release()
+            except Exception:
+                log_exc()
 
     @staticmethod
     def release(link, ep):
@@ -153,6 +183,53 @@ class _HoldTimer:
 
 
 _ic7100_hold = _HoldTimer()
+_link_hold = _HoldTimer('Link')       # D75, KV4P and other link endpoints
+_th9800_hold = _HoldTimer('TH-9800')
+
+
+def _hold_ptt(timer, key, data, key_on, key_off):
+    """One hold-to-talk message from a page: {state, keepalive, hold}.
+
+    Only a press keys the radio. Messages can arrive late or out of order
+    (each has its own connection and thread), so:
+      * a keepalive only re-arms the dead-man of a key that is still held. After
+        a release, a time-out or a network stall it is refused, never keyed;
+      * `hold` is the page's id for one press. Once that press was let go,
+        nothing else with its id does anything, not even the press itself.
+    key_on/key_off return {'ok': bool, 'error': ...}."""
+    on, hold_id = bool(data.get('state')), str(data.get('hold') or '')[:64]
+    with timer.op(key):
+        if not on:
+            timer.cancel(key)
+            timer.let_go(key, hold_id)
+            return {'ptt': False, **key_off()}
+        if timer.was_let_go(key, hold_id):
+            return {'ok': False, 'ptt': False, 'error': 'already released'}
+        held = timer.held(key)
+        if data.get('keepalive') and not held:
+            return {'ok': False, 'ptt': False,
+                    'error': 'transmit stopped: the gateway lost touch with this page. Press again'}
+        timer.arm(None, key, release=key_off)   # before the send: a lost reply still expires
+        if held:
+            return {'ok': True, 'ptt': True}
+        result = key_on()
+        if not result.get('ok'):
+            timer.cancel(key)
+        return {'ptt': bool(result.get('ok')), **result}
+
+
+def _link_ptt_hold(gw, link, ep, data):
+    """Hold-to-talk for any link endpoint (D75, KV4P, ...). See _hold_ptt."""
+    def key_on():
+        if link.send_command_to(ep, {'cmd': 'ptt', 'state': True}):
+            return {'ok': True}
+        return {'ok': False, 'error': 'the transmit time-out is holding this radio off; let go and press again'}
+
+    def key_off():
+        link.send_command_to(ep, {'cmd': 'ptt', 'state': False})
+        return {'ok': True}
+
+    return _hold_ptt(_link_hold, ep, data, key_on, key_off)
 
 
 def _ic7100_ptt_hold(gw, link, ep, data):
@@ -198,12 +275,12 @@ def handle_ic7100cmd(handler, parent):
         cmd = data.get('cmd', '')
         args = data.get('args', '')
         gw = parent.gateway
-        _link = getattr(gw, 'link_server', None) if gw else None
+        _link = gw.link_server if gw else None
 
         # Locate the IC-7100 endpoint
         _ep = None
         if _link:
-            for ep_name, ep_src in gw.link_endpoints.items():
+            for ep_name, ep_src in list(gw.link_endpoints.items()):
                 if getattr(ep_src, 'plugin_type', None) == 'ic7100':
                     _ep = ep_name
                     break
@@ -217,7 +294,7 @@ def handle_ic7100cmd(handler, parent):
             if 'state' in data:
                 _new = bool(data.get('state'))
             else:
-                _ptt_now = getattr(gw, '_link_ptt_active', {}).get(_ep, False)
+                _ptt_now = gw._link_ptt_active.get(_ep, False)
                 _new = not _ptt_now
             # Wait for the endpoint ACK so the HTTP response reflects the
             # real plugin result — including TX-interlock refusals, which
@@ -323,14 +400,20 @@ def handle_ic7100cmd(handler, parent):
             result = {'ok': False, 'error': f'unknown cmd: {cmd}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
+
+
+def handle_testtone(handler, parent):
+    """POST /testtone {radio, freq}: start a test tone, or stop the one playing."""
+    length = int(handler.headers.get('Content-Length', 0))
+    try:
+        data = json_mod.loads(handler.rfile.read(length).decode('utf-8'))
+        import tone_player
+        result = tone_player.toggle(parent.gateway, data.get('radio'), data.get('freq'))
+    except Exception as e:
+        result = {'ok': False, 'error': str(e)}
+    send_json(handler, result)
 
 
 def handle_kv4pcmd(handler, parent):
@@ -345,7 +428,7 @@ def handle_kv4pcmd(handler, parent):
         instance = data.get('instance') or ''
         ep_name = (f'kv4p-{instance}' if instance else first_endpoint_name(gw))
         _ep_src = find_endpoint(gw, instance) if instance else find_endpoint(gw, None)
-        cached_status = (getattr(gw, '_link_last_status', {}) or {}).get(ep_name, {}) if ep_name else {}
+        cached_status = (gw._link_last_status or {}).get(ep_name, {}) if ep_name else {}
 
         def _send(payload):
             return _kv4p_execute(gw, payload, instance=instance or None)
@@ -374,22 +457,21 @@ def handle_kv4pcmd(handler, parent):
             if cmd == 'freq':
                 try:
                     freq_val = _as_float(args, 'frequency')
-                    result = _send({'cmd': 'freq', 'frequency': freq_val})
+                    cmd_dict = {'cmd': 'freq', 'frequency': freq_val}
+                    # A separate TX frequency stays: only TX 0 (same) ends a split.
+                    _st = next((gw._link_last_status.get(n) or {} for n, s in list(gw.link_endpoints.items())
+                                if s is _ep_src), {})
+                    rx_now, tx_now = float(_st.get('frequency') or 0), float(_st.get('tx_frequency') or 0)
+                    if tx_now > 0 and abs(tx_now - rx_now) > 1e-6:
+                        cmd_dict['tx_frequency'] = tx_now
+                    result = _send(cmd_dict)
                 except ValueError as ve:
                     result = {'ok': False, 'error': str(ve)}
             elif cmd == 'txfreq':
                 try:
                     tx_freq_val = _as_float(args, 'tx_frequency')
-                    # Only include RX frequency if we have a valid cached value.
-                    # Otherwise let the plugin use its current RX freq.
-                    cmd_dict = {'cmd': 'freq', 'tx_frequency': tx_freq_val}
-                    try:
-                        current_rx = float(cached_status.get('frequency', 0))
-                        if current_rx > 0:
-                            cmd_dict['frequency'] = current_rx
-                    except (TypeError, ValueError):
-                        pass
-                    result = _send(cmd_dict)
+                    # No RX here: the radio keeps its own, a cached one may be old.
+                    result = _send({'cmd': 'freq', 'tx_frequency': tx_freq_val})
                 except ValueError as ve:
                     result = {'ok': False, 'error': str(ve)}
             elif cmd == 'squelch':
@@ -418,6 +500,10 @@ def handle_kv4pcmd(handler, parent):
             elif cmd == 'power':
                 result = _send({'cmd': 'power',
                                 'high': str(args).lower() in ('1', 'high', 'true', 'h')})
+            elif cmd == 'ptt_hold' and gw.link_server:
+                # The registered name (endpoints may strip 'hf': 'kv4p-v').
+                _name = next((n for n, s in list(gw.link_endpoints.items()) if s is _ep_src), ep_name)
+                result = _link_ptt_hold(gw, gw.link_server, _name, data)
             elif cmd == 'ptt':
                 current_tx = bool(cached_status.get('transmitting', False))
                 result = _send({'cmd': 'ptt',
@@ -456,13 +542,7 @@ def handle_kv4pcmd(handler, parent):
                 result = {'ok': False, 'error': str(e)}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_linkcmd(handler, parent):
@@ -479,7 +559,7 @@ def handle_linkcmd(handler, parent):
         elif not gw or not gw.link_server:
             result = {'ok': False, 'error': 'link server not running'}
         elif (endpoint_name not in gw.link_endpoints
-              and endpoint_name not in getattr(gw, 'link_displays', {})):
+              and endpoint_name not in gw.link_displays):
             result = {'ok': False, 'error': f'endpoint not connected: {endpoint_name}'}
         else:
             cmd_name = data.get('cmd', '')
@@ -490,8 +570,13 @@ def handle_linkcmd(handler, parent):
                 # The time-out timer only runs for commands that say which way.
                 data['state'] = not gw._link_ptt_active.get(endpoint_name, False)
             data.pop('owner', None)
-            gw.link_server.send_command_to(endpoint_name, data)
-            if cmd_name == 'status':
+            if cmd_name == 'ptt_hold':
+                result = _link_ptt_hold(gw, gw.link_server, endpoint_name, data)
+            else:
+                gw.link_server.send_command_to(endpoint_name, data)
+            if cmd_name == 'ptt_hold':
+                pass
+            elif cmd_name == 'status':
                 import time as _time
                 for _ in range(10):  # 1 second max
                     _time.sleep(0.1)
@@ -503,13 +588,7 @@ def handle_linkcmd(handler, parent):
                 result = {'ok': True, 'sent': data}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def _release_th9800(gw):
@@ -539,7 +618,7 @@ def handle_catcmd(handler, parent):
             else:
                 result = {'ok': False, 'error': 'unknown radio'}
         elif cmd == 'GET_TX_RADIO' and gw:
-            result = {'ok': True, 'radio': str(getattr(gw.config, 'TX_RADIO', 'th9800')).lower()}
+            result = {'ok': True, 'radio': str(gw.config.TX_RADIO).lower()}
         elif cmd == 'CAT_DISCONNECT' and gw and gw.cat_client:
             _release_th9800(gw)
             gw.cat_client._stop = True
@@ -576,12 +655,31 @@ def handle_catcmd(handler, parent):
         elif cmd == 'SERIAL_STATUS' and gw and gw.cat_client:
             resp = gw.cat_client._send_cmd("!serial status")
             result = {'ok': True, 'status': resp or 'unknown'}
+        elif cmd == 'MIC_PTT_HOLD' and gw:
+            # Hold-to-talk from the page: same key path as MIC_PTT, plus the
+            # dead-man that unkeys when the page stops sending keepalives.
+            _th = gw.th9800_plugin
+            if _th is None:
+                result = {'ok': False, 'error': 'TH-9800 is not running'}
+            else:
+                def _key_on():
+                    r = _th.execute({'cmd': 'ptt', 'state': True})
+                    if r.get('error') and _th._ptt_active:
+                        _th._set_ptt(False)
+                    return {'ok': bool(r.get('ok')), **({'error': r['error']} if r.get('error') else {})}
+
+                def _key_off():
+                    r = _th.execute({'cmd': 'ptt', 'state': False})
+                    return {'ok': bool(r.get('ok')), **({'error': r['error']} if r.get('error') else {})}
+
+                result = _hold_ptt(_th9800_hold, 'th9800', data, _key_on, _key_off)
+                result['ptt'] = _th.ptt_view()
         elif cmd == 'MIC_PTT' and gw:
             # Key/unkey TH-9800 via configured PTT_METHOD, regardless of TX_RADIO.
             # The page says which state it wants. Without one (an old page) flip
             # what the plugin really has, never a private flag: that drifted
             # whenever a bus, the time-out or a failure changed PTT.
-            _th = getattr(gw, 'th9800_plugin', None)
+            _th = gw.th9800_plugin
             if _th is None:
                 result = {'ok': False, 'error': 'TH-9800 is not running'}
             else:
@@ -594,7 +692,7 @@ def handle_catcmd(handler, parent):
                 result = {'ok': r['ok'], 'ptt': _th.ptt_view()}
                 if err:
                     result['error'] = err
-        elif (cmd == 'TOGGLE_RTS' and gw and getattr(gw, 'th9800_plugin', None)
+        elif (cmd == 'TOGGLE_RTS' and gw and gw.th9800_plugin
                 and gw.th9800_plugin.ptt_active):
             result = {'ok': False, 'error': 'Transmitting: release PTT before switching RTS'}
         elif cmd == 'CAT_RECONNECT' and gw:
@@ -605,16 +703,16 @@ def handle_catcmd(handler, parent):
                 result = {'ok': ok}
             else:
                 # Create fresh client
-                host = str(getattr(gw.config, 'CAT_HOST', '127.0.0.1'))
-                port = int(getattr(gw.config, 'CAT_PORT', 9800))
-                pw = str(getattr(gw.config, 'CAT_PASSWORD', '') or '')
+                host = str(gw.config.CAT_HOST)
+                port = int(gw.config.CAT_PORT)
+                pw = str(gw.config.CAT_PASSWORD or '')
                 cat = RadioCATClient(host, port, pw)
                 if cat.connect():
                     cat.start_background_drain()
                     gw.cat_client = cat
                     # The plugin keys through its own reference; left on the
                     # closed client, PTT stayed dead after a reconnect.
-                    if getattr(gw, 'th9800_plugin', None):
+                    if gw.th9800_plugin:
                         gw.th9800_plugin._cat_client = cat
                     print("\n  [CAT] Connected via web")
                     result = {'ok': True}
@@ -645,13 +743,7 @@ def handle_catcmd(handler, parent):
                     result = {'ok': bool(ret)}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_sdrcmd(handler, parent):
@@ -661,18 +753,12 @@ def handle_sdrcmd(handler, parent):
     result = {'ok': False, 'error': 'SDR plugin not available'}
     try:
         data = json_mod.loads(body)
-        _sdr_p = getattr(parent.gateway, 'sdr_plugin', None) if parent.gateway else None
+        _sdr_p = parent.gateway.sdr_plugin if parent.gateway else None
         if _sdr_p:
             result = _sdr_p.execute(data)
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_packet_cmd(handler, parent):
@@ -718,12 +804,7 @@ def handle_packet_cmd(handler, parent):
         else:
             result = {"ok": False, "error": f"unknown action: {action}"}
 
-    resp = _json.dumps(result).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(resp)))
-    handler.end_headers()
-    handler.wfile.write(resp)
+    send_json(handler, result)
 
 
 # ── Helpers for handle_packet_cmd ─────────────────────────
@@ -780,7 +861,7 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
     if gw is None:
         return {'ok': True, 'log': f'Auto-tune requested ({freq_mhz} MHz) — '
                                     'gateway reference unavailable; skipping'}
-    plugin = getattr(gw, 'packet_plugin', None)
+    plugin = gw.packet_plugin
     if plugin is None or not hasattr(plugin, '_find_endpoint'):
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'no packet plugin; skipping'}
@@ -788,14 +869,14 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
     if not endpoint_name:
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'no active packet endpoint; skipping'}
-    link_endpoints = getattr(gw, 'link_endpoints', {}) or {}
+    link_endpoints = gw.link_endpoints or {}
     ep_source = link_endpoints.get(endpoint_name)
     caps = getattr(ep_source, '_endpoint_caps', {}) or {}
     if not caps.get('frequency'):
         return {'ok': True, 'log': f"Auto-tune ({freq_mhz} MHz) — endpoint "
                                     f"{endpoint_name!r} doesn't expose "
                                     "'frequency' capability; tune manually"}
-    link_server = getattr(gw, 'link_server', None)
+    link_server = gw.link_server
     if link_server is None or not hasattr(link_server, 'send_command_to_and_wait'):
         return {'ok': True, 'log': f'Auto-tune ({freq_mhz} MHz) — '
                                     'link server unavailable; skipping'}
@@ -842,9 +923,9 @@ def _winlink_tune_endpoint(freq_mhz: float, gw) -> dict:
             import web_server as _ws
             cfg = getattr(getattr(_ws, '_gateway_instance', gw), 'config', None)
             if cfg is None:
-                cfg = getattr(gw, 'config', None)
+                cfg = gw.config
             if cfg is not None:
-                power_pct = int(getattr(cfg, 'PACKET_TX_POWER_PCT', 25))
+                power_pct = int(cfg.PACKET_TX_POWER_PCT)
         except Exception:
             log_exc()
         p = link_server.send_command_to_and_wait(

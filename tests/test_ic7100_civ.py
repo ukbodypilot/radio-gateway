@@ -124,7 +124,6 @@ class CIVSimulator:
     def make_fake_serial(self):
         """Return a duck-typed serial.Serial that talks to the simulator."""
         sock = self._sock_ctrl
-        sim = self
 
         class FakeSerial:
             def __init__(self):
@@ -1237,7 +1236,6 @@ class TestWatchdog(unittest.TestCase):
         plugin._RECONNECT_DELAY = 1  # fast for test
 
         connect_calls = []
-        original_connect = plugin._civ.connect
 
         def fake_connect():
             connect_calls.append(1)

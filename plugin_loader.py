@@ -12,12 +12,14 @@ The class must implement the standard plugin interface:
     get_status() → dict
     cleanup()
 
-See plugins/example_radio.py for a complete template.
+See examples/example_plugin/ for a complete template. A module that also
+imports another plugin class (usrp2 imports UsrpPlugin) names its own with
+PLUGIN_CLASS = ...; otherwise the loader takes the class defined in the
+module itself.
 """
 
 import importlib
 import os
-import sys
 import traceback
 
 
@@ -30,31 +32,27 @@ def discover_plugins(config, gateway):
     if not os.path.isdir(plugins_dir):
         return {}
 
-    # Add plugins dir to path so imports work
-    if plugins_dir not in sys.path:
-        sys.path.insert(0, plugins_dir)
-
+    # Plugins are imported as plugins.<name>, the same module objects that
+    # gateway_setup and the tests use. They used to be imported by bare name
+    # with plugins/ put first on sys.path, which loaded th9800 and sdr a
+    # second time and let plugins/packet.py shadow the packet/ package.
     loaded = {}
     for fname in sorted(os.listdir(plugins_dir)):
         if not fname.endswith('.py') or fname.startswith('_'):
             continue
         module_name = fname[:-3]
+        # Loaded already by gateway_setup (TH-9800, SDR, packet): don't even
+        # import it again.
+        if gateway is not None and getattr(gateway, f'{module_name}_plugin', None) is not None:
+            print(f"  [Plugins] {module_name}: already loaded by gateway_setup, skipping discover")
+            continue
         try:
-            mod = importlib.import_module(module_name)
+            mod = importlib.import_module(f'plugins.{module_name}')
         except Exception as e:
             print(f"  [Plugins] Failed to import {fname}: {e}")
             continue
 
-        # Find the plugin class (look for PLUGIN_ID attribute)
-        plugin_cls = None
-        for attr_name in dir(mod):
-            obj = getattr(mod, attr_name)
-            if (isinstance(obj, type) and
-                    hasattr(obj, 'PLUGIN_ID') and
-                    hasattr(obj, 'setup') and
-                    obj is not getattr(mod, '__builtins__', None)):
-                plugin_cls = obj
-                break
+        plugin_cls = _plugin_class(mod)
 
         if not plugin_cls:
             continue
@@ -96,6 +94,21 @@ def discover_plugins(config, gateway):
             traceback.print_exc()
 
     return loaded
+
+
+def _plugin_class(mod):
+    """The module's PLUGIN_CLASS, else the class defined in the module itself
+    with PLUGIN_ID and setup(). An imported base class never counts: it
+    used to, and only alphabetical order made usrp2 pick Usrp2Plugin."""
+    cls = getattr(mod, 'PLUGIN_CLASS', None)
+    if isinstance(cls, type):
+        return cls
+    for attr_name in sorted(dir(mod)):
+        obj = getattr(mod, attr_name)
+        if (isinstance(obj, type) and obj.__module__ == mod.__name__
+                and hasattr(obj, 'PLUGIN_ID') and hasattr(obj, 'setup')):
+            return obj
+    return None
 
 
 def _register_web_routes(plugin, gateway):

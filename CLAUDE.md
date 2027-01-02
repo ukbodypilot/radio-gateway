@@ -90,7 +90,9 @@ earlier one, `/clear` rather than carrying the whole history forward.
   Each test is a plain script with a PASS/FAIL printer, no pytest.
 - Missing hardware libraries (hidapi, pyaudio, pymumble, opuslib) are stubbed by
   `tests/_hwstubs.py`, so the suite runs off the box. Off the box it needs
-  `pip install numpy scipy "mcp<2" edge-tts gtts soundfile prometheus-client` plus ffmpeg and lame.
+  `pip install numpy scipy soxr "mcp<2" edge-tts gtts soundfile prometheus-client`
+  plus ffmpeg and lame (the same list as `.github/workflows/ci.yml`; soxr is for
+  the Windows client tests).
 - `.github/workflows/ci.yml` runs `ruff check .` (config in `ruff.toml`) and
   `tests/run_all.py` on every push. Keep both green before committing.
 
@@ -112,7 +114,7 @@ earlier one, `/clear` rather than carrying the whole history forward.
   `ws_read_frame`, `ws_read_message`), shared by the browser handlers, the
   `/ws/link` bridge and the link client. `tests/test_ws_frames.py` covers it.
 - **PTT**: every manual key path goes through `PttTimeOutTimer`
-  (`gateway_link.py`, `PTT_TIMEOUT_SECONDS`). A new PTT path must too.
+  (`link_server.py`, `PTT_TIMEOUT_SECONDS`). A new PTT path must too.
 - **MCP tools**: the tool count in README.md, docs/mcp.md and docs/index.md is
   checked by `tests/test_mcp_tool_registry.py`; update all three.
 

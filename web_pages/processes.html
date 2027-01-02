@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Processes</title>
+<link rel="stylesheet" href="/pages/rig.css">
 <link rel="stylesheet" href="/pages/common.css">
 <style>
   .container { overflow-x: auto; }
@@ -14,10 +15,10 @@
     text-align: left;
   }
   table.proc th { color: var(--t-text-dim); font-weight: 600; text-transform: none; font-size: var(--f-xs); }
-  .state-running   { color: #6c6; }
+  .state-running   { color: var(--t-ok); }
   .state-stopped   { color: var(--t-text-dim); }
-  .state-failed    { color: #f66; }
-  .state-pending   { color: #fc6; }
+  .state-failed    { color: var(--t-err); }
+  .state-pending   { color: var(--t-warn); }
   .adopted-tag {
     display: inline-block; padding: 1px 6px; border-radius: var(--r-sm);
     background: var(--t-btn); color: var(--t-text-dim);
@@ -25,11 +26,18 @@
   }
   .empty { padding: var(--s-4); text-align: center; color: var(--t-text-dim); }
   .meta  { color: var(--t-text-dim); font-size: var(--f-xs); margin-top: var(--s-2); }
+  h3 { margin: var(--s-4) 0 var(--s-1); font-size: var(--f-md); }
+  .state-active    { color: var(--t-ok); }
+  .state-inactive  { color: var(--t-text-dim); }
+  .state-zombie    { color: var(--t-err); }
+  td.detail { color: var(--t-text-dim); font-size: var(--f-xs); max-width: 28em;
+              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body class="theme-dark">
 <div class="container">
-  <h2>Supervised Processes</h2>
+  <h2>Processes</h2>
+  <h3>Supervised by the gateway (ProcessSupervisor restarts these)</h3>
   <p class="meta">Auto-refresh every 5s. Source: /api/processes</p>
   <table class="proc">
     <thead>
@@ -43,53 +51,25 @@
   <div id="empty" class="empty" style="display:none">
     No ProcessSupervisor attached — nothing to show.
   </div>
+
+  <h3>Other gateway child processes</h3>
+  <p class="meta">View only. Started by the gateway but not by ProcessSupervisor.</p>
+  <table class="proc"><thead><tr>
+    <th>Name</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>Command</th>
+  </tr></thead><tbody id="rows-children"></tbody></table>
+
+  <h3>Related systemd services</h3>
+  <p class="meta">View only. These stay under systemd; services that aren't installed are left out.</p>
+  <table class="proc"><thead><tr>
+    <th>Unit</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>What it is</th>
+  </tr></thead><tbody id="rows-services"></tbody></table>
+
+  <h3>Offload workers</h3>
+  <p class="meta">View only. Other machines that registered to take TTS, denoise or transcription work.</p>
+  <table class="proc"><thead><tr>
+    <th>Name</th><th>State</th><th>PID</th><th>Uptime</th><th>Looked after by</th><th>Address</th>
+  </tr></thead><tbody id="rows-workers"></tbody></table>
 </div>
-<script>
-function fmtUptime(s) {
-  if (!s) return '–';
-  if (s < 60) return s.toFixed(0) + 's';
-  if (s < 3600) return (s / 60).toFixed(1) + 'm';
-  if (s < 86400) return (s / 3600).toFixed(1) + 'h';
-  return (s / 86400).toFixed(1) + 'd';
-}
-async function refresh() {
-  let data;
-  try {
-    const r = await fetch('/api/processes', { cache: 'no-store' });
-    data = await r.json();
-  } catch (e) {
-    return;
-  }
-  const tbody = document.getElementById('rows');
-  const empty = document.getElementById('empty');
-  const procs = data.processes || {};
-  const names = Object.keys(procs).sort();
-  if (!data.supervisor || names.length === 0) {
-    tbody.innerHTML = '';
-    empty.style.display = 'block';
-    empty.textContent = data.supervisor
-      ? 'No processes registered.'
-      : 'No ProcessSupervisor attached — nothing to show.';
-    return;
-  }
-  empty.style.display = 'none';
-  const rows = names.map(name => {
-    const p = procs[name];
-    const stateClass = 'state-' + (p.state || 'pending');
-    const adopted = p.adopted ? '<span class="adopted-tag">adopted</span>' : '';
-    return `<tr>
-      <td><code>${name}</code>${adopted}</td>
-      <td class="${stateClass}">${p.state || ''}</td>
-      <td>${p.pid || '–'}</td>
-      <td>${fmtUptime(p.uptime)}</td>
-      <td>${p.restart_count || 0}</td>
-      <td>${p.last_exit === null ? '–' : p.last_exit}</td>
-    </tr>`;
-  });
-  tbody.innerHTML = rows.join('');
-}
-refresh();
-setInterval(refresh, 5000);
-</script>
+<script src="/pages/processes.js"></script>
 </body>
 </html>

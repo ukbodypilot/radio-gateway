@@ -15,9 +15,10 @@ neither.
 
 import os
 import sys
-import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _cfg import stub_config  # noqa: E402
+from _gw import stub_gateway  # noqa: E402
 
 import numpy as np                                    # noqa: E402
 
@@ -64,9 +65,9 @@ def plugin_with_order(order):
 
 def bus_priorities(plugin):
     """Run BusManager.sync_listen_bus's source_map for the SDR tuners."""
-    config = types.SimpleNamespace(SDR_DUCK=True)
+    config = stub_config(SDR_DUCK=True)
     bm = BusManager.__new__(BusManager)
-    bm.gateway = types.SimpleNamespace(sdr_plugin=plugin, config=config, link_endpoints={})
+    bm.gateway = stub_gateway(sdr_plugin=plugin, config=config, link_endpoints={})
     added = {}
 
     class _Bus:
@@ -99,7 +100,7 @@ def bus_priorities(plugin):
 
 def ducked_after_ticks(plugin, ticks=5):
     """Feed both tuners into a real ListenBus; return names ducked on the last tick."""
-    config = types.SimpleNamespace(SIGNAL_ATTACK_TIME=0.0, SIGNAL_RELEASE_TIME=3.0,
+    config = stub_config(SIGNAL_ATTACK_TIME=0.0, SIGNAL_RELEASE_TIME=3.0,
                                    SDR_SIGNAL_THRESHOLD=-60.0, SDR_DUCK_COOLDOWN=0.0,
                                    SWITCH_PADDING_TIME=0.0, REDUCK_INHIBIT_TIME=0.0)
     bus = ListenBus('listen', config)

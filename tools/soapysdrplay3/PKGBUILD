@@ -1,0 +1,40 @@
+# Maintainer: Joshua Rubin <me at jawa dot dev>
+pkgname=soapysdrplay3-git
+pkgver=r96.c7b8ea7
+pkgrel=6
+pkgdesc="Soapy SDR module for SDRPlay"
+arch=('i686' 'x86_64')
+url="http://www.sdrplay.com"
+license=('MIT')
+depends=('soapysdr' 'libsdrplay')
+provides=('soapysdrplay')
+conflicts=('soapysdrplay-git')
+makedepends=('cmake')
+install=${pkgname}.install
+source=("$pkgname::git+https://github.com/pothosware/SoapySDRPlay3.git#commit=c7b8ea7" "soapysdrplay3-agc-timings.patch" "soapysdrplay3-cbmon.patch" "soapysdrplay3-resync.patch")
+md5sums=(SKIP SKIP SKIP SKIP)
+
+pkgver() {
+	cd "$pkgname"
+	printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+        cd "$pkgname"
+	patch -Np1 -i "$srcdir/soapysdrplay3-agc-timings.patch"
+	patch -Np1 -i "$srcdir/soapysdrplay3-cbmon.patch"
+	patch -Np1 -i "$srcdir/soapysdrplay3-resync.patch"
+	mkdir build
+}
+
+build() {
+	cd "$pkgname/build"
+	cmake -DCMAKE_INSTALL_PREFIX=/usr -DSTREAMING_USB_MODE_BULK=ON ..
+	make
+}
+
+package() {
+	cd "$pkgname/build"
+	make DESTDIR="$pkgdir/" install
+	install -D -m644 $srcdir/$pkgname/LICENSE.txt "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

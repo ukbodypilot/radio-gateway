@@ -65,7 +65,6 @@
 # TH9800_CAT_HEADLESS = false
 
 # Open Claude Code in a new terminal on startup
-START_CLAUDE_CODE = false
 
 
 
@@ -99,11 +98,8 @@ MUMBLE_VBR = true
 
 
 # ─── Tuning ───
-MUMBLE_JITTER_BUFFER = 10           # ms of jitter buffer on the Mumble client
-MAX_MUMBLE_BUFFER_SECONDS = 1.0     # hard cap on queued TX audio before dropping
 MUMBLE_LOOP_RATE = 0.01             # seconds per client loop iteration
 MUMBLE_STEREO = false               # send stereo to Mumble
-MUMBLE_RECONNECT = true             # reconnect automatically when the link drops
 MUMBLE_DEBUG = false                # verbose pymumble logging
 
 [radio]
@@ -126,7 +122,6 @@ TX_RADIO = th9800
 
 AUDIO_RATE = 48000       # Hz (48000 matches Mumble — don't change)
 AUDIO_CHANNELS = 1       # Mono (recommended for radio)
-AUDIO_BITS = 16          # 16-bit PCM (don't change)
 
 # Chunk size (samples) — tradeoff: smaller=lower latency, larger=more stable
 # The gateway uses 4x this as the ALSA buffer period for USB jitter absorption.
@@ -161,7 +156,6 @@ PTT_METHOD = aioc
 PTT_RELAY_DEVICE = /dev/relay_ptt
 PTT_RELAY_BAUD = 9600
 
-PTT_ACTIVATION_DELAY = 0.1   # Seconds before keying PTT after audio detected
 
 # Transmit time-out timer. Any radio keyed this long (TH-9800 or a link
 # endpoint: D75, KV4P, IC-7100, AIOC) is force-unkeyed and stays unkeyed
@@ -177,7 +171,6 @@ TX_TALKBACK = False
 
 # Delay after PTT key-up before announcement/TTS audio starts (seconds)
 # Gives the radio time to fully key up before speech begins
-PTT_ANNOUNCEMENT_DELAY = 0.5
 
 # Auto-PTT for link endpoints wired as a bus TX sink.
 # THRESHOLD is the bus output level (0-100) that keys the endpoint's radio:
@@ -248,10 +241,6 @@ MONITOR_VAD_THRESHOLD = -40.0
 [vox]
 # Voice-operated switch — alternative to VAD
 
-ENABLE_VOX = false
-VOX_THRESHOLD = -30       # dBFS threshold
-VOX_ATTACK_TIME = 0.05    # Seconds to activate
-VOX_RELEASE_TIME = 0.5    # Seconds to hold after silence
 
 
 [processing]
@@ -295,17 +284,12 @@ SDR_DEVICE_NAME = pw:sdr_capture
 
 # SDR_PRIORITY = 1        # Retired: nothing reads this key any more
 SDR_DUCK = true            # true=duck when higher-priority source active
-SDR_MIX_RATIO = 1.0        # Volume when ducking disabled (0.0 to 1.0)
 SDR_DISPLAY_GAIN = 1.0     # Status bar sensitivity (1.0=normal, 5.0=very sensitive)
 SDR_AUDIO_BOOST = 1.0      # Actual volume boost (1.0=unity, 2.0=double)
-SDR_BUFFER_MULTIPLIER = 4  # ALSA read buffer (4=recommended | 8=extra stability)
 
 # Loopback watchdog — detects stalled ALSA reads after extended runtime.
 # Recovery stages: 1=reopen stream, 2=reinit PyAudio, 3=reload snd-aloop module.
 # Status bar shows W<N> when recovery has been attempted.
-SDR_WATCHDOG_TIMEOUT = 10       # Seconds before triggering recovery
-SDR_WATCHDOG_MAX_RESTARTS = 5   # Max recovery attempts (then stays silent)
-SDR_WATCHDOG_MODPROBE = false   # Stage 3: requires sudoers NOPASSWD entry for modprobe
 
 
 
@@ -340,13 +324,8 @@ SDR2_DEVICE_NAME = pw:sdr_capture2
 # DEPRECATED — superseded by SDR_PRIORITY_ORDER in [sdr1]. Nothing reads this.
 # SDR2_PRIORITY = 2
 SDR2_DUCK = true
-SDR2_MIX_RATIO = 1.0
 SDR2_DISPLAY_GAIN = 1.0
 SDR2_AUDIO_BOOST = 1.5
-SDR2_BUFFER_MULTIPLIER = 4
-SDR2_WATCHDOG_TIMEOUT = 10
-SDR2_WATCHDOG_MAX_RESTARTS = 5
-SDR2_WATCHDOG_MODPROBE = false
 
 
 [switching]
@@ -547,7 +526,6 @@ CW_VOLUME = 1.0       # CW-specific volume (PLAYBACK_VOLUME also applies)
 
 
 # WAV/MP3 played before scheduled announcements (blank = none)
-PLAYBACK_ANNOUNCEMENT_FILE =
 
 [tts]
 # Text-to-speech and text commands
@@ -580,8 +558,12 @@ KOKORO_DEFAULT_VOICE = af_heart
 # Override per-message: !speak 2 Hello (uses British)
 TTS_DEFAULT_VOICE = 1
 
+# Edge only: when Microsoft's service drops the connection or is slow to
+# start (edge-tts retries quietly), speak the message with Kokoro instead.
+# TTS_EDGE_FALLBACK = true
+# TTS_EDGE_WAIT_SECS = 3.0   # seconds to wait for Edge's first audio
+
 # Silence padding before TTS audio (seconds) — prevents first words being cut off
-PTT_TTS_DELAY = 0.5
 
 
 [speaker]
@@ -619,7 +601,6 @@ STREAM_PASSWORD = your_feed_password
 STREAM_MOUNT = /your_feed_mount
 STREAM_NAME = Radio Gateway
 STREAM_DESCRIPTION = Radio to Mumble Gateway Stream
-STREAM_FORMAT = mp3       # mp3 or ogg
 # Broadcastify: 16 kbps per scanner. A dual-channel feed is 32 kbps TOTAL,
 # i.e. the same 16k per scanner — not better quality per channel.
 # Set 32 when STREAM_DUAL_CHANNEL is true, 16 when it is false.
@@ -655,10 +636,8 @@ STREAM_MOUNT_WAIT = 15
 
 
 # Restart the encoder when the input has been idle this long (seconds)
-STREAM_RESTART_IDLE_TIME = 3
 
 # Minimum seconds between encoder restarts
-STREAM_RESTART_INTERVAL = 60
 
 
 # ─── Uplink health (docs/audio-routing.md) ───
@@ -954,6 +933,10 @@ SMART_ANNOUNCE_3_TAIL_TEXT =
 MANAGER_CLAUDE_BIN =                     # blank -> $CLAUDE_BIN, then ~/.local/bin/claude
 MANAGER_CLAUDE_MODEL = sonnet
 MANAGER_MAX_TURNS = 40                   # hard cap on tool-use turns per run
+# Tools the run may use, as for `claude --allowedTools` (comma separated), e.g.
+# Read,Grep,Glob,Bash(curl:*),Bash(systemctl status:*),Bash(journalctl:*),Bash(ping:*)
+# Blank = every tool, permission prompts skipped (the run can do anything you can).
+MANAGER_ALLOWED_TOOLS =
 
 [web]
 # Web-based configuration editor and live dashboard
@@ -976,6 +959,16 @@ WEB_EXTRA_USERS =
 # address, which a tunnel visitor can't fake); the Cloudflare tunnel still asks.
 # Anyone on your Wi-Fi can then reach everything, transmit included.
 WEB_LAN_NO_LOGIN = false
+# Other host names you open the dashboard by, comma separated (".example.com" covers a domain
+# and everything under it). IP addresses, localhost, this machine's hostname (also as
+# name.local / name.lan), any *.ts.net name, DDNS_HOSTNAME and the Cloudflare tunnel need
+# no entry. Any other name gets "421 Unknown host name": a guard against DNS rebinding, where
+# a website on your Wi-Fi points its own name at the gateway. "*" turns the check off.
+WEB_ALLOWED_HOSTS =
+# Content-Security-Policy on the gateway's own pages: blank = built-in loose policy (inline
+# scripts allowed, scripts only from here and unpkg.com, no framing by other sites),
+# off = none, or write your own. Proxied apps (/grafana/, /family/ ...) keep their own headers.
+WEB_CSP =
 WEB_CONFIG_HTTPS = false           # false, self-signed, or letsencrypt (uses DDNS_HOSTNAME)
 ENABLE_CLOUDFLARE_TUNNEL = false   # free public HTTPS via *.trycloudflare.com (no port fwd needed)
 # Through the tunnel the web UI needs WEB_CONFIG_PASSWORD: without one it
@@ -1008,8 +1001,6 @@ WEB_MIC_MAX_TX = 120.0         # s max single transmission (time-out timer);
 # Internal SDR autostart (rtl_airband via web SDR page)
 # Automatically starts the SDR receiver when the gateway starts.
 # Channel -1 = use last settings; 0-9 = recall saved channel slot on startup.
-SDR_INTERNAL_AUTOSTART = true
-SDR_INTERNAL_AUTOSTART_CHANNEL = 1
 
 # Email notifications (Gmail SMTP)
 # Requires a Gmail App Password: Google Account → Security → 2-Step Verification → App passwords
@@ -1028,6 +1019,9 @@ GATEWAY_NAME =
 
 # Dashboard colour theme: grey, blue, red, green, purple, amber, teal, pink
 WEB_THEME = grey
+
+# Overall audio level in the title bar: glow (amber, red near clipping), glow-amber, bar, off
+WEB_AUDIO_ACTIVITY = glow
 
 
 # Volume applied to the browser monitor player
@@ -1128,7 +1122,6 @@ MUMBLE_SERVER_2_AUTOSTART = true
 LOOP_RECORD_KBPS = 48
 
 # Auto-restart audio input stream on errors (may cause brief dropouts)
-ENABLE_STREAM_HEALTH = false
 
 # Verbose logging (shows debug output on startup and during operation)
 VERBOSE_LOGGING = false
@@ -1139,7 +1132,6 @@ STATUS_UPDATE_INTERVAL = 1
 # Headless mode: no console status bar or keyboard controls
 # All output goes to web /logs viewer and logs/gateway.log file
 # Set to true when running as a background service (systemd, etc.)
-HEADLESS_MODE = false
 
 # Number of log lines kept in memory for web /logs viewer
 LOG_BUFFER_LINES = 2000
@@ -1157,10 +1149,8 @@ SUPERVISE_MUMBLE = false
 
 
 # Per-chunk buffer accounting in the log — very noisy, diagnostics only
-BUFFER_MANAGEMENT_VERBOSE = false
 
 # Default timeout (seconds) for outbound network calls
-NETWORK_TIMEOUT = 10
 
 
 [kv4p]
@@ -1197,13 +1187,8 @@ KV4P_PROC_NOISE_GATE_RELEASE = 0.1
 # Per-source processing overrides for the Kenwood TH-D75 (ENABLE_D75 = true).
 # The D75's own connection settings live in the web UI, not here.
 D75_PROC_ENABLE_HPF = true
-D75_PROC_HPF_CUTOFF = 300
 D75_PROC_ENABLE_LPF = false
-D75_PROC_LPF_CUTOFF = 3000
 D75_PROC_ENABLE_NOISE_GATE = false
-D75_PROC_NOISE_GATE_THRESHOLD = -40
-D75_PROC_NOISE_GATE_ATTACK = 0.01
-D75_PROC_NOISE_GATE_RELEASE = 0.1
 
 
 [packet]
@@ -1213,29 +1198,14 @@ PACKET_CALLSIGN = N0CALL
 PACKET_SSID = 0
 PACKET_MODEM = 1200               # baud: 1200 or 9600
 PACKET_DIREWOLF_PATH = /usr/bin/direwolf
-PACKET_LOOPBACK_CARD = Loopback_1
-PACKET_DIGIPEAT = true
 
 # Which radio carries packet. Blank = first plugin advertising AUDIO+PTT.
 PACKET_RADIO_ENDPOINT =
 PACKET_REMOTE_TNC =               # host:port of an external TNC, if any
 
 # Ports
-PACKET_AGW_PORT = 8000
 PACKET_KISS_PORT = 8001
 PACKET_PAT_PORT = 8082            # Winlink (pat) web UI
-PACKET_UDP_RX_PORT = 7355
-
-# APRS
-PACKET_APRS_BEACON_INTERVAL = 600   # seconds between position beacons
-# APRS symbol, two glyphs: table then symbol. '/#' is the standard digipeater.
-# A '#' only starts a comment when preceded by whitespace, so this is safe
-# unquoted; quote it ("/#") if you prefer to be explicit.
-PACKET_APRS_SYMBOL = /#
-PACKET_APRS_COMMENT = Radio Gateway
-PACKET_APRS_IS = false              # also feed APRS-IS over the internet
-PACKET_APRS_IS_SERVER = noam.aprs2.net
-PACKET_APRS_IS_PASSCODE =
 
 
 [automation]
@@ -1293,6 +1263,7 @@ SIMPLEX_MAX_BUFFER = 30.0         # max seconds recorded before playback is forc
 # PACKET_AGWPE_TRACE = false        # log every AGWPE frame (noisy)
 # PACKET_DISABLE_FORCED_RESTART = false
 # TTS_PTT_SETTLE_MS = 750           # ms between PTT and the start of TTS audio
+# PLAYBACK_PTT_SETTLE_MS = 450      # the same for soundboard clips, station ID and CW
 # EMAIL_PERIODIC_HOURS = 24         # status email interval; 0 = off
 # GDRIVE_RCLONE_CONFIG =            # path to an rclone.conf; blank = rclone's default
 # PROMETHEUS_URL = http://127.0.0.1:9090/prometheus

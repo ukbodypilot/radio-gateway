@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import _hwstubs  # noqa: E402,F401
+from _cfg import stub_config  # noqa: E402
 import numpy as np  # noqa: E402
 
 import pcm_taps  # noqa: E402
@@ -44,7 +45,7 @@ class FakeNode:
 
 
 def make_tuner(name):
-    cfg = types.SimpleNamespace(AUDIO_RATE=48000, AUDIO_CHUNK_SIZE=2400, SDR_DUCK=True)
+    cfg = stub_config(AUDIO_RATE=48000, AUDIO_CHUNK_SIZE=2400, SDR_DUCK=True)
     passthrough = types.SimpleNamespace(process=lambda raw: raw)
     t = _TunerCapture(name, cfg, 'sink', passthrough)
     t._reader_running = True               # pretend parec is up
@@ -82,7 +83,7 @@ check('no buses -> None', pcm_taps.tap_bus_id(None, t1) is None)
 # is a TX source on a SoloBus, not a source_slot — the bug that made the SDR1
 # tap silent while SDR2 (listen bus) worked.
 from audio_bus import SoloBus, ListenBus  # noqa: E402
-_bcfg = types.SimpleNamespace()
+_bcfg = stub_config()
 solo = SoloBus('PAPA', _bcfg)
 t1.ptt_control = False
 solo.add_tx_source(t1, routing_id='sdr1')
@@ -109,7 +110,7 @@ bm._listen_bus_id = None
 bm._meters = collections.defaultdict(int)
 bm._link_tx_meters = {}
 bm.gateway = types.SimpleNamespace()
-bm.config = types.SimpleNamespace()
+bm.config = stub_config()
 bo = types.SimpleNamespace(mixed_audio=out, audio={})
 ctx = types.SimpleNamespace(stream_trace=None, loop_recorder=None)
 try:

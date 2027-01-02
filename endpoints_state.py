@@ -13,6 +13,7 @@ Two responsibilities:
    updates, the gateway records changes back.
 """
 
+from log_util import log_exc
 import json
 import os
 import re
@@ -163,7 +164,7 @@ def migrate_legacy_kv4p_block(config_path=_CONFIG_PATH, instance='vhf'):
                 with open(backup, 'w') as f:
                     f.writelines(lines)
         except OSError:
-            pass
+            log_exc()
         # Atomic replace — this is gateway_config.txt (stream keys,
         # passwords); a crash mid-write must not truncate it.
         tmp = config_path + '.tmp'
@@ -193,27 +194,83 @@ def load_state(path=_STATE_PATH):
 
 
 def save_state(state, path=_STATE_PATH):
-    """Atomic write of state dict."""
+    """Atomic write of state dict. False if it could not be written."""
     with _state_lock:
         tmp = f'{path}.tmp'
         try:
             with open(tmp, 'w') as f:
                 json.dump(state, f, indent=2, sort_keys=True)
             os.replace(tmp, path)
+            return True
         except Exception as e:
             print(f"  [EndpointState] save error: {e}")
+            return False
 
 
-def update_endpoint(name, fields, path=_STATE_PATH):
-    """Merge fields into state[name] and persist."""
-    state = load_state(path)
-    if name not in state:
-        state[name] = {}
-    if not isinstance(state[name], dict):
-        state[name] = {}
-    state[name].update(fields)
-    state[name]['_updated_at'] = int(time.time())
-    save_state(state, path)
+class StateSaver:
+    """Saves endpoint settings when they change, on a thread of its own.
+
+    note() is called from the link reader thread for every status an endpoint
+    sends (about 3 a second for a KV4P). That thread also takes in the
+    endpoint's audio, so note() must never touch the disk: until 2026-12-27
+    every status rewrote the file there, changed or not.
+    """
+
+    RETRY_S = 5.0
+
+    def __init__(self, path=_STATE_PATH):
+        self._path = path
+        self._lock = threading.Lock()
+        self._known = {}     # name -> fields as last reported
+        self._pending = {}   # name -> fields still to be written
+        self._wake = threading.Event()
+        self._thread = None
+
+    def note(self, name, fields):
+        with self._lock:
+            known = self._known.setdefault(name, {})
+            changed = {k: v for k, v in fields.items() if k not in known or known[k] != v}
+            if not changed:
+                return
+            known.update(changed)
+            self._pending.setdefault(name, {}).update(changed)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, daemon=True,
+                                                name='EndpointStateSave')
+                self._thread.start()
+        self._wake.set()
+
+    def _run(self):
+        while True:
+            self._wake.wait()
+            self._wake.clear()
+            with self._lock:
+                todo, self._pending = self._pending, {}
+            try:
+                ok = self._write(todo)
+            except Exception as e:
+                print(f"  [EndpointState] save error: {e}")
+                ok = False
+            if not ok:
+                with self._lock:
+                    for name, fields in todo.items():
+                        # Anything reported since then is newer and wins.
+                        self._pending[name] = {**fields, **self._pending.get(name, {})}
+                time.sleep(self.RETRY_S)
+                self._wake.set()
+
+    def _write(self, todo):
+        state = load_state(self._path)
+        dirty = False
+        for name, fields in todo.items():
+            old = state.get(name)
+            if not isinstance(old, dict):
+                old = {}
+            if all(k in old and old[k] == v for k, v in fields.items()):
+                continue     # the first status after a start: already on disk
+            state[name] = {**old, **fields, '_updated_at': int(time.time())}
+            dirty = True
+        return save_state(state, self._path) if dirty else True
 
 
 def get_endpoint(name, path=_STATE_PATH):
@@ -259,7 +316,7 @@ def build_restore_commands(saved):
         try:
             cmds.append({'cmd': 'boost', 'value': float(saved['audio_boost'])})
         except (TypeError, ValueError):
-            pass
+            log_exc()
     return cmds
 
 

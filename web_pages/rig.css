@@ -76,7 +76,7 @@
   /* Silkscreen */
   --t-text:       #ece7dd;
   --t-text-dim:   #a8a196;  /* labels, secondary */
-  --t-text-mute:  #847e74;  /* disabled, tertiary (AA on --t-panel at 13px+) */
+  --t-text-mute:  #9a948a;  /* disabled, tertiary: 5.0:1 on --t-panel (AA); was #847e74, 3.7:1 */
 
   /* Lamps */
   --t-accent:     #ffb23e;  /* backlight amber: readouts, lit control, focus */

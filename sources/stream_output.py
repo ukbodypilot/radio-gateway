@@ -16,6 +16,32 @@ class StreamOutputSource:
 
     Replaces the old DarkIce/FFmpeg/ALSA loopback chain with a single
     in-process pipeline. No external processes needed.
+
+    Recovery (rebuilt 2026-12-28 as a single-owner state machine)
+    -------------------------------------------------------------
+    ONE thread, the owner (_owner_loop, "Broadcastify-owner"), is the only
+    code that ever runs close() + _connect() during recovery. Everything
+    that notices a problem -- the reader thread when the socket drops, a
+    writer whose encoder write times out, the keepalive tick, send_audio --
+    only *reports* it with _trigger_reconnect(), which sets a flag and wakes
+    the owner. The owner also wakes every SUPERVISOR_INTERVAL on its own, so
+    it is the supervisor too.
+
+    It replaces a design where each detector spawned a reconnect worker,
+    with four locks, an epoch counter and a watchdog that released wedged
+    workers, built up over the 2026-07-30 deadlock, the 2026-08-19 flap and
+    the 2026-08-21 dead uplink. Those incidents were all about two
+    recoveries running at once; with one owner that can't happen, so the
+    connect lock, the epoch and the watchdog are gone. What stays, because
+    it is about the encoder and the socket rather than about who recovers:
+    non-blocking encoder writes with a deadline, killing the encoder before
+    closing its pipes, readers bound to their own connection (a stale
+    reader exits silently), "403 Mountpoint in use" waiting STREAM_MOUNT_WAIT,
+    and confirming bytes actually move before calling a reconnect a success.
+
+    States (self.state, for the dashboard): idle (never connected),
+    streaming, down (noticed, owner about to act), waiting (backoff or mount
+    wait), connecting, confirming, shutdown.
     """
     SILENCE_INTERVAL = 0.05  # seconds between silence frames (50ms = 20 ticks/sec)
     SUPERVISOR_INTERVAL = 10.0  # seconds between independent stream-health checks
@@ -32,7 +58,7 @@ class StreamOutputSource:
         # Broadcastify specifies 16 kbps per scanner, so a dual feed is 32 kbps
         # total — the same per-channel rate as the mono feed, not a step up in
         # quality per channel.
-        self._dual = bool(getattr(config, 'STREAM_DUAL_CHANNEL', True))
+        self._dual = bool(config.STREAM_DUAL_CHANNEL)
         self._channels = 2 if self._dual else 1
         # Keepalive silence must match whatever the encoder expects, so it
         # doubles in dual mode. Getting this wrong desynchronises the channels
@@ -46,43 +72,7 @@ class StreamOutputSource:
         # interleave bytes mid-sample and the MP3 output decodes as static
         # / "silence" — see v3.5-A regression notes (2026-05-02).
         self._encoder_lock = threading.Lock()
-        # Guards the _reconnecting flag only. Deliberately separate from
-        # _encoder_lock so the recovery path can never be blocked by a writer
-        # that is stuck in the encoder — that coupling is what turned a
-        # routine socket drop into a 15h outage on 2026-07-30.
-        self._reconnect_lock = threading.Lock()
-        # Serialises the DESTRUCTIVE half of a reconnect (close() + _connect()).
-        # _connect() writes shared instance state — _encoder, _icecast_sock,
-        # connected — so two workers running it at once corrupt each other:
-        # one connects, the other's close() drops that fresh connection, and
-        # its own connect is then refused "403 Mountpoint in use" because the
-        # server still holds the mount it just dropped. That is precisely the
-        # 2026-08-19 flap: 1850 attempts over 3h42, attempt numbers printing
-        # out of order (#79, #83, #72, #85) because ~8 workers were live at
-        # once. _reconnect_lock guards a bool and is held for microseconds;
-        # this one is held across a network round trip, so they must stay
-        # separate or the trigger path would block on the connect path.
-        self._connect_lock = threading.Lock()
-        # How long a worker waits for _connect_lock before retiring. Longer
-        # than the wedge timeout so a worker normally outlasts a slow
-        # predecessor, but bounded so threads cannot pile up without limit.
-        self._connect_lock_wait = 45.0
-        # Bumped whenever the watchdog force-releases _reconnecting out from
-        # under a still-live worker. A worker whose captured epoch no longer
-        # matches has been superseded and must retire without touching the
-        # connection. See _trigger_reconnect's watchdog for why.
-        self._reconnect_epoch = 0
-        # Instrumentation for the paths added 2026-08-20 — without these the
-        # only evidence that the fix is working is an absence of log spam,
-        # which is indistinguishable from the feature never running.
-        self._reconnect_superseded = 0
-        self._reconnect_wedged = 0
-        # Watchdog patience before a reconnect worker is declared wedged.
-        # This is the BASE budget: _connect_confirm is added to it
-        # in _trigger_reconnect: the confirmation wait happens inside the
-        # worker, and a watchdog that fires because of it would declare every
-        # slow-but-fine reconnect "wedged".
-        self._reconnect_wedge_timeout = 30.0
+        self._init_recovery()
         self._reader_thread = None
         self._keepalive_thread = None
         self._last_audio_time = 0  # monotonic time of last real audio push
@@ -97,7 +87,7 @@ class StreamOutputSource:
         # Measured clear time was under 10s; 15 gives headroom without making
         # ordinary reconnects sluggish. Configurable because a different Icecast
         # host may reap sources on a different schedule.
-        self._mount_wait = float(getattr(config, 'STREAM_MOUNT_WAIT', 15.0))
+        self._mount_wait = float(config.STREAM_MOUNT_WAIT)
         # True when the server may still be holding our previous source
         # connection: set on a detected drop AND on a 403 mount-in-use refusal,
         # cleared by a successful connect.
@@ -109,14 +99,13 @@ class StreamOutputSource:
         self._last_error = ''
         self._last_error_time = 0.0   # unix epoch, 0 = never
         self._reconnect_count = 0
-        self._last_drop_time = 0   # monotonic time of last connection drop
         self._was_connected = False  # True once first successful connection
         # Reconnect-in-flight guard. Previously this only ever existed via
         # getattr(self, '_reconnecting', False), so it was invisible in
         # __init__ and easy to miss when reasoning about the recovery path.
         self._reconnecting = False
-        # Supervisor thread — the reconnect trigger of last resort. See
-        # _supervisor_loop for why keepalive alone was not enough.
+        # The owner thread (see the class docstring). Started by the first
+        # successful connect, or by the first report after one.
         self._supervisor_thread = None
         # Set once the gateway is shutting this source down for good. Stops
         # the reader/supervisor from helpfully resurrecting the stream while
@@ -132,7 +121,7 @@ class StreamOutputSource:
         # _encoder_write. Must stay well under STREAM_MOUNT_WAIT so a wedged
         # encoder is reaped long before the reconnect delay elapses.
         self._encoder_write_timeout = float(
-            getattr(config, 'STREAM_ENCODER_WRITE_TIMEOUT', 1.0))
+            config.STREAM_ENCODER_WRITE_TIMEOUT)
         # How long a fresh connection gets to push its first byte before we
         # stop calling it a success. The keepalive feeds the encoder every
         # SILENCE_INTERVAL (50 ms) whether or not the radio is busy, so a
@@ -140,29 +129,54 @@ class StreamOutputSource:
         # a second -- 5 s is ~5x that, and a quiet channel is NOT a reason for
         # this to come up empty.
         self._connect_confirm = float(
-            getattr(config, 'STREAM_CONNECT_CONFIRM', 5.0))
+            config.STREAM_CONNECT_CONFIRM)
         # Longest gap between outgoing bytes that still counts as flowing.
         # Compared against the same ~1 s cadence, so this is 15x margin.
         self._flow_stale_after = float(
-            getattr(config, 'STREAM_FLOW_STALE_AFTER', 15.0))
+            config.STREAM_FLOW_STALE_AFTER)
 
         if config.ENABLE_STREAM_OUTPUT:
             self._connect()
 
-    def _connect(self):
-        """Connect to Icecast and start the MP3 encoder pipeline."""
-        import base64
+    def _init_recovery(self):
+        """State the recovery owner uses (see the class docstring). Its own
+        method so tests that build a bare instance get exactly this."""
+        # Guards the owner thread's start and the _reconnecting flag. Held for
+        # microseconds, never across I/O.
+        self._reconnect_lock = threading.Lock()
+        # Wakes the owner (a problem was reported, or reconnect() was asked).
+        self._wake = threading.Event()
+        # Set by cleanup(): the owner exits, waits are cut short.
+        self._stop = threading.Event()
+        # reconnect() asks for one forced attempt and waits for it.
+        self._force_reconnect = False
+        self._attempt_seq = 0                 # attempts the owner has finished
+        self._attempt_cv = threading.Condition()
+        self.state = 'idle'
+        # Kept for the dashboard / older readers. With one owner nothing can
+        # be superseded or wedged out from under another attempt, so these
+        # stay 0; they used to count the 2026-08-19 race.
+        self._reconnect_superseded = 0
+        self._reconnect_wedged = 0
+        self._reconnecting = False
+        self._reconnect_count = 0
+        self._supervisor_thread = None
+        self._shutdown = False
 
-        server = getattr(self.config, 'STREAM_SERVER', '')
-        port = int(getattr(self.config, 'STREAM_PORT', 8000))
-        mount = getattr(self.config, 'STREAM_MOUNT', '/stream')
-        password = getattr(self.config, 'STREAM_PASSWORD', '')
-        bitrate = int(getattr(self.config, 'STREAM_BITRATE', 16))
-        name = getattr(self.config, 'STREAM_NAME', 'Radio Gateway')
+    def _connect(self):
+        """Connect to Icecast and start the MP3 encoder pipeline:
+        SOURCE handshake, ffmpeg encoder, then the sender thread that moves
+        the encoder's MP3 into the socket."""
+        server = self.config.STREAM_SERVER
+        port = int(self.config.STREAM_PORT)
+        mount = self.config.STREAM_MOUNT
+        password = self.config.STREAM_PASSWORD
+        bitrate = int(self.config.STREAM_BITRATE)
+        name = self.config.STREAM_NAME
         # ice-description is listed in the Icecast SOURCE spec alongside
         # ice-name/ice-genre/ice-url; we had the config value all along
         # and simply never sent it.
-        description = getattr(self.config, 'STREAM_DESCRIPTION', '') or name
+        description = self.config.STREAM_DESCRIPTION or name
         # Encoder output sample rate. MUST stay below 32 kHz: at 32/44.1/48 kHz
         # the encoder is MPEG-1 Layer III, whose LOWEST Layer III bitrate is
         # 32 kbps, so lame silently clamps anything smaller and -b:a is ignored.
@@ -174,14 +188,62 @@ class StreamOutputSource:
         # 22.05 kHz carries 11 kHz of audio; narrowband FM voice is ~3 kHz, so
         # nothing audible is lost — the old 48 kHz feed was spending half its
         # bitrate on empty spectrum the radio never produced.
-        out_rate = int(getattr(self.config, 'STREAM_SAMPLE_RATE', 22050))
+        out_rate = int(self.config.STREAM_SAMPLE_RATE)
 
         if not server or not password:
             print("  ⚠ Broadcastify: missing server or password")
             self._note_error("missing server or password")
             return
 
-        # Connect TCP to Icecast
+        if not self._source_handshake(server, port, mount, password, name,
+                                      description, bitrate, out_rate):
+            return
+        if not self._start_encoder(bitrate, out_rate):
+            return
+
+        # Prometheus label for this stream. Resolved once per connect rather
+        # than per chunk — it cannot change without reconnecting.
+        metric_stream = mount or 'icecast'
+
+        # Reader thread: reads MP3 from ffmpeg, sends to Icecast
+        # Bind this reader to the encoder and socket of THIS connection.
+        # It used to reach through self._encoder / self._icecast_sock on every
+        # iteration, so after a reconnect swapped those fields a surviving
+        # reader from the previous connection would read the NEW encoder's
+        # stdout and push it into the NEW socket — two readers draining one
+        # pipe, interleaving MP3 frames. The thread gets them as arguments now.
+        self._reader_thread = threading.Thread(
+            target=self._send_loop, args=(self._encoder, self._icecast_sock, metric_stream),
+            daemon=True, name="Broadcastify-sender")
+        self._reader_thread.start()
+        # A live encoder again — any future reader death is a genuine fault.
+        self._teardown_intentional = False
+        self.connected = True
+        self._was_connected = True
+        self._connect_time = time.time()
+        self._last_audio_time = time.monotonic()
+        self._bytes_sent = 0
+        # Start the flow clock now: a connection one tick old has not gone
+        # stale, it simply has not had time to push anything yet.
+        self._last_bytes_time = time.monotonic()
+
+        # Keepalive: feed silence to encoder when no real audio arrives
+        if not self._keepalive_thread or not self._keepalive_thread.is_alive():
+            self._keepalive_thread = threading.Thread(target=self._keepalive_loop, daemon=True,
+                                                       name="Broadcastify-keepalive")
+            self._keepalive_thread.start()
+        self.state = 'streaming'
+        # The recovery owner -- see the class docstring. Started here rather
+        # than in __init__ so it only exists once streaming has been live.
+        self._ensure_owner()
+        print(f"  ✓ Broadcastify: direct Icecast stream to {server}:{port}{mount} ({bitrate}kbps)")
+
+    def _source_handshake(self, server, port, mount, password, name, description,
+                          bitrate, out_rate):
+        """Open the TCP connection and send the Icecast SOURCE request.
+        True with self._icecast_sock set, or False (reason logged and noted;
+        _mount_in_use set when the server still holds our old mount)."""
+        import base64
         try:
             sock = socket.create_connection((server, port), timeout=10)
             # Send SOURCE request (Icecast SOURCE protocol)
@@ -253,7 +315,7 @@ class StreamOutputSource:
                 # genuine error and keeps the short retry.
                 self._mount_in_use = ('mountpoint in use' in resp_str.lower())
                 sock.close()
-                return
+                return False
             self._mount_in_use = False
 
             sock.settimeout(None)
@@ -262,9 +324,12 @@ class StreamOutputSource:
         except Exception as e:
             print(f"  ⚠ Broadcastify: connection failed: {e}")
             self._note_error(f"connection failed: {e}")
-            return
+            return False
+        return True
 
-        # Start ffmpeg MP3 encoder: PCM stdin → MP3 stdout
+    def _start_encoder(self, bitrate, out_rate):
+        """Start ffmpeg: PCM on stdin, MP3 on stdout. False (and the socket
+        closed) if it can't start."""
         import subprocess as sp
         try:
             self._encoder = sp.Popen([
@@ -312,138 +377,100 @@ class StreamOutputSource:
             self._note_error(f"ffmpeg encoder failed: {e}")
             self._icecast_sock.close()
             self._icecast_sock = None
-            return
+            return False
+        return True
 
-        # Prometheus label for this stream. Resolved once per connect rather
-        # than per chunk — it cannot change without reconnecting.
-        _metric_stream = mount or 'icecast'
-
-        # Reader thread: reads MP3 from ffmpeg, sends to Icecast
-        # Bind this reader to the encoder and socket of THIS connection.
-        # It used to reach through self._encoder / self._icecast_sock on every
-        # iteration, so after a reconnect swapped those fields a surviving
-        # reader from the previous connection would read the NEW encoder's
-        # stdout and push it into the NEW socket — two readers draining one
-        # pipe, interleaving MP3 frames. Defaults capture the values now.
-        def _reader(enc=self._encoder, sock=self._icecast_sock):
-            while enc.poll() is None:
-                try:
-                    data = enc.stdout.read(4096)
-                    if not data:
-                        break
-                    with self._lock:
-                        if self._icecast_sock is sock:
-                            sock.sendall(data)
-                            self._bytes_sent += len(data)
-                            # Timestamp of the last byte that actually reached
-                            # the server. `connected` only ever meant "the
-                            # SOURCE handshake was accepted", which is not the
-                            # same claim — see _confirm_bytes_moving.
-                            self._last_bytes_time = time.monotonic()
-                            # Count bytes HERE, at the point they actually go
-                            # out. This used to be done in
-                            # stream_stats.get_stream_stats(), which has no
-                            # background caller — it only runs when a web
-                            # request asks for gateway status. The counter
-                            # therefore sat flat between dashboard loads and
-                            # then jumped by the whole backlog at once (seen
-                            # 2026-07-28: flat 20 min, then +86,691,840 in one
-                            # step), so rate() read 0 for long stretches. That
-                            # made the 'broadcastify_stream_down' alert in
-                            # alerts.py fire 4-11 times a day on a perfectly
-                            # healthy stream, and made
-                            # manager_engine's stream_throughput_kbps equally
-                            # wrong. Never derive a rate metric from a
-                            # pull-driven status call.
-                            try:
-                                import metrics as _m
-                                _m.stream_bytes_sent_total.labels(
-                                    stream=_metric_stream).inc(len(data))
-                            except Exception:
-                                log_exc()  # metrics must never break the stream
-                except (BrokenPipeError, OSError, ConnectionError) as e:
-                    uptime_s = int(time.time() - self._connect_time) if self._connect_time else 0
-                    print(f"  [Broadcastify] Connection lost after {uptime_s}s: {e}")
-                    self._note_error(f"connection lost after {uptime_s}s: {e}")
-                    self.connected = False
-                    self._last_drop_time = time.monotonic()
-                    # Our source connection just died, so the server may still
-                    # be holding the mount. Assume so until a connect proves
-                    # otherwise — retrying before it is reaped only earns a
-                    # "403 Mountpoint in use" and burns an attempt.
-                    self._mount_in_use = True
+    def _send_loop(self, enc, sock, metric_stream):
+        """Sender thread for ONE connection: encoder stdout -> Icecast socket.
+        Exits when the encoder or the socket dies, then (if this is still
+        the current connection) marks it down and asks for a reconnect."""
+        while enc.poll() is None:
+            try:
+                data = enc.stdout.read(4096)
+                if not data:
                     break
-                except Exception as e:
-                    print(f"  [Broadcastify] Reader error: {e}")
-                    self._note_error(f"reader error: {e}")
-                    break
-            # A reader belongs to exactly ONE connection. By the time this one
-            # unwinds, a reconnect may already have published a newer encoder —
-            # and then everything below would be acting on a connection this
-            # thread has nothing to do with: flipping `connected` false, killing
-            # the live encoder and queueing yet another reconnect. Whose reader
-            # would in turn do the same to ITS successor.
-            #
-            # That is the self-sustaining half of the 2026-08-19 flap: 1850
-            # reconnects over 3h42, of which only 26 were watchdog-driven. The
-            # watchdog race started it; this is what kept it going, one
-            # "Reconnected successfully" immediately murdered by the previous
-            # connection's reader, ~900 times over. A stale reader must exit
-            # silently and let the current generation live.
-            if self._encoder is not enc:
-                return
-            # Clean up on exit
-            if self.connected:
+                with self._lock:
+                    if self._icecast_sock is sock:
+                        sock.sendall(data)
+                        self._bytes_sent += len(data)
+                        # Timestamp of the last byte that actually reached
+                        # the server. `connected` only ever meant "the
+                        # SOURCE handshake was accepted", which is not the
+                        # same claim — see _confirm_bytes_moving.
+                        self._last_bytes_time = time.monotonic()
+                        # Count bytes HERE, at the point they actually go
+                        # out. This used to be done in
+                        # stream_stats.get_stream_stats(), which has no
+                        # background caller — it only runs when a web
+                        # request asks for gateway status. The counter
+                        # therefore sat flat between dashboard loads and
+                        # then jumped by the whole backlog at once (seen
+                        # 2026-07-28: flat 20 min, then +86,691,840 in one
+                        # step), so rate() read 0 for long stretches. That
+                        # made the 'broadcastify_stream_down' alert in
+                        # alerts.py fire 4-11 times a day on a perfectly
+                        # healthy stream, and made
+                        # manager_engine's stream_throughput_kbps equally
+                        # wrong. Never derive a rate metric from a
+                        # pull-driven status call.
+                        try:
+                            import metrics as _m
+                            _m.stream_bytes_sent_total.labels(
+                                stream=metric_stream).inc(len(data))
+                        except Exception:
+                            log_exc()  # metrics must never break the stream
+            except (BrokenPipeError, OSError, ConnectionError) as e:
                 uptime_s = int(time.time() - self._connect_time) if self._connect_time else 0
-                print(f"  [Broadcastify] Reader thread exited (was connected {uptime_s}s)")
-                self._last_drop_time = time.monotonic()
-                self._mount_in_use = True   # same reasoning as above
-            self.connected = False
-            # Reap the encoder. THIS thread is ffmpeg's only stdout consumer,
-            # so once it exits ffmpeg's 64 KiB stdout pipe fills, ffmpeg
-            # blocks on write, and it therefore stops reading stdin — which
-            # in turn wedges every PCM writer feeding it. Leaving the encoder
-            # alive here is what deadlocked the stream on 2026-07-30 (ffmpeg
-            # was still running 40h later, holding both pipes). Kill it as
-            # part of the same drop that killed this thread.
-            self._teardown_encoder()
-            # And make sure something is actually driving recovery: the
-            # supervisor would catch this within SUPERVISOR_INTERVAL anyway,
-            # but asking here makes reconnection immediate on the common path.
-            # Skipped when WE tore the encoder down — this thread dying is the
-            # expected consequence of close()/reconnect(), not a fault.
-            if not self._teardown_intentional:
-                self._trigger_reconnect()
+                print(f"  [Broadcastify] Connection lost after {uptime_s}s: {e}")
+                self._note_error(f"connection lost after {uptime_s}s: {e}")
+                self.connected = False
+                # Our source connection just died, so the server may still
+                # be holding the mount. Assume so until a connect proves
+                # otherwise — retrying before it is reaped only earns a
+                # "403 Mountpoint in use" and burns an attempt.
+                self._mount_in_use = True
+                break
+            except Exception as e:
+                print(f"  [Broadcastify] Reader error: {e}")
+                self._note_error(f"reader error: {e}")
+                break
+        # A reader belongs to exactly ONE connection. By the time this one
+        # unwinds, a reconnect may already have published a newer encoder —
+        # and then everything below would be acting on a connection this
+        # thread has nothing to do with: flipping `connected` false, killing
+        # the live encoder and queueing yet another reconnect. Whose reader
+        # would in turn do the same to ITS successor.
+        #
+        # That is the self-sustaining half of the 2026-08-19 flap: 1850
+        # reconnects over 3h42, of which only 26 were watchdog-driven. The
+        # watchdog race started it; this is what kept it going, one
+        # "Reconnected successfully" immediately murdered by the previous
+        # connection's reader, ~900 times over. A stale reader must exit
+        # silently and let the current generation live.
+        if self._encoder is not enc:
+            return
+        # Clean up on exit
+        if self.connected:
+            uptime_s = int(time.time() - self._connect_time) if self._connect_time else 0
+            print(f"  [Broadcastify] Reader thread exited (was connected {uptime_s}s)")
+            self._mount_in_use = True   # same reasoning as above
+        self.connected = False
+        # Reap the encoder. THIS thread is ffmpeg's only stdout consumer,
+        # so once it exits ffmpeg's 64 KiB stdout pipe fills, ffmpeg
+        # blocks on write, and it therefore stops reading stdin — which
+        # in turn wedges every PCM writer feeding it. Leaving the encoder
+        # alive here is what deadlocked the stream on 2026-07-30 (ffmpeg
+        # was still running 40h later, holding both pipes). Kill it as
+        # part of the same drop that killed this thread.
+        self._teardown_encoder()
+        # And make sure something is actually driving recovery: the
+        # supervisor would catch this within SUPERVISOR_INTERVAL anyway,
+        # but asking here makes reconnection immediate on the common path.
+        # Skipped when WE tore the encoder down — this thread dying is the
+        # expected consequence of close()/reconnect(), not a fault.
+        if not self._teardown_intentional:
+            self._trigger_reconnect()
 
-        self._reader_thread = threading.Thread(target=_reader, daemon=True,
-                                                name="Broadcastify-sender")
-        self._reader_thread.start()
-        # A live encoder again — any future reader death is a genuine fault.
-        self._teardown_intentional = False
-        self.connected = True
-        self._was_connected = True
-        self._connect_time = time.time()
-        self._last_audio_time = time.monotonic()
-        self._bytes_sent = 0
-        # Start the flow clock now: a connection one tick old has not gone
-        # stale, it simply has not had time to push anything yet.
-        self._last_bytes_time = time.monotonic()
-
-        # Keepalive: feed silence to encoder when no real audio arrives
-        if not self._keepalive_thread or not self._keepalive_thread.is_alive():
-            self._keepalive_thread = threading.Thread(target=self._keepalive_loop, daemon=True,
-                                                       name="Broadcastify-keepalive")
-            self._keepalive_thread.start()
-        # Independent recovery supervisor — see _supervisor_loop. Started here
-        # rather than in __init__ so it only exists once streaming is actually
-        # live, and guarded the same way as the keepalive thread so repeated
-        # reconnects do not stack up copies of it.
-        if not self._supervisor_thread or not self._supervisor_thread.is_alive():
-            self._supervisor_thread = threading.Thread(target=self._supervisor_loop,
-                                                       daemon=True,
-                                                       name="Broadcastify-supervisor")
-            self._supervisor_thread.start()
-        print(f"  ✓ Broadcastify: direct Icecast stream to {server}:{port}{mount} ({bitrate}kbps)")
 
     def _encoder_write(self, data):
         """Write PCM into the encoder under a hard deadline.
@@ -508,184 +535,150 @@ class StreamOutputSource:
         except Exception:
             pass
 
-    def _supervisor_loop(self):
-        """Reconnect trigger of last resort.
+    # ── Recovery: one owner thread ───────────────────────────────
 
-        Recovery used to hang solely off _keepalive_loop — but that thread is
-        itself a writer into the encoder, so any condition that wedged the
-        encoder also wedged the only thing able to recover from it. On
-        2026-07-30 that cost 15h of dead air with _reconnect_count stuck at 0:
-        the keepalive thread was parked on _encoder_lock and never looped back
-        to re-read `self.connected`.
+    @property
+    def _standing_down(self):
+        """No more recovery: cleanup() ran, or the gateway is shutting down.
+        systemd's SIGTERM kills the encoder along with us, and the stream
+        used to treat that as a drop and reconnect while the rest of the
+        gateway stopped. The SDR watchdog stands down the same way."""
+        if self._shutdown:
+            return True
+        gw = getattr(self, 'gateway', None)
+        return gw is not None and not getattr(gw, 'running', True)
 
-        This thread touches neither the encoder nor _encoder_lock, so it stays
-        responsive no matter what the writer threads are doing.
-        """
-        while True:
-            time.sleep(self.SUPERVISOR_INTERVAL)
-            try:
-                if self._shutdown:
-                    return
-                if not self._was_connected or self.connected or self._reconnecting:
-                    continue
-                # A reconnect worker holding the connect lock may be part-way
-                # through building a fresh encoder, which it has not yet
-                # published by setting `connected`. Reaping it here would
-                # destroy the very recovery we are trying to drive, so leave
-                # an in-flight connect alone and re-check next interval.
-                if self._connect_lock.locked():
-                    continue
-                if self._encoder is not None:
-                    # Stream is down but the encoder is still alive — writers
-                    # may be parked inside it. Reap it before retrying.
-                    print("  [Broadcastify] Supervisor: stream down with encoder "
-                          "still alive — reaping it")
-                    self._teardown_encoder()
-                print("  [Broadcastify] Supervisor: stream down — triggering reconnect")
-                self._trigger_reconnect()
-            except Exception as e:
-                print(f"  [Broadcastify] Supervisor error: {e}")
+    def _ensure_owner(self):
+        """Start the owner thread unless it is already running."""
+        with self._reconnect_lock:
+            t = self._supervisor_thread
+            if t is not None and t.is_alive():
+                return
+            if self._standing_down:
+                return
+            self._supervisor_thread = threading.Thread(
+                target=self._owner_loop, daemon=True, name="Broadcastify-owner")
+            self._supervisor_thread.start()
 
     def _trigger_reconnect(self):
-        """Start a reconnect attempt unless one is already in flight.
-
-        Extracted from send_audio so that every detector — the sink thread,
-        the keepalive tick and the supervisor — shares one guarded path
-        rather than each open-coding the flag handling.
-        """
-        if not self._was_connected or self._shutdown:
+        """Report that the stream is down. Cheap and non-blocking: it only
+        wakes the owner, which decides what to do. Safe to call from any
+        thread, as often as you like (the keepalive calls it every 50 ms
+        while down)."""
+        if not self._was_connected or self._standing_down:
             return
+        if self.state == 'streaming':
+            self.state = 'down'
+        self._wake.set()
+        self._ensure_owner()
+
+    def _owner_loop(self):
+        """The only code that tears down and rebuilds the connection.
+
+        Wakes on a report or every SUPERVISOR_INTERVAL. While the stream is
+        down it makes one attempt per pass: wait (backoff, or STREAM_MOUNT_WAIT
+        when our previous source may still hold the mount), close(),
+        _connect(), confirm bytes move. Touches neither _encoder_lock nor any
+        writer path, so a wedged writer can't stall it.
+        """
+        while True:
+            self._wake.wait(self.SUPERVISOR_INTERVAL)
+            self._wake.clear()
+            try:
+                if self._standing_down:
+                    self.state = 'shutdown'
+                    return
+                forced = self._force_reconnect
+                if not forced:
+                    if not self._was_connected:
+                        continue
+                    if self.connected and self._encoder is not None:
+                        self.state = 'streaming'
+                        continue
+                    if self._encoder is not None:
+                        # Down but the encoder is alive: writers may be parked
+                        # inside it. Reap it before retrying.
+                        print("  [Broadcastify] Stream down with encoder still alive — reaping it")
+                        self._teardown_encoder()
+                self._attempt(forced)
+                if not self.connected and not self._standing_down:
+                    self._wake.set()        # still down: next attempt follows its wait
+            except Exception as e:
+                print(f"  [Broadcastify] Recovery error: {e}")
+                log_exc()
+
+    def _attempt(self, forced=False):
+        """One reconnect attempt, on the owner thread."""
+        if forced:
+            self._force_reconnect = False
         with self._reconnect_lock:
-            if self._reconnecting:
-                return
             self._reconnecting = True
             self._reconnect_count += 1
             count = self._reconnect_count
-            epoch = self._reconnect_epoch
         try:
             import metrics as _m
             _m.stream_reconnects_total.labels(stream='broadcastify').inc()
         except Exception:
             log_exc()
-
-        def _auto_reconnect():
+        try:
+            # Wait for the mount to clear when our own source connection may
+            # still be held server-side (set on a detected drop and on a "403
+            # Mountpoint in use" refusal). Observed 2026-07-27: drop -> retry
+            # at +5 s refused 403 -> retry at +10 s fine; the mount clears in
+            # under 10 s. Any other failure keeps the short retry. A forced
+            # reconnect (reconnect()) waits 1 s, as it always did.
+            if forced:
+                delay = 1.0
+            elif self._mount_in_use:
+                delay = self._mount_wait
+                print(f"  [Broadcastify] Mount still held by our previous "
+                      f"connection — waiting {delay}s for it to clear")
+            else:
+                delay = self._reconnect_backoff
+            self.state = 'waiting'
+            if self._stop.wait(delay) or self._standing_down:
+                return
+            if self.connected and self._encoder is not None and not forced:
+                self._reconnect_superseded += 1
+                print(f"  [Broadcastify] Attempt #{count} unnecessary — stream is already back up")
+                return
+            print(f"  [Broadcastify] {'Reconnecting on request' if forced else 'Auto-reconnecting'} "
+                  f"(attempt #{count})...")
+            self.state = 'connecting'
             try:
-                # Wait for the mount to clear when our own source connection
-                # may still be held server-side — set both when a drop is
-                # detected (the reader thread) and when a connect is refused
-                # with "403 Mountpoint in use".
-                # Observed 2026-07-27 (11:12 and 11:27): drop -> attempt #1 at
-                # +5s refused 403 -> attempt #2 at +10s succeeded. The mount
-                # clears somewhere under 10s, so the old flat 5s retry was
-                # racing it and spending an attempt to learn nothing. Waiting
-                # up front costs ~5s more dead air than the old two-attempt
-                # recovery but reconnects on the FIRST try with no error
-                # logged. The fast 5s path remains for connects that fail for
-                # any other reason, where retrying sooner does help.
-                delay = self._mount_wait if self._mount_in_use else self._reconnect_backoff
-                if delay != self._reconnect_backoff:
-                    print(f"  [Broadcastify] Mount still held by our previous "
-                          f"connection — waiting {delay}s for it to clear")
-                time.sleep(delay)
-                # Everything below mutates shared connection state, so only one
-                # worker may be inside it at a time. Waiting here (rather than
-                # barging in) is what stops a late worker from closing a
-                # connection a peer just established.
-                if not self._connect_lock.acquire(timeout=self._connect_lock_wait):
-                    self._reconnect_superseded += 1
-                    print(f"  [Broadcastify] Attempt #{count} gave up waiting for "
-                          f"the connect lock — another attempt is still in flight")
-                    return
-                try:
-                    # Three ways this attempt can already be pointless. Checking
-                    # them under the lock is what makes the check meaningful:
-                    # the state cannot change while we hold it.
-                    if self._shutdown:
-                        return
-                    if epoch != self._reconnect_epoch:
-                        self._reconnect_superseded += 1
-                        print(f"  [Broadcastify] Attempt #{count} superseded "
-                              f"(epoch {epoch} < {self._reconnect_epoch}) — retiring "
-                              f"without touching the connection")
-                        return
-                    if self.connected:
-                        self._reconnect_superseded += 1
-                        print(f"  [Broadcastify] Attempt #{count} unnecessary — "
-                              f"stream is already back up")
-                        return
-                    print(f"  [Broadcastify] Auto-reconnecting (attempt #{count})...")
-                    try:
-                        self.close()
-                    except Exception as e:
-                        print(f"  [Broadcastify] close() raised during reconnect: {e}")
-                    try:
-                        self._connect()
-                    except Exception as e:
-                        print(f"  [Broadcastify] _connect() raised: {e}")
-                    if not self.connected:
-                        print(f"  [Broadcastify] Reconnect failed (attempt #{count})")
-                        self._note_error(f"reconnect failed (attempt #{count})")
-                    elif self._confirm_bytes_moving(count):
-                        pass   # _confirm_bytes_moving logs the success itself
-                    else:
-                        # Handshake accepted, nothing moving. Deliberately NOT
-                        # torn down here: a blocked write trips the 1 s
-                        # _encoder_write deadline and _on_encoder_wedged
-                        # already reaps and retries, with _supervisor_loop as
-                        # the backstop. Both fired correctly throughout the
-                        # 2026-08-21 stall -- the only thing broken was this
-                        # message calling it a success. A teardown here would
-                        # be a third recovery path racing the two that work.
-                        print(f"  [Broadcastify] Attempt #{count} connected but "
-                              f"no data moved in {self._connect_confirm:g}s — "
-                              f"NOT counting this as recovered")
-                        self._note_error(
-                            f"attempt #{count} connected but pushed 0 bytes in "
-                            f"{self._connect_confirm:g}s")
-                finally:
-                    self._connect_lock.release()
-            finally:
-                # Only clear the in-flight flag if we are still the current
-                # generation. A superseded worker finishing late must not clear
-                # the flag its successor is holding, or a third worker spawns
-                # alongside the second and the serialisation is lost.
-                with self._reconnect_lock:
-                    if epoch == self._reconnect_epoch:
-                        self._reconnecting = False
-
-        worker = threading.Thread(target=_auto_reconnect, daemon=True,
-                                  name="Broadcastify-reconnect")
-        worker.start()
-
-        # Watchdog: if the reconnect worker hangs (e.g. close() wedged on a
-        # half-dead pipe), force-release the _reconnecting flag after 30s so a
-        # later tick can spawn a fresh attempt. The wedged worker may leak its
-        # encoder/socket, but the stream as a whole recovers instead of
-        # staying dark.
-        def _watchdog():
-            budget = self._reconnect_wedge_timeout + self._connect_confirm
-            worker.join(timeout=budget)
-            if worker.is_alive():
-                # Release the flag so recovery is not held hostage by this
-                # worker, AND bump the epoch so the worker retires on wake.
-                # The old code did only the first half, on the assumption that
-                # a wedged worker is effectively dead. It is not always: a
-                # worker parked in getaddrinfo during a DNS outage
-                # (socket.create_connection's timeout covers the TCP connect,
-                # NOT name resolution) comes back minutes later and resumes
-                # tearing down whatever connection succeeded meanwhile. That
-                # assumption is what turned a 4-minute DNS blip into a
-                # 3h42 reconnect flap on 2026-08-19.
-                with self._reconnect_lock:
-                    self._reconnect_epoch += 1
-                    self._reconnecting = False
-                    ep = self._reconnect_epoch
-                self._reconnect_wedged += 1
-                print(f"  [Broadcastify] Reconnect attempt #{count} wedged >"
-                      f"{budget:g}s — releasing flag "
-                      f"(epoch now {ep}; attempt #{count} will retire on wake)")
-        threading.Thread(target=_watchdog, daemon=True,
-                         name="Broadcastify-reconnect-wd").start()
+                self.close()
+            except Exception as e:
+                print(f"  [Broadcastify] close() raised during reconnect: {e}")
+            try:
+                self._connect()
+            except Exception as e:
+                print(f"  [Broadcastify] _connect() raised: {e}")
+            if not self.connected:
+                self.state = 'down'
+                print(f"  [Broadcastify] Reconnect failed (attempt #{count})")
+                self._note_error(f"reconnect failed (attempt #{count})")
+                return
+            self.state = 'confirming'
+            if self._confirm_bytes_moving(count):
+                self.state = 'streaming'    # _confirm_bytes_moving logged the success
+            else:
+                # Handshake accepted, nothing moving. Not torn down here: a
+                # blocked write trips the _encoder_write deadline and
+                # _on_encoder_wedged reports it, and the owner's own interval
+                # check is the backstop (as on 2026-08-21).
+                self.state = 'streaming' if self.connected else 'down'
+                print(f"  [Broadcastify] Attempt #{count} connected but "
+                      f"no data moved in {self._connect_confirm:g}s — "
+                      f"NOT counting this as recovered")
+                self._note_error(
+                    f"attempt #{count} connected but pushed 0 bytes in "
+                    f"{self._connect_confirm:g}s")
+        finally:
+            with self._reconnect_lock:
+                self._reconnecting = False
+            with self._attempt_cv:
+                self._attempt_seq += 1
+                self._attempt_cv.notify_all()
 
     def send_audio(self, audio_data):
         """Send raw PCM audio to the MP3 encoder. Auto-reconnects on failure."""
@@ -726,7 +719,7 @@ class StreamOutputSource:
         started = time.monotonic()
         deadline = started + self._connect_confirm
         while time.monotonic() < deadline:
-            if self._shutdown:
+            if self._standing_down:
                 return False
             if not self.connected:
                 return False       # dropped again mid-confirmation
@@ -766,7 +759,6 @@ class StreamOutputSource:
         print("  [Broadcastify] Encoder stopped accepting audio — reaping and reconnecting")
         self._note_error("encoder wedged (write deadline exceeded)")
         self.connected = False
-        self._last_drop_time = time.monotonic()
         # Our source connection is going away, so the server may still hold
         # the mount — same reasoning as the reader thread's drop path.
         self._mount_in_use = True
@@ -863,11 +855,28 @@ class StreamOutputSource:
             if not ok:
                 self._on_encoder_wedged()
 
-    def reconnect(self):
-        """Tear down and reconnect."""
-        self.close()
-        time.sleep(1)
-        self._connect()
+    def reconnect(self, timeout=None):
+        """Tear down and reconnect, synchronously (the Fleet Manager's
+        restart-stream fix reads `connected` straight after). The owner does
+        the work, so this can never run alongside an automatic attempt."""
+        if self._shutdown:
+            return
+        if timeout is None:
+            timeout = self._mount_wait + 15 + self._connect_confirm + 15
+        with self._attempt_cv:
+            seq = self._attempt_seq
+        self._force_reconnect = True
+        self._wake.set()
+        self._ensure_owner()
+        deadline = time.monotonic() + timeout
+        with self._attempt_cv:
+            # Done once an attempt has finished after the forced one started
+            # (the owner may be finishing an automatic attempt first).
+            while self._force_reconnect or self._attempt_seq <= seq:
+                left = deadline - time.monotonic()
+                if left <= 0 or self._shutdown:
+                    return
+                self._attempt_cv.wait(left)
 
     def close(self):
         """Clean shutdown."""
@@ -894,11 +903,6 @@ class StreamOutputSource:
         """Seconds since connection."""
         return time.time() - self._connect_time if self._connect_time else 0
 
-    @property
-    def bytes_sent_mb(self):
-        """MB sent."""
-        return self._bytes_sent / (1024 * 1024)
-    
     def cleanup(self):
         """Shut the stream down. Alias for close() — the gateway's shutdown
         path calls cleanup() on every source uniformly.
@@ -911,6 +915,9 @@ class StreamOutputSource:
         # Permanent, unlike close() — suppresses the reader/supervisor
         # recovery paths so shutdown cannot race a reconnect back up.
         self._shutdown = True
+        self.state = 'shutdown'
+        self._stop.set()
+        self._wake.set()        # let the owner see it and exit
         self.close()
 
 

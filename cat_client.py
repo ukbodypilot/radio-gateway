@@ -405,16 +405,6 @@ class RadioCATClient:
         self._logmsg(f"  CAT RTS asked={usb_controlled} now={self._rts_usb}: {resp}")
         return resp
 
-    def get_rts(self):
-        """Return last known RTS state. True = USB Controlled, False = Radio Controlled."""
-        return self._rts_usb
-
-    def get_serial_status(self):
-        """Return cached serial connection state (set by connect/disconnect commands).
-        Does NOT poll TH9800_CAT — polling over TCP steals radio packets and
-        causes lock contention that stalls button commands."""
-        return self._serial_connected
-
     def get_radio_state(self):
         """Return full radio state dict for web dashboard."""
         return {
@@ -932,12 +922,12 @@ class RadioCATClient:
         # Nudge: set volume slightly off-target to force the radio to
         # actually process a volume change (avoids stale/assumed values)
         nudge = target_level + 1 if target_level < 100 else target_level - 1
-        resp = self._send_cmd(f"!vol {vfo_letter} {nudge}")
+        self._send_cmd(f"!vol {vfo_letter} {nudge}")
         self._logmsg(f"    Volume nudge: {nudge}", console=False)
         time.sleep(0.1)
 
         # Now set the real target
-        resp = self._send_cmd(f"!vol {vfo_letter} {target_level}")
+        self._send_cmd(f"!vol {vfo_letter} {target_level}")
         self._logmsg(f"    Volume set to {target_level}%")
         time.sleep(0.05)
 
@@ -1000,12 +990,12 @@ class RadioCATClient:
 
     def setup_radio(self, config):
         """Run full radio setup sequence from config. Prints concise summary."""
-        left_ch = getattr(config, 'CAT_LEFT_CHANNEL', -1)
-        right_ch = getattr(config, 'CAT_RIGHT_CHANNEL', -1)
-        left_vol = getattr(config, 'CAT_LEFT_VOLUME', -1)
-        right_vol = getattr(config, 'CAT_RIGHT_VOLUME', -1)
-        left_pwr = str(getattr(config, 'CAT_LEFT_POWER', '')).strip()
-        right_pwr = str(getattr(config, 'CAT_RIGHT_POWER', '')).strip()
+        left_ch = config.CAT_LEFT_CHANNEL
+        right_ch = config.CAT_RIGHT_CHANNEL
+        left_vol = config.CAT_LEFT_VOLUME
+        right_vol = config.CAT_RIGHT_VOLUME
+        left_pwr = str(config.CAT_LEFT_POWER).strip()
+        right_pwr = str(config.CAT_RIGHT_POWER).strip()
 
         # Set RTS to USB controlled once (no restore — simpler, avoids serial disruption)
         print("  CAT: Setting RTS to USB Controlled...")

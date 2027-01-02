@@ -7,22 +7,21 @@ import json as json_mod
 import os
 import time
 import threading as _thr
+from web.reply import send_json
 
 
 
 def _resolve_source(gw, source_id):
-    """Resolve a source ID to the source object, checking plugins then link endpoints."""
-    _plugin_map = {
-        'sdr': 'sdr_plugin', 'kv4p': 'kv4p_plugin',
-        'remote': 'remote_audio_source', 'announce': 'announce_input_source',
-    }
-    if source_id in _plugin_map:
-        return getattr(gw, _plugin_map[source_id], None)
-    # Link endpoint lookup by source_id
-    for name, src in getattr(gw, 'link_endpoints', {}).items():
-        if getattr(src, 'source_id', None) == source_id:
-            return src
-    return None
+    """The source object for a mixer id. The mixer's own short ids: 'sdr' is
+    the SDR plugin, 'kv4p' the first KV4P endpoint, 'remote' the remote
+    audio client; anything else is a routing id (audio_registry)."""
+    import audio_registry
+    import kv4p_endpoints
+    aliases = {'sdr': lambda: gw.sdr_plugin, 'kv4p': lambda: kv4p_endpoints.first_endpoint(gw),
+               'remote': lambda: gw.remote_audio_source}
+    if source_id in aliases:
+        return aliases[source_id]()
+    return audio_registry.get_source(gw, source_id)
 
 
 def handle_testloop(handler, parent):
@@ -39,10 +38,7 @@ def handle_testloop(handler, parent):
         action = 'toggle'   # unreadable body behaves like the old endpoint
     if parent.gateway and parent.gateway.playback_source:
         result = parent.gateway.playback_source.toggle_test_loop(action)
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
+    send_json(handler, result)
     return
 
 def handle_bgm(handler, parent):
@@ -85,13 +81,7 @@ def handle_bgm(handler, parent):
 
 
 def _json_reply(handler, result, code=200):
-    handler.send_response(code)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    try:
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result, code=code)
 
 
 def handle_netplayer(handler, parent):
@@ -106,7 +96,7 @@ def handle_netplayer(handler, parent):
                                           slot (persisted); empty value clears
     Every reply carries the full state plus the files available to assign.
     """
-    src = getattr(parent.gateway, 'netplayer_source', None) if parent.gateway else None
+    src = parent.gateway.netplayer_source if parent.gateway else None
     if src is None:
         _json_reply(handler, {'ok': False, 'error': 'net player not available'})
         return
@@ -150,7 +140,7 @@ def handle_netplayer_upload(handler, parent):
     """
     from urllib.parse import urlparse, parse_qs
     from sources.netplayer import safe_filename, MAX_UPLOAD_BYTES
-    src = getattr(parent.gateway, 'netplayer_source', None) if parent.gateway else None
+    src = parent.gateway.netplayer_source if parent.gateway else None
     if src is None:
         _json_reply(handler, {'ok': False, 'error': 'net player not available'})
         return
@@ -236,8 +226,8 @@ def handle_announcer(handler, parent):
                 result = dict(st, ok=ok, error=err)
             else:
                 result = dict(st, ok=True, error='')
-            src = getattr(gw, 'announcer_source', None)
-            bgm = getattr(gw, 'bgm_source', None)
+            src = gw.announcer_source
+            bgm = gw.bgm_source
             result['live'] = bool(src and src._enabled and src._pcm)
             result['playing_slot'] = getattr(bgm, 'playing_slot', None) if bgm else None
             result['beds'] = (bgm.bgm_state() if bgm else [])
@@ -247,7 +237,7 @@ def handle_announcer(handler, parent):
                 result['voices_available'] = gw._get_tts_voices()
             except Exception:
                 result['voices_available'] = []
-            result['tts_backend'] = getattr(gw, '_tts_backend', '')
+            result['tts_backend'] = gw._tts_backend
         except Exception as e:
             result = {'ok': False, 'error': str(e)}
     handler.send_response(200)
@@ -260,282 +250,269 @@ def handle_announcer(handler, parent):
     return
 
 
+# ── POST /mixer: one function per action ───────────────────────────────────
+
+def _wanted(action, current):
+    """The new mute state for mute / unmute / toggle."""
+    return (not current) if action == 'toggle' else (action == 'mute')
+
+
+def _endpoint_by_source_id(gw, source_id):
+    """(name, source) of the link endpoint with this routing source id,
+    or (None, None)."""
+    for name, src in list(gw.link_endpoints.items()):
+        if getattr(src, 'source_id', None) == source_id:
+            return name, src
+    return None, None
+
+
+def _mixer_status(gw, data):
+    """The whole mixer state for the Mixer page."""
+    s = gw.get_status_dict()
+
+    def src_attr(sid, attr, default):
+        return getattr(_resolve_source(gw, sid), attr, default)
+
+    return {'ok': True, 'mutes': {
+        'tx': s.get('tx_muted', False),
+        'rx': s.get('rx_muted', False),
+        'sdr1': s.get('sdr1_muted', False),
+        'sdr2': s.get('sdr2_muted', False),
+        'd75': s.get('d75_muted', False),
+        'kv4p': s.get('kv4p_muted', False),
+        'remote': s.get('remote_muted', False),
+        'announce': s.get('announce_muted', False),
+        'speaker': s.get('speaker_muted', False),
+    }, 'levels': {
+        'radio_rx': s.get('radio_rx', 0),
+        'radio_tx': s.get('radio_tx', 0),
+        'sdr1': s.get('sdr1_level', 0),
+        'sdr2': s.get('sdr2_level', 0),
+        'd75': s.get('d75_level', 0),
+        'kv4p': s.get('kv4p_level', 0),
+        'remote': s.get('remote_level', 0),
+        'announce': s.get('an_level', 0),
+        'speaker': s.get('speaker_level', 0),
+    }, 'volume': s.get('volume', 1.0),
+        'duck': {
+        'sdr1': s.get('sdr1_duck', False),
+        'sdr2': src_attr('sdr', 'duck', False),
+        'd75': src_attr('d75', 'duck', False),
+        'kv4p': src_attr('kv4p', 'duck', False),
+        'remote': src_attr('remote', 'duck', False),
+    }, 'ducked': {
+        'sdr1': s.get('sdr1_ducked', False),
+        'sdr2': s.get('sdr2_ducked', False),
+        'remote': s.get('cl_ducked', False),
+    }, 'flags': {
+        'vad': s.get('vad_enabled', False),
+        'agc': gw.config.ENABLE_AGC,
+        'echo_cancel': gw.config.ENABLE_ECHO_CANCELLATION,
+        'talkback': gw.tx_talkback,
+        'manual_ptt': s.get('manual_ptt', False),
+    }, 'boost': {
+        sid: int(src_attr(sid, 'audio_boost', 1.0) * 100) for sid in ('d75', 'kv4p', 'remote')
+    }, 'processing': {
+        'radio': gw.radio_processor.get_active_list(),
+        'sdr': gw.sdr_processor.get_active_list(),
+        'd75': gw.d75_processor.get_active_list(),
+        'kv4p': [],    # the KV4P endpoints filter their own audio
+    }}
+
+
+# Mixer id -> (gateway mute flag, source to mirror .muted to). KV4P has no
+# gateway flag: its endpoint's own .muted is the state.
+_MUTE_MAP = {
+    'tx':       ('tx_muted', None),
+    'rx':       ('rx_muted', None),
+    'sdr1':     ('sdr_muted', 'sdr_plugin'),
+    'sdr2':     ('sdr2_muted', 'sdr_plugin'),
+    'kv4p':     (None, 'kv4p'),
+    'remote':   ('remote_audio_muted', 'remote_audio_source'),
+    'announce': ('announce_input_muted', 'announce_input_source'),
+    'speaker':  ('speaker_muted', None),
+}
+
+
+def _mixer_mute(gw, data):
+    """mute / unmute / toggle: 'global' (TX and RX), a mixer id, a link
+    endpoint direction ('link_rx:<name>' / 'link_tx:<name>') or a link
+    endpoint's source id."""
+    action, source = data.get('action', ''), data.get('source', '')
+    if source == 'global':
+        want = _wanted(action, gw.tx_muted and gw.rx_muted)
+        gw.tx_muted = gw.rx_muted = want
+        return {'ok': True, 'muted': want}
+
+    if source in _MUTE_MAP:
+        attr, src_attr = _MUTE_MAP[source]
+        src_obj = None
+        if src_attr == 'kv4p':
+            import kv4p_endpoints
+            src_obj = kv4p_endpoints.first_endpoint(gw)
+        elif src_attr:
+            src_obj = getattr(gw, src_attr)
+        current = getattr(gw, attr) if attr else bool(getattr(src_obj, 'muted', False))
+        want = _wanted(action, current)
+        if attr:
+            setattr(gw, attr, want)
+        if src_obj:
+            src_obj.muted = want
+        return {'ok': True, 'source': source, 'muted': want}
+
+    if source.startswith(('link_rx:', 'link_tx:')):
+        direction, _, ep_name = source.partition(':')
+        if not ep_name:
+            return {'ok': False, 'error': 'missing endpoint name'}
+        settings = gw.link_endpoint_settings.setdefault(ep_name, {})
+        mute_key = 'rx_muted' if direction == 'link_rx' else 'tx_muted'
+        want = _wanted(action, settings.get(mute_key, False))
+        settings[mute_key] = want
+        if direction == 'link_rx':
+            src = gw.link_endpoints.get(ep_name)
+            if src:
+                src.muted = want
+        gw._save_link_settings()
+        return {'ok': True, 'muted': want}
+
+    # A link endpoint by its routing source id
+    ep_name, ep_src = _endpoint_by_source_id(gw, source)
+    if not ep_src:
+        return {'ok': False, 'error': f'unknown source: {source}'}
+    want = _wanted(action, getattr(ep_src, 'muted', False))
+    ep_src.muted = want
+    gw.link_endpoint_settings.setdefault(ep_name, {})['rx_muted'] = want
+    gw._save_link_settings()
+    return {'ok': True, 'source': source, 'muted': want}
+
+
+def _mixer_jitter_prefill(gw, data):
+    """Per-endpoint jitter cushion, in 50 ms chunks: read, or set and save.
+    Lower = less latency, more exposure to network jitter. Watch
+    rg_link_audio_underruns_total after lowering it: a rising count is the
+    audible cost showing up before you hear it."""
+    ep = data.get('endpoint', '')
+    src = gw.link_endpoints.get(ep)
+    if src is None:
+        name, src = _endpoint_by_source_id(gw, ep)
+        ep = name or ep
+    val = data.get('chunks')
+    if src is None or not hasattr(src, 'set_jitter_prefill'):
+        return {'ok': False, 'error': f'unknown link endpoint: {ep}'}
+    if val is None:
+        return {'ok': True, 'endpoint': ep, 'chunks': src._jitter_prefill,
+                'ms': src._jitter_prefill * 50}
+    applied = src.set_jitter_prefill(val)
+    gw.link_endpoint_settings.setdefault(ep, {})['jitter_prefill'] = applied
+    gw._save_link_settings()
+    return {'ok': True, 'endpoint': ep, 'chunks': applied, 'ms': applied * 50}
+
+
+def _mixer_volume(gw, data):
+    """Read, or set INPUT_VOLUME (0.1-3.0)."""
+    val = data.get('value')
+    if val is not None:
+        gw.config.INPUT_VOLUME = max(0.1, min(3.0, float(val)))
+    return {'ok': True, 'volume': round(gw.config.INPUT_VOLUME, 2)}
+
+
+def _mixer_duck(gw, data):
+    """Turn ducking on a source on or off (no 'state': toggle)."""
+    source, state = data.get('source', ''), data.get('state')
+    src_obj = _resolve_source(gw, source)
+    if not (src_obj and hasattr(src_obj, 'duck')):
+        return {'ok': False, 'error': f'duck not supported for: {source}'}
+    src_obj.duck = (not src_obj.duck) if state is None else bool(state)
+    return {'ok': True, 'source': source, 'duck': src_obj.duck}
+
+
+def _mixer_boost(gw, data):
+    """Per-source audio boost, in percent (0-500)."""
+    source = data.get('source', '')
+    src_obj = _resolve_source(gw, source)
+    if not (src_obj and hasattr(src_obj, 'audio_boost')):
+        return {'ok': False, 'error': f'boost not supported for: {source}'}
+    src_obj.audio_boost = max(0, min(5.0, float(data.get('value', 100)) / 100.0))
+    return {'ok': True, 'source': source, 'boost_pct': int(src_obj.audio_boost * 100)}
+
+
+# Mixer flag -> config key it switches.
+_CONFIG_FLAGS = {'vad': 'ENABLE_VAD', 'agc': 'ENABLE_AGC',
+                 'echo_cancel': 'ENABLE_ECHO_CANCELLATION'}
+
+
+def _mixer_flag(gw, data):
+    """Turn a mixer flag on or off (no 'state': toggle)."""
+    flag, state = data.get('flag', ''), data.get('state')
+
+    def flipped(current):
+        return (not current) if state is None else bool(state)
+
+    if flag in _CONFIG_FLAGS:
+        key = _CONFIG_FLAGS[flag]
+        setattr(gw.config, key, flipped(getattr(gw.config, key)))
+        return {'ok': True, 'flag': flag, 'enabled': getattr(gw.config, key)}
+    if flag == 'talkback':
+        gw.tx_talkback = flipped(gw.tx_talkback)
+        return {'ok': True, 'flag': 'talkback', 'enabled': gw.tx_talkback}
+    if flag == 'rebroadcast':
+        # Retired 2026-07-27 — the legacy SDR->radio rebroadcast path
+        # transmitted a dead carrier (its audio sink had been None
+        # since 2026-03-30). Use routing instead: wire the SDR source
+        # to a solo bus carrying the radio's *_tx sink.
+        return {'ok': False, 'flag': 'rebroadcast',
+                'error': 'retired — route SDR to a solo bus with the '
+                         'radio TX sink on the /routing page instead'}
+    return {'ok': False, 'error': f'unknown flag: {flag}'}
+
+
+_PROC_SOURCES = ('radio', 'sdr', 'd75', 'kv4p')
+_PROC_FILTERS = ('gate', 'hpf', 'lpf')
+
+
+def _mixer_processing(gw, data):
+    """Turn a gate / HPF / LPF on a source on or off, and read it back."""
+    source, filt = data.get('source', ''), data.get('filter', '')
+    if source not in _PROC_SOURCES:
+        return {'ok': False, 'error': f'source must be one of: {", ".join(_PROC_SOURCES)}'}
+    if filt not in _PROC_FILTERS:
+        return {'ok': False, 'error': f'filter must be one of: {", ".join(_PROC_FILTERS)}'}
+    gw.handle_proc_toggle(source, filt, state=data.get('state'))
+    # KV4P has no processor here: the endpoints filter their own audio.
+    proc_obj = {'radio': gw.radio_processor, 'sdr': gw.sdr_processor,
+                'd75': gw.d75_processor}.get(source)
+    return {'ok': True, 'source': source,
+            'active': proc_obj.get_active_list() if proc_obj else []}
+
+
+_MIXER_ACTIONS = {
+    'status': _mixer_status,
+    'mute': _mixer_mute, 'unmute': _mixer_mute, 'toggle': _mixer_mute,
+    'jitter_prefill': _mixer_jitter_prefill,
+    'volume': _mixer_volume,
+    'duck': _mixer_duck,
+    'boost': _mixer_boost,
+    'flag': _mixer_flag,
+    'processing': _mixer_processing,
+}
+
+
 def handle_mixer(handler, parent):
-    """POST /mixer"""
+    """POST /mixer  {"action": ..., ...}: see _MIXER_ACTIONS."""
     length = int(handler.headers.get('Content-Length', 0))
     body = handler.rfile.read(length).decode('utf-8')
     result = {'ok': False, 'error': 'no gateway'}
     try:
         data = json_mod.loads(body)
-        action = data.get('action', '')
-        source = data.get('source', '')
         gw = parent.gateway
-        if not gw:
-            pass
-        elif action == 'status':
-            # Return full mixer state
-            s = gw.get_status_dict()
-            result = {'ok': True, 'mutes': {
-                'tx': s.get('tx_muted', False),
-                'rx': s.get('rx_muted', False),
-                'sdr1': s.get('sdr1_muted', False),
-                'sdr2': s.get('sdr2_muted', False),
-                'd75': s.get('d75_muted', False),
-                'kv4p': s.get('kv4p_muted', False),
-                'remote': s.get('remote_muted', False),
-                'announce': s.get('announce_muted', False),
-                'speaker': s.get('speaker_muted', False),
-            }, 'levels': {
-                'radio_rx': s.get('radio_rx', 0),
-                'radio_tx': s.get('radio_tx', 0),
-                'sdr1': s.get('sdr1_level', 0),
-                'sdr2': s.get('sdr2_level', 0),
-                'd75': s.get('d75_level', 0),
-                'kv4p': s.get('kv4p_level', 0),
-                'remote': s.get('remote_level', 0),
-                'announce': s.get('an_level', 0),
-                'speaker': s.get('speaker_level', 0),
-            }, 'volume': s.get('volume', 1.0),
-            'duck': {
-                'sdr1': s.get('sdr1_duck', False),
-                'sdr2': getattr(_resolve_source(gw, 'sdr'), 'duck', False),
-                'd75': getattr(_resolve_source(gw, 'd75'), 'duck', False),
-                'kv4p': getattr(_resolve_source(gw, 'kv4p'), 'duck', False),
-                'remote': getattr(_resolve_source(gw, 'remote'), 'duck', False),
-            }, 'ducked': {
-                'sdr1': s.get('sdr1_ducked', False),
-                'sdr2': s.get('sdr2_ducked', False),
-                'remote': s.get('cl_ducked', False),
-            }, 'flags': {
-                'vad': s.get('vad_enabled', False),
-                'agc': getattr(gw.config, 'ENABLE_AGC', False),
-                'echo_cancel': getattr(gw.config, 'ENABLE_ECHO_CANCELLATION', False),
-                'talkback': getattr(gw, 'tx_talkback', False),
-                'manual_ptt': s.get('manual_ptt', False),
-            }, 'boost': {
-                'd75': int(getattr(_resolve_source(gw, 'd75'), 'audio_boost', 1.0) * 100),
-                'kv4p': int(getattr(_resolve_source(gw, 'kv4p'), 'audio_boost', 1.0) * 100),
-                'remote': int(getattr(_resolve_source(gw, 'remote'), 'audio_boost', 1.0) * 100),
-            }, 'processing': {
-                'radio': gw.radio_processor.get_active_list() if hasattr(gw, 'radio_processor') else [],
-                'sdr': gw.sdr_processor.get_active_list() if hasattr(gw, 'sdr_processor') else [],
-                'd75': gw.d75_processor.get_active_list() if hasattr(gw, 'd75_processor') else [],
-                'kv4p': gw.kv4p_processor.get_active_list() if hasattr(gw, 'kv4p_processor') else [],
-            }}
-
-        elif action in ('mute', 'unmute', 'toggle'):
-            # Mute control for a specific source
-            _mute_map = {
-                'tx':       ('tx_muted', None),
-                'rx':       ('rx_muted', None),
-                'sdr1':     ('sdr_muted', 'sdr_plugin'),
-                'sdr2':     ('sdr2_muted', 'sdr_plugin'),
-                'kv4p':     ('kv4p_muted', 'kv4p_plugin'),
-                'remote':   ('remote_audio_muted', 'remote_audio_source'),
-                'announce': ('announce_input_muted', 'announce_input_source'),
-                'speaker':  ('speaker_muted', None),
-            }
-            if source == 'global':
-                current = gw.tx_muted and gw.rx_muted
-                if action == 'toggle':
-                    want = not current
-                elif action == 'mute':
-                    want = True
-                else:
-                    want = False
-                gw.tx_muted = want
-                gw.rx_muted = want
-                result = {'ok': True, 'muted': want}
-            elif source in _mute_map:
-                attr, src_attr = _mute_map[source]
-                current = getattr(gw, attr, False)
-                if action == 'toggle':
-                    want = not current
-                elif action == 'mute':
-                    want = True
-                else:
-                    want = False
-                setattr(gw, attr, want)
-                # Sync to source object if it has .muted
-                if src_attr:
-                    src_obj = getattr(gw, src_attr, None)
-                    if src_obj:
-                        src_obj.muted = want
-                result = {'ok': True, 'source': source, 'muted': want}
-            elif source.startswith('link_rx:') or source.startswith('link_tx:'):
-                parts = source.split(':', 1)
-                direction = parts[0]  # 'link_rx' or 'link_tx'
-                ep_name = parts[1] if len(parts) > 1 else ''
-                if not ep_name:
-                    result = {'ok': False, 'error': 'missing endpoint name'}
-                else:
-                    settings = gw.link_endpoint_settings.setdefault(ep_name, {})
-                    mute_key = 'rx_muted' if direction == 'link_rx' else 'tx_muted'
-                    current = settings.get(mute_key, False)
-                    want = not current if action == 'toggle' else (action == 'mute')
-                    settings[mute_key] = want
-                    if direction == 'link_rx':
-                        src = gw.link_endpoints.get(ep_name)
-                        if src:
-                            src.muted = want
-                    gw._save_link_settings()
-                    result = {'ok': True, 'muted': want}
-            else:
-                # Try generic link endpoint by sanitised name
-                _ep_src = None
-                _ep_name = None
-                for _n, _s in gw.link_endpoints.items():
-                    if getattr(_s, 'source_id', None) == source:
-                        _ep_src = _s
-                        _ep_name = _n
-                        break
-                if _ep_src:
-                    current = getattr(_ep_src, 'muted', False)
-                    want = not current if action == 'toggle' else (action == 'mute')
-                    _ep_src.muted = want
-                    settings = gw.link_endpoint_settings.setdefault(_ep_name, {})
-                    settings['rx_muted'] = want
-                    gw._save_link_settings()
-                    result = {'ok': True, 'source': source, 'muted': want}
-                else:
-                    result = {'ok': False, 'error': f'unknown source: {source}'}
-
-        elif action == 'jitter_prefill':
-            # Per-endpoint jitter cushion, in 50 ms chunks. Lower = less
-            # latency, more exposure to network jitter. Watch
-            # rg_link_audio_underruns_total after lowering it: a rising
-            # count is the audible cost showing up before you hear it.
-            ep = data.get('endpoint', '')
-            val = data.get('chunks')
-            _src = gw.link_endpoints.get(ep)
-            if _src is None:
-                for _n, _s in gw.link_endpoints.items():
-                    if getattr(_s, 'source_id', None) == ep:
-                        _src, ep = _s, _n
-                        break
-            if _src is None or not hasattr(_src, 'set_jitter_prefill'):
-                result = {'ok': False, 'error': f'unknown link endpoint: {ep}'}
-            elif val is None:
-                result = {'ok': True, 'endpoint': ep,
-                          'chunks': _src._jitter_prefill,
-                          'ms': _src._jitter_prefill * 50}
-            else:
-                applied = _src.set_jitter_prefill(val)
-                settings = gw.link_endpoint_settings.setdefault(ep, {})
-                settings['jitter_prefill'] = applied
-                gw._save_link_settings()
-                result = {'ok': True, 'endpoint': ep, 'chunks': applied,
-                          'ms': applied * 50}
-
-        elif action == 'volume':
-            # Set absolute INPUT_VOLUME
-            val = data.get('value')
-            if val is not None:
-                gw.config.INPUT_VOLUME = max(0.1, min(3.0, float(val)))
-                result = {'ok': True, 'volume': round(gw.config.INPUT_VOLUME, 2)}
-            else:
-                result = {'ok': True, 'volume': round(gw.config.INPUT_VOLUME, 2)}
-
-        elif action == 'duck':
-            # Enable/disable duck on a source
-            state = data.get('state')  # true/false or omit for toggle
-            src_obj = _resolve_source(gw, source)
-            if src_obj and hasattr(src_obj, 'duck'):
-                if state is None:
-                    src_obj.duck = not src_obj.duck
-                else:
-                    src_obj.duck = bool(state)
-                result = {'ok': True, 'source': source, 'duck': src_obj.duck}
-            else:
-                result = {'ok': False, 'error': f'duck not supported for: {source}'}
-
-        elif action == 'boost':
-            # Set per-source audio boost (percentage 0-500)
-            pct = data.get('value', 100)
-            src_obj = _resolve_source(gw, source)
-            if src_obj and hasattr(src_obj, 'audio_boost'):
-                src_obj.audio_boost = max(0, min(5.0, float(pct) / 100.0))
-                result = {'ok': True, 'source': source, 'boost_pct': int(src_obj.audio_boost * 100)}
-            else:
-                result = {'ok': False, 'error': f'boost not supported for: {source}'}
-
-        elif action == 'flag':
-            # Toggle or set a mixer flag (vad, agc, echo_cancel, talkback)
-            flag = data.get('flag', '')
-            state = data.get('state')  # true/false or omit for toggle
-            if flag == 'vad':
-                if state is None:
-                    gw.config.ENABLE_VAD = not gw.config.ENABLE_VAD
-                else:
-                    gw.config.ENABLE_VAD = bool(state)
-                result = {'ok': True, 'flag': 'vad', 'enabled': gw.config.ENABLE_VAD}
-            elif flag == 'agc':
-                if state is None:
-                    gw.config.ENABLE_AGC = not gw.config.ENABLE_AGC
-                else:
-                    gw.config.ENABLE_AGC = bool(state)
-                result = {'ok': True, 'flag': 'agc', 'enabled': gw.config.ENABLE_AGC}
-            elif flag == 'echo_cancel':
-                if state is None:
-                    gw.config.ENABLE_ECHO_CANCELLATION = not gw.config.ENABLE_ECHO_CANCELLATION
-                else:
-                    gw.config.ENABLE_ECHO_CANCELLATION = bool(state)
-                result = {'ok': True, 'flag': 'echo_cancel', 'enabled': gw.config.ENABLE_ECHO_CANCELLATION}
-            elif flag == 'rebroadcast':
-                # Retired 2026-07-27 — the legacy SDR->radio rebroadcast path
-                # transmitted a dead carrier (its audio sink had been None
-                # since 2026-03-30). Use routing instead: wire the SDR source
-                # to a solo bus carrying the radio's *_tx sink.
-                result = {'ok': False, 'flag': 'rebroadcast',
-                          'error': 'retired — route SDR to a solo bus with the '
-                                   'radio TX sink on the /routing page instead'}
-            elif flag == 'talkback':
-                if state is None:
-                    gw.tx_talkback = not gw.tx_talkback
-                else:
-                    gw.tx_talkback = bool(state)
-                result = {'ok': True, 'flag': 'talkback', 'enabled': gw.tx_talkback}
-            else:
-                result = {'ok': False, 'error': f'unknown flag: {flag}'}
-
-        elif action == 'processing':
-            # Toggle or set audio processing filter
-            # source: radio, sdr, d75, kv4p
-            # filter: gate, hpf, lpf
-            filt = data.get('filter', '')
-            proc_state = data.get('state')  # true/false or omit for toggle
-            valid_sources = ('radio', 'sdr', 'd75', 'kv4p')
-            valid_filters = ('gate', 'hpf', 'lpf')
-            if source not in valid_sources:
-                result = {'ok': False, 'error': f'source must be one of: {", ".join(valid_sources)}'}
-            elif filt not in valid_filters:
-                result = {'ok': False, 'error': f'filter must be one of: {", ".join(valid_filters)}'}
-            else:
-                gw.handle_proc_toggle(source, filt, state=proc_state)
-                # Read back the current state
-                _proc_map = {
-                    'radio': gw.radio_processor,
-                    'sdr': gw.sdr_processor,
-                    'd75': gw.d75_processor,
-                    'kv4p': gw.kv4p_processor,
-                }
-                proc_obj = _proc_map.get(source)
-                active = proc_obj.get_active_list() if proc_obj else []
-                result = {'ok': True, 'source': source, 'active': active}
-
-        else:
-            result = {'ok': False, 'error': f'unknown action: {action}'}
-
+        if gw:
+            action = data.get('action', '')
+            fn = _MIXER_ACTIONS.get(action)
+            result = fn(gw, data) if fn else {'ok': False, 'error': f'unknown action: {action}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
-    return
+    send_json(handler, result)
+
 
 def handle_proc_toggle(handler, parent):
     """POST /proc_toggle"""
@@ -573,17 +550,17 @@ def handle_tracecmd(handler, parent):
             import time as _trace_time
             _gw._audio_trace_t0 = _trace_time.monotonic()
             # Start stream-level trace
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 _gw._stream_trace.start()
             print(f"\n[Trace] Recording STARTED (via web UI)")
         else:
             # Stop stream-level trace and dump
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 _gw._stream_trace.stop()
             print(f"\n[Trace] Recording STOPPED ({len(_gw._audio_trace)} ticks captured)")
             _gw._dump_audio_trace()
             # Dump stream trace alongside, with matching timestamp so the pair is easy to find.
-            if hasattr(_gw, '_stream_trace'):
+            if _gw._stream_trace:
                 import os as _os, datetime as _dt
                 _ts = _dt.datetime.now().strftime('%Y%m%d_%H%M%S')
                 _st_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
@@ -603,13 +580,7 @@ def handle_tracecmd(handler, parent):
         else:
             print(f"\n[Watchdog] Trace STOPPED (via web UI)")
         result = {'ok': True, 'active': _gw._watchdog_active}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_routing_cmd(handler, parent):
@@ -631,10 +602,7 @@ def _json_command(handler, run):
     except Exception as e:
         log_exc()
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode())
+    send_json(handler, result)
 
 
 def handle_loop_export(handler, parent):
@@ -651,7 +619,7 @@ def handle_loop_export(handler, parent):
         return
 
     gw = parent.gateway if parent else None
-    lr = getattr(gw, 'loop_recorder', None) if gw else None
+    lr = gw.loop_recorder if gw else None
     if not lr:
         handler.send_response(503)
         handler.send_header('Content-Type', 'application/json')
@@ -704,10 +672,7 @@ def handle_loop_export(handler, parent):
         pass
     except Exception as e:
         try:
-            handler.send_response(500)
-            handler.send_header('Content-Type', 'application/json')
-            handler.end_headers()
-            handler.wfile.write(json_mod.dumps({"ok": False, "error": str(e)}).encode('utf-8'))
+            send_json(handler, {'ok': False, 'error': str(e)}, code=500)
         except Exception:
             log_exc()
     finally:
@@ -748,8 +713,5 @@ def handle_recordingsdelete(handler, parent):
                         deleted += 1
                     except OSError:
                         pass
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps({'deleted': deleted}).encode('utf-8'))
+    send_json(handler, {'deleted': deleted})
     return

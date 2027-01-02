@@ -8,6 +8,7 @@ import numpy as np
 
 # Shared level-metering and gain helpers
 from audio_util import (
+    decay_level,
     pcm_level, pcm_db, apply_gain,
 )
 
@@ -44,7 +45,7 @@ class WebMicSource(AudioSource):
         self.gateway = gateway
         self.priority = 0
         self.ptt_control = True
-        self.volume = float(getattr(config, 'WEB_MIC_VOLUME', 4.0))
+        self.volume = float(config.WEB_MIC_VOLUME)
         self.enabled = True
         self.muted = False
 
@@ -52,8 +53,8 @@ class WebMicSource(AudioSource):
         self.client_connected = False
 
         # ── PTT hold state (see class docstring) ──
-        self.key_timeout = float(getattr(config, 'WEB_MIC_KEY_TIMEOUT', 2.0))
-        self.max_tx = float(getattr(config, 'WEB_MIC_MAX_TX', 120.0))
+        self.key_timeout = float(config.WEB_MIC_KEY_TIMEOUT)
+        self.max_tx = float(config.WEB_MIC_MAX_TX)
         self._key_lock = _thr.Lock()
         self.tx_keyed = False
         self._key_deadline = 0.0
@@ -168,7 +169,7 @@ class WebMicSource(AudioSource):
         # watchdog having just dropped the key. Contribute nothing and ask
         # for no PTT; the bus unkeys after its own release delay.
         if not self._key_active():
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         cb = self._chunk_bytes
@@ -229,10 +230,10 @@ class WebMonitorSource(AudioSource):
         self.gateway = gateway
         self.priority = 5
         self.ptt_control = True  # PTT capable, but gated by VAD in get_audio
-        self.volume = float(getattr(config, 'WEB_MONITOR_VOLUME', 1.0))
+        self.volume = float(config.WEB_MONITOR_VOLUME)
         self.enabled = True
         self.muted = False
-        self.vad_threshold_db = float(getattr(config, 'MONITOR_VAD_THRESHOLD', -40.0))
+        self.vad_threshold_db = float(config.MONITOR_VAD_THRESHOLD)
 
         self.audio_level = 0
         self.client_connected = False
@@ -264,7 +265,7 @@ class WebMonitorSource(AudioSource):
 
     def get_audio(self, chunk_size):
         if not self.enabled or self.muted or not self.client_connected:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             return None, False
 
         cb = self._chunk_bytes

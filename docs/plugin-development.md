@@ -208,10 +208,10 @@ mode — see [audio-routing.md](audio-routing.md#one-bus-per-sink).
 
 **If your plugin can transmit, give it the transmit time-out.** Every built-in
 PTT path honours `PTT_TIMEOUT_SECONDS` (default 180 s, `0` = off) through
-`PttTimeOutTimer` from `gateway_link.py`. The TH-9800 plugin is the pattern:
+`PttTimeOutTimer` from `link_server.py`. The TH-9800 plugin is the pattern:
 
 ```python
-from gateway_link import PttTimeOutTimer
+from link_server import PttTimeOutTimer
 
 def setup(self, config, gateway=None):
     self._tot = PttTimeOutTimer(config.PTT_TIMEOUT_SECONDS, self._tot_expired)
@@ -275,9 +275,9 @@ If you need more than a generic sound card (PTT control, frequency tuning, etc.)
 
 ```python
 # my_endpoint_plugin.py
-from gateway_link import RadioPlugin
+from gateway_link import EndpointPlugin
 
-class MyEndpointPlugin(RadioPlugin):
+class MyEndpointPlugin(EndpointPlugin):
     name = "myradio"
     capabilities = {
         "audio_rx": True,   "audio_tx": True,

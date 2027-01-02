@@ -238,9 +238,13 @@ def radio_tts(
     """
     if not text.strip():
         return 'Error: text cannot be empty'
-    result = _post('/tts', {'text': text, 'voice': voice})
+    # /tts answers once the speech is made (Edge may fall back to Kokoro).
+    result = _post('/tts', {'text': text, 'voice': voice}, timeout=60)
     if result.get('ok'):
-        return f'TTS queued: "{text[:60]}{"..." if len(text) > 60 else ""}"'
+        how = f" with {result.get('engine', '?')} in {result.get('seconds', 0):.1f}s"
+        if result.get('fallback'):
+            how += f" (Edge {result['fallback']})"
+        return f'TTS queued{how}: "{text[:60]}{"..." if len(text) > 60 else ""}"'
     return f"TTS failed: {result.get('error', 'unknown error')}"
 
 

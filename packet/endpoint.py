@@ -73,7 +73,7 @@ class _EndpointMixin:
         if not self._gateway:
             return []
         names = []
-        for name, src in self._gateway.link_endpoints.items():
+        for name, src in list(self._gateway.link_endpoints.items()):
             caps = getattr(src, '_endpoint_caps', {}) or {}
             if caps.get('packet') or getattr(src, 'plugin_type', None) == 'aioc':
                 names.append(name)
@@ -89,7 +89,7 @@ class _EndpointMixin:
         self._cached_endpoint = None
         if self._config is not None:
             try:
-                setattr(self._config, 'PACKET_RADIO_ENDPOINT', self._endpoint_pref)
+                self._config.PACKET_RADIO_ENDPOINT = self._endpoint_pref
             except Exception:
                 log_exc()
         return self._find_endpoint(force=True)
@@ -143,12 +143,12 @@ class _EndpointMixin:
             'modem': self._modem_rate, 'kiss_port': self._kiss_port,
         }
         if mode == 'data':
-            cmd['txdelay'] = int(getattr(self._config, 'PACKET_TXDELAY', 120))
+            cmd['txdelay'] = int(self._config.PACKET_TXDELAY)
             # PTT-up settle delay: holds back the rigctld response so
             # Direwolf doesn't start sending audio until the radio's TX
             # stage is fully up. Defaults to 200 ms; tune via
             # PACKET_PTT_SETTLE_MS in gateway_config.txt.
-            cmd['ptt_settle_ms'] = int(getattr(self._config, 'PACKET_PTT_SETTLE_MS', 200))
+            cmd['ptt_settle_ms'] = int(self._config.PACKET_PTT_SETTLE_MS)
         try:
             self._gateway.link_server.send_command_to(target, cmd)
             print(f"  [Packet] Sent mode={mode} to endpoint '{target}'")

@@ -11,6 +11,7 @@ Behind the same auth as every page. Embeddings never leave the box: no
 response carries one.
 """
 import json as json_mod
+from web.reply import send_json
 import os
 import urllib.parse as _up
 
@@ -22,21 +23,12 @@ except Exception:  # pragma: no cover
 
 
 def _send(handler, code, obj):
-    body = json_mod.dumps(obj).encode('utf-8')
-    try:
-        handler.send_response(code)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Cache-Control', 'no-cache')
-        handler.send_header('Content-Length', str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-    except BrokenPipeError:
-        pass
+    send_json(handler, obj, code=code, cache='no-cache')
 
 
 def _sid(parent):
     gw = parent.gateway if parent else None
-    return getattr(gw, 'speaker_id', None) if gw else None
+    return gw.speaker_id if gw else None
 
 
 def _qs(handler):
@@ -167,7 +159,7 @@ def annotate_tx_rows(gateway, rows):
     for those the transcript is read for a self-identified callsign against
     the FCC table, so the whole history gets a callsign where one was said.
     """
-    sid = getattr(gateway, 'speaker_id', None) if gateway else None
+    sid = gateway.speaker_id if gateway else None
     if sid is None or sid.store is None or not rows:
         return rows
     try:

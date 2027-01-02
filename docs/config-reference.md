@@ -213,7 +213,7 @@ default, a default that is neither on the form nor in `NOT_IN_FORM`).
    type is the key's type, so write `180`, not `'180'`, for a number.
 2. Put it on the form by adding it to the right `LAYOUT` section, **or** add it
    to `NOT_IN_FORM` with the reason it is file-only. Optionally give it a hint
-   (units, range) in `_FIELD_HINTS` in `web_server.py`.
+   (units, range) in `_FIELD_HINTS` in `web/config_form.py`.
 3. Add it to `examples/gateway_config.txt` in the matching section, with a
    comment saying what it does and what `0`/blank means.
 4. Read it in code as `self.config.MY_KEY`. `Config` sets every default as an
@@ -228,7 +228,7 @@ them to the schema only if they also go in the example file or on the form.
 ## Soundboard categories
 
 Playback keys 1–9 that have no local file are auto-filled with random
-royalty-free sound effects, re-rolled by the **Refresh** button on `/controls`
+royalty-free sound effects, re-rolled by the **Refresh** button on `/dashboard/operate`
 and `/dashboard/operate`.
 
 `SOUNDBOARD_CATEGORIES` restricts which categories the draw comes from.
@@ -243,7 +243,7 @@ SOUNDBOARD_CATEGORIES = boing, fart, scream, squeak, wrong
 SOUNDBOARD_CATEGORIES = -animals, -applause, -arcade
 ```
 
-The same setting can be changed without editing the file via the `/controls`
+The same setting can be changed without editing the file via the `/dashboard/operate`
 Cats picker or the `soundboard_set_categories` MCP tool.
 
 Behaviour:
@@ -260,7 +260,7 @@ Behaviour:
 
 ### Picking categories in the GUI
 
-`/controls` and `/dashboard/operate` have a **Cats** button next to Refresh. It
+`/dashboard/operate` has a **Cats** button next to Refresh. It
 opens a tick-list of every category with its sound count, a running tally of how
 many sounds the selection covers, and All / None shortcuts. Saving writes
 `SOUNDBOARD_CATEGORIES` and applies on the next Refresh.

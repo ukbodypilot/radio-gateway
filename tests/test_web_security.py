@@ -35,9 +35,8 @@ sys.path.insert(0, REPO)
 import _hwstubs  # noqa: E402,F401
 import _tmpdirs  # noqa: E402
 import config_schema  # noqa: E402
-from gateway_link import (  # noqa: E402
-    GatewayLinkClient, GatewayLinkServer, bundle_signature, verify_bundle,
-)
+from gateway_link import GatewayLinkClient, bundle_signature, verify_bundle  # noqa: E402
+from link_server import GatewayLinkServer  # noqa: E402
 from web.handler import GatewayRequestHandler, ThreadedServer  # noqa: E402
 
 failed = 0
@@ -356,7 +355,7 @@ def link_auth():
     srv.stop()
 
     print("\n6b. the master secret file")
-    from gateway_link import load_or_create_master_secret
+    from link_server import load_or_create_master_secret
     path = os.path.join(tmp, 'cfg', 'link_secret')
     a = load_or_create_master_secret(path)
     check("generated on first use", len(a) == 64)
@@ -481,8 +480,8 @@ def signed_updates():
 
 def family_user_pages():
     print("\n10. Family Locator user pages skip the gateway login, nothing else does")
-    import web_routes_get
-    web_routes_get.FAMILY_LOCATOR_PORT = free_port()   # never reach the real app on :8790
+    import web_routes_proxy
+    web_routes_proxy.FAMILY_LOCATOR_PORT = free_port()   # never reach the real app on :8790
     srv = start_web(password='pw')
     tun = {'Cf-Connecting-Ip': '203.0.113.9', 'Cf-Ray': 'abc'}
     # Past access control the proxy answers 502/504 (no app on the port in this test); 401 = login asked.
@@ -508,7 +507,7 @@ def family_user_pages():
 
 def tesla_proxy():
     print("\n11. /tesla/ proxy: gateway login first, then the real visitor address for the Tesla app")
-    import web_routes_get
+    import web_routes_proxy
     seen = {}
 
     class Echo(BaseHTTPRequestHandler):
@@ -527,7 +526,7 @@ def tesla_proxy():
 
     app = ThreadingHTTPServer(('127.0.0.1', free_port()), Echo)
     threading.Thread(target=app.serve_forever, daemon=True).start()
-    web_routes_get.TESLA_PORT = app.server_address[1]
+    web_routes_proxy.TESLA_PORT = app.server_address[1]
     srv = start_web(password='pw')
     tun = {'Cf-Connecting-Ip': '8.8.8.8', 'Cf-Ray': 'abc'}
     st, _, _ = req(srv, 'GET', '/tesla/api/status', tun)

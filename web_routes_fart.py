@@ -7,7 +7,7 @@ Each call picks a fresh random fart (mash the button for variety). Plays through
 the same priority-0, PTT-keying playback path as the soundboard.
 """
 
-import json as _json
+from web.reply import send_json
 
 import fart_player
 
@@ -24,12 +24,7 @@ def _drain(handler):
 
 
 def _send_json(handler, obj, code=200):
-    body = _json.dumps(obj).encode()
-    handler.send_response(code)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, obj, code=code)
 
 
 def handle_fart_preview(handler, parent):
@@ -60,10 +55,10 @@ def handle_fart_send(handler, parent):
     try:
         pcm, name = fart_player.random_fart()
         import text_commands
-        vol = getattr(gw.config, 'PLAYBACK_VOLUME', 4.0)
+        vol = gw.config.PLAYBACK_VOLUME
         text_commands.trigger_playback(
             gw,
-            lambda pb, _b=pcm: pb.queue_pcm(_b, name="fart:" + name),
+            lambda pb, gen, _b=pcm: pb.queue_pcm(_b, name="fart:" + name, gen=gen),
             label="fart:" + name,
             volume=vol,
         )

@@ -16,6 +16,8 @@ import types
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _cfg import stub_config  # noqa: E402
+from _gw import stub_gateway  # noqa: E402
 
 from speaker_id.service import SpeakerID   # noqa: E402
 from speaker_id.store import SpeakerStore  # noqa: E402
@@ -62,7 +64,7 @@ def cfg(**kw):
              SPEAKER_ID_BUSES='', SPEAKER_ID_DB_PATH='', SPEAKER_ID_CALLSIGNS=False,
              SPEAKER_ID_NIGHTLY_TIME='', SPEAKER_ID_CLIP_DAYS=30, SPEAKER_ID_MERGE_AT=0.80, SPEAKER_ID_OFFLOAD='local', SPEAKER_ID_ALERT='', SPEAKER_ID_SPLIT=False, SPEAKER_ID_SPLIT_AT=0.30)
     c.update(kw)
-    return types.SimpleNamespace(**c)
+    return stub_config(**c)
 
 
 _uid = iter(range(1, 10_000))
@@ -188,7 +190,7 @@ print("\n7. the transcriber hook")
 import transcriber   # noqa: E402
 src = open(transcriber.__file__).read()
 check("the transcriber attaches gateway.speaker_id in its constructor (survives a model-switch rebuild)",
-      "getattr(gateway, 'speaker_id', None)" in src and 'self.add_listener(_sid)' in src)
+      'gateway.speaker_id if gateway' in src and 'self.add_listener(_sid)' in src)
 T = transcriber.RadioTranscriber
 t = object.__new__(T)
 t._listeners = []
@@ -235,7 +237,7 @@ class Notifier:
 
 
 s, st = make(SPEAKER_ID_ALERT='kx7qza, Gus')
-s._gateway = types.SimpleNamespace(email_notifier=Notifier())
+s._gateway = stub_gateway(email_notifier=Notifier())
 s.on_utterance(utt(1.0)); drain(s)
 pid = s._profiles[0][0]
 st.set_profile_identity(pid, st.new_identity('KX7QZA', 'Quentin'), 'human')

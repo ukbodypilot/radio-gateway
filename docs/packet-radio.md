@@ -65,12 +65,12 @@ PACKET_MODEM = 1200
 PACKET_REMOTE_TNC = 192.168.2.134      # The FTM-150 endpoint host
 PACKET_DIREWOLF_PATH = /usr/bin/direwolf
 PACKET_KISS_PORT = 8001
-PACKET_AGW_PORT = 8000
-PACKET_APRS_COMMENT = Radio Gateway
-PACKET_APRS_SYMBOL = /
-PACKET_APRS_BEACON_INTERVAL = 600
-PACKET_DIGIPEAT = true
 ```
+
+The gateway receives and decodes APRS; it sends no position beacon and does
+not digipeat. (`PACKET_APRS_COMMENT`, `PACKET_APRS_SYMBOL`,
+`PACKET_APRS_BEACON_INTERVAL` and `PACKET_DIGIPEAT` were never used and were
+retired in December 2026; a config that still has them loads fine.)
 
 See [config-reference.md](config-reference.md) for the full `[packet]` section.
 

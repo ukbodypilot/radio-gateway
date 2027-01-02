@@ -229,7 +229,7 @@ instead.
 
 Whatever keys a radio (a bus, the web UI, the keyboard, an MCP tool), the
 TH-9800 plugin and every link endpoint's `ptt` command pass through a
-`PttTimeOutTimer` (`gateway_link.py`). After `PTT_TIMEOUT_SECONDS` keyed
+`PttTimeOutTimer` (`link_server.py`). After `PTT_TIMEOUT_SECONDS` keyed
 (default 180, `0` = off) the radio is forced unkeyed and the log shows
 `PTT time-out (180s) -- forcing unkey`. Because a bus that is still pushing
 audio re-requests the key every tick, re-keying is then refused until the

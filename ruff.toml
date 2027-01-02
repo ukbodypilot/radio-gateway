@@ -1,9 +1,23 @@
 # Lint config for CI (see .github/workflows/ci.yml). Kept to checks that
-# catch real bugs: syntax errors, undefined names, unused imports.
+# catch real bugs: syntax errors, undefined names, unused imports and
+# variables, late-bound loop variables in closures, and the bugbear set.
 extend-exclude = ["ftm150-re", "tools/room-monitor-app"]
+# The endpoint bundle (gateway_link.py, tools/*_link_plugin.py, audio_util.py)
+# runs on the Pis and the MX, which are on Debian 12 = Python 3.11. Holding
+# the whole repo to 3.11 syntax catches 3.12-only f-strings before they ship.
+target-version = "py311"
 
 [lint]
-select = ["E9", "F63", "F7", "F82", "F401", "F811"]
+select = ["E9", "F63", "F7", "F82", "F401", "F811", "F841", "B"]
+# Style only, not bugs: zip() without strict=, unused loop variables,
+# raise without "from" inside except.
+ignore = ["B905", "B007", "B904"]
+
+# Not enforced here but held at today's count by tests/test_lint_ratchet.py:
+# S110 (except/pass; CLAUDE.md wants log_exc) and PLR0915 (functions longer
+# than this many statements).
+[lint.pylint]
+max-statements = 150
 
 [lint.per-file-ignores]
 # Route hubs: web_server.py dispatches 'g:handle_x' / 'p:handle_x' by name,

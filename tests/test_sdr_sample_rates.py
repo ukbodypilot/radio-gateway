@@ -22,6 +22,8 @@ sys.path.insert(0, ROOT)
 import _hwstubs  # noqa: E402,F401
 import plugins.sdr as sdr  # noqa: E402
 from plugins.sdr import SDRPlugin, sample_rate_problem  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pages import page_text  # noqa: E402
 
 _fails = 0
 
@@ -54,7 +56,7 @@ check("every SINGLE_SAMPLE_RATES entry is clean",
 check("every dual SAMPLE_RATES entry is clean",
       all(sample_rate_problem(r, single=False) is None for r in SDRPlugin.SAMPLE_RATES))
 
-html = open(os.path.join(ROOT, 'web_pages', 'sdr.html')).read()
+html = page_text('sdr.html')
 
 
 def options(sel_id):

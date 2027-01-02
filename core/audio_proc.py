@@ -6,10 +6,10 @@ back via inheritance keeps the runtime semantics identical without
 threading attribute references through arguments.
 """
 
+from log_util import log_exc
 import os
-import time
 
-from audio_util import pcm_rms, rms_to_level, pcm_db
+from audio_util import pcm_rms, rms_to_level
 
 
 class _AudioProcMixin:
@@ -20,6 +20,7 @@ class _AudioProcMixin:
                 return 0
             return rms_to_level(pcm_rms(pcm_data))
         except Exception:
+            log_exc()
             return 0
 
     def _sync_radio_processor(self):
@@ -48,21 +49,11 @@ class _AudioProcMixin:
 
     def _load_link_settings(self):
         """Load saved per-endpoint settings (rx_muted, tx_muted) from JSON."""
-        try:
-            with open(self._link_settings_path) as f:
-                import json as _json
-                self.link_endpoint_settings = _json.load(f)
-        except (FileNotFoundError, ValueError):
-            self.link_endpoint_settings = {}
+        self.link.load_settings()
 
     def _save_link_settings(self):
         """Persist per-endpoint settings to JSON."""
-        try:
-            os.makedirs(os.path.dirname(self._link_settings_path), exist_ok=True)
-            from atomic_json import save_json
-            save_json(self._link_settings_path, self.link_endpoint_settings)
-        except Exception as e:
-            print(f"  [Link] Failed to save settings: {e}")
+        self.link.save_settings()
 
     def _load_source_gains(self):
         """Load saved source/sink gain overrides from JSON."""
@@ -79,19 +70,20 @@ class _AudioProcMixin:
 
     def _save_source_gains(self):
         """Persist source/sink gain overrides to JSON."""
-        import json as _json
+        # Atomic: a crash mid-write used to truncate the file and every gain
+        # went back to 100% on the next boot.
+        from atomic_json import save_json
         try:
             os.makedirs(os.path.dirname(self._source_gains_path), exist_ok=True)
             data = {'sources': self._source_gains,
                     'sinks': {k: int(v * 100) for k, v in self._sink_gains.items()}}
-            with open(self._source_gains_path, 'w') as f:
-                _json.dump(data, f, indent=2)
+            save_json(self._source_gains_path, data)
         except Exception as e:
             print(f"  [Gains] Failed to save: {e}")
 
     def _apply_source_gains(self):
         """Apply saved gain overrides to source objects. Called after all sources init."""
-        _bm = getattr(self, 'bus_manager', None)
+        _bm = self.bus_manager
         for source_id, gain_pct in self._source_gains.items():
             plugin = _bm._get_source(source_id) if _bm else None
             if plugin:
@@ -100,74 +92,24 @@ class _AudioProcMixin:
                     plugin.tx_audio_boost = gain_pct / 100.0
                 else:
                     plugin.audio_boost = gain_pct / 100.0
-                if getattr(self.config, 'VERBOSE_LOGGING', False):
+                if self.config.VERBOSE_LOGGING:
                     print(f"  [Gains] Restored {source_id} = {gain_pct}%")
 
     # process_audio_for_sdr removed — SDRPlugin handles processing internally
 
     def check_vad(self, pcm_data):
-        """Voice Activity Detection - determines if audio should be sent to Mumble"""
-        if not self.config.ENABLE_VAD:
-            return True  # VAD disabled, always send
+        """Voice Activity Detection for the listen bus's Mumble feed.
 
+        Also publishes vad_active / vad_envelope: automation, smart announce
+        and playback read vad_active as "the listen bus is busy"."""
+        gate = self._listen_vad_gate
         try:
-            if not pcm_data:
-                return False
-
-            db_level = pcm_db(pcm_data)
-
-            # Attack and release coefficients (samples per second)
-            chunks_per_second = self.config.AUDIO_RATE / self.config.AUDIO_CHUNK_SIZE
-            attack_coef = 1.0 / (self.config.VAD_ATTACK * chunks_per_second)
-            release_coef = 1.0 / (self.config.VAD_RELEASE * chunks_per_second)
-            
-            # Update envelope follower
-            if db_level > self.vad_envelope:
-                # Attack: fast rise
-                self.vad_envelope += (db_level - self.vad_envelope) * min(1.0, attack_coef)
-            else:
-                # Release: slow decay
-                self.vad_envelope += (db_level - self.vad_envelope) * min(1.0, release_coef)
-            
-            current_time = time.time()
-            
-            # Check if signal exceeds threshold
-            if self.vad_envelope > self.config.VAD_THRESHOLD:
-                if not self.vad_active:
-                    # VAD opening
-                    self.vad_active = True
-                    self.vad_open_time = current_time
-                    self.vad_transmissions += 1
-                return True
-            else:
-                # Below threshold
-                if self.vad_active:
-                    # Check minimum duration
-                    open_duration = current_time - self.vad_open_time  # seconds
-                    if open_duration < self.config.VAD_MIN_DURATION:
-                        # Haven't met minimum duration yet, stay open
-                        return True
-                    
-                    # Check release time
-                    if self.vad_close_time == 0:
-                        self.vad_close_time = current_time
-                    
-                    release_duration = current_time - self.vad_close_time  # seconds
-                    if release_duration < self.config.VAD_RELEASE:
-                        # Still in release tail
-                        return True
-                    else:
-                        # Release complete, close VAD
-                        self.vad_active = False
-                        self.vad_close_time = 0
-                        return False
-                else:
-                    # VAD is closed and staying closed
-                    self.vad_close_time = 0
-                    return False
-                    
+            ok = gate.update(pcm_data, self.config)
         except Exception as e:
             if self.config.VERBOSE_LOGGING:
                 print(f"\n[VAD] Error: {e}")
             return True  # On error, allow transmission
+        self.vad_active = gate.active
+        self.vad_envelope = gate.envelope
+        return ok
     

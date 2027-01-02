@@ -99,7 +99,6 @@ def loop_recorder_summary(bus_id: str, hours: float = 2.0) -> str:
     max_idx = peaks.index(max_peak) if max_peak > 0 else 0
     peak_epoch = wfm['start'] + max_idx
     peak_time = datetime.fromtimestamp(peak_epoch).strftime('%H:%M:%S')
-    peak_db = round(20 * (2.718281828 ** 0) * ((max_peak / 255) or 0.001), 1)  # rough
 
     # Average RMS of active periods
     active_rms = [r for r in rms if r > 3]
@@ -183,7 +182,6 @@ def loop_recorder_activity(bus_id: str, hours: float = 2.0) -> str:
 
     lines = [f"Activity Timeline: {bus_id} (last {hours}h)", ""]
     for s, e in periods:
-        dur = e - s
         peak = max(rms[s:e+1]) if e > s else 0
         lines.append(f"  {_t(s)} — {_t(e)}  ({_dur(s, e)})  peak {peak}/255")
 

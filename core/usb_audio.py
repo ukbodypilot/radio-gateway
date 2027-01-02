@@ -14,7 +14,7 @@ try:
     import pyaudio
 except ImportError:   # off the box; hw_deps.require() stops the service
     pyaudio = None
-from audio_util import pcm_level
+from audio_util import apply_gain, pcm_level
 
 
 class _USBAudioMixin:
@@ -58,7 +58,7 @@ class _USBAudioMixin:
             spk = data
             if self.config.SPEAKER_VOLUME != 1.0:
                 arr = np.frombuffer(spk, dtype=np.int16).astype(np.float32)
-                spk = np.clip(arr * self.config.SPEAKER_VOLUME, -32768, 32767).astype(np.int16).tobytes()
+                spk = apply_gain(arr, self.config.SPEAKER_VOLUME).tobytes()
             self.speaker_audio_level = pcm_level(spk, self.speaker_audio_level)
         except Exception:
             return
@@ -79,11 +79,7 @@ class _USBAudioMixin:
                     except Exception:
                         break
                 # Track drops for audio quality trace
-                if not hasattr(self, '_spk_drop_count'):
-                    self._spk_drop_count = 0
-                    self._spk_drop_total = 0
                 self._spk_drop_count += _dropped
-                self._spk_drop_total += _dropped
             self.speaker_queue.put_nowait(spk)
         except Exception:
             log_exc()
@@ -128,7 +124,7 @@ class _USBAudioMixin:
         if not self.config.ENABLE_SPEAKER_OUTPUT:
             return
 
-        speaker_mode = str(getattr(self.config, 'SPEAKER_MODE', 'auto')).lower()
+        speaker_mode = str(self.config.SPEAKER_MODE).lower()
 
         if speaker_mode == 'virtual':
             # Virtual speaker — metering only, no real audio

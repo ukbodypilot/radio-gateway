@@ -5,6 +5,7 @@
 from log_util import log_exc
 import json as json_mod
 import os
+from web.reply import send_json
 
 
 
@@ -35,10 +36,7 @@ def handle_automationcmd(handler, parent):
             result = {'ok': False, 'error': f'Unknown command: {cmd}'}
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(json_mod.dumps(result).encode())
+    send_json(handler, result)
     return
 
 def handle_tts_engine(handler, parent):
@@ -55,7 +53,7 @@ def handle_tts_engine(handler, parent):
     gw = parent.gateway
 
     def state(extra=None):
-        active = getattr(gw, '_tts_backend', '') if gw else ''
+        active = gw._tts_backend if gw else ''
         engines = []
         for name in gateway_setup.TTS_ENGINES:
             # Report importability so the UI can grey out an engine whose
@@ -75,7 +73,7 @@ def handle_tts_engine(handler, parent):
                             'available': ok,
                             'active': name == active})
         d = {'ok': True, 'engines': engines, 'active': active,
-             'enabled': bool(getattr(gw.config, 'ENABLE_TTS', False)) if gw else False}
+             'enabled': bool(gw.config.ENABLE_TTS) if gw else False}
         if extra:
             d.update(extra)
         return d
@@ -122,7 +120,7 @@ def _soundboard_state(parent):
     counts = ps.soundboard_categories()
     pool, note = ps._select_soundboard_pool()
     selected = sorted({c for c, _ in pool})
-    raw = str(getattr(gw.config, 'SOUNDBOARD_CATEGORIES', '') or '').strip()
+    raw = str(gw.config.SOUNDBOARD_CATEGORIES or '').strip()
     return {
         'ok': True,
         # Ordered biggest-first so the picker reads consistently.
@@ -131,7 +129,7 @@ def _soundboard_state(parent):
         'selected': selected,
         'filter': raw,
         'pool_size': len(pool),
-        'max_seconds': float(getattr(gw.config, 'SOUNDBOARD_MAX_SECONDS', 15) or 0),
+        'max_seconds': float(gw.config.SOUNDBOARD_MAX_SECONDS or 0),
         # True when no filter is set, so the UI can show "all ticked" without
         # having to persist a filter naming all 31 categories.
         'all': not raw,
@@ -214,7 +212,7 @@ def handle_refreshsounds(handler, parent):
                 _pool, _note = _ps._select_soundboard_pool()
                 result['categories'] = sorted(_ps.soundboard_categories())
                 result['selected'] = sorted({c for c, _ in _pool})
-                result['filter'] = str(getattr(gw.config, 'SOUNDBOARD_CATEGORIES', '') or '')
+                result['filter'] = str(gw.config.SOUNDBOARD_CATEGORIES or '')
                 result['pool_size'] = len(_pool)
                 if _note:
                     result['note'] = _note

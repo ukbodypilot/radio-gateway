@@ -7,6 +7,7 @@ gateway_core drains the PCM/MP3 queues for WebSocket and stream push.
 
 from log_util import log_exc
 import collections
+import copy
 import dataclasses
 import gc
 import json
@@ -16,10 +17,11 @@ import time
 
 import numpy as np
 
+import audio_registry
 from routing_rules import find_sink_conflicts, strip_retired_sinks, RETIRED_SINKS
 from pcm_taps import tap_sources, take_chunk as take_tap_chunk
 from audio_bus import SoloBus, DuplexRepeaterBus, SimplexRepeaterBus, ListenBus, additive_mix
-from audio_util import AudioProcessor, pcm_level, update_level, apply_gain
+from audio_util import AudioProcessor, pcm_level, update_level, apply_gain, decay_level
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -46,19 +48,12 @@ class TickContext:
     automation_engine: object
     echolink_source: object
     link_server: object
-    web_config_server: object
-    th9800_plugin: object
-    # kv4p_plugin retained as a proxy field for any in-tick code still
-    # calling .audio_level / .execute(). Real per-endpoint TX/RX access
-    # goes through link_endpoints below.
-    kv4p_plugin: object
     # Routing snapshot (frozenset / dict copy — caller mustn't mutate)
     muted_sinks: frozenset
     sink_gains: dict
     link_endpoints: dict
     link_endpoint_settings: dict
     # Config snapshot (only the fields actually read per tick)
-    audio_rate: int
     enable_vad: bool
     radio_to_echolink: bool
     # Diagnostics
@@ -68,6 +63,9 @@ class TickContext:
 class BusManager:
     """Manages additional audio busses from routing_config.json."""
 
+    _routing_cache = None     # ((mtime_ns, size), parsed routing config); see _routing()
+    _mumble_drain_buf = b''   # partial Mumble frame; the mumble drain thread only
+
     def __init__(self, gateway):
         self.gateway = gateway
         self.config = gateway.config
@@ -75,6 +73,15 @@ class BusManager:
         self._bus_processors = {}  # id → AudioProcessor instance
         self._bus_sigs = {}        # id → _bus_signature() it was built from
         self._bus_config = {}      # id → bus config dict (processing, pcm, mp3, loop)
+        # Link auto-PTT bookkeeping (endpoint name -> ...). Created here rather
+        # than on first use in the tick, so nothing needs a hasattr guard.
+        self._sink_ptt_hold = {}       # release time (monotonic), 0 = idle
+        self._sink_ptt_start = {}      # key-up time, for the time-out
+        self._sink_ptt_pending = {}    # key-up wanted, sent from the tick loop
+        self._tick_err_state = {}
+        self._pcm_drain_count = 0
+        self._pcm_drain_multi = 0
+        self._pcm_drain_diag = time.time()
         self._running = False
         self._thread = None
         # Serialises reload(). Link endpoints register on their own threads
@@ -84,7 +91,6 @@ class BusManager:
         # tick threads mixing at once.
         self._reload_lock = threading.RLock()
         self.reloads = 0            # instrumentation: completed reloads
-        self.stale_tick_exits = 0   # tick threads that found themselves superseded
         self._config_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), 'routing_config.json')
         self._tick_interval = 0.05  # 50ms = 20 ticks/sec (matches main loop)
@@ -161,19 +167,31 @@ class BusManager:
         # here, mirrored to gw post-tick.
         self._link_tx_meters = {}
 
-        # ── Mumble sink VAD ────────────────────────────────────────────────
-        # The listen bus VAD (self._listen_vad_pass, computed in
-        # _handle_listen_tick) only applies to listen-bus mumble. When mumble
-        # is wired off a solo / repeater bus, the source feed (e.g. AIOC mic
-        # capturing radio audio) is continuous even when the radio is
-        # squelched, and pre-v3.5-A had no gate either — fixed here by giving
-        # the mumble sink its own envelope-follower with the same VAD config
-        # thresholds as the listen-bus path. Independent state so different
-        # buses sharing this gate don't fight the listen-bus envelope.
-        self._mumble_vad_envelope = -90.0
-        self._mumble_vad_active = False
-        self._mumble_vad_open_time = 0.0
-        self._mumble_vad_close_time = 0.0
+        # ── Mumble VAD ─────────────────────────────────────────────────────
+        # Every bus that feeds Mumble is gated by its own VadGate: the
+        # primary listen bus by the gateway's (gw.check_vad, which also
+        # publishes gw.vad_active), any other bus by one of these, created
+        # on first use. They used to share one envelope between them.
+        self._mumble_vad_gates = {}
+
+    def _routing(self, strict=False):
+        """routing_config.json, parsed once per change of the file.
+
+        Returns a fresh copy each call (callers edit it), or None when the
+        file is missing or not valid JSON (a save in progress): each caller
+        keeps what it had. strict=True raises instead, for apply_changes(),
+        where reading nothing would tear down every bus."""
+        try:
+            st = os.stat(self._config_path)
+            key = (st.st_mtime_ns, st.st_size)
+            if self._routing_cache is None or self._routing_cache[0] != key:
+                with open(self._config_path) as f:
+                    self._routing_cache = (key, json.load(f))
+        except (FileNotFoundError, json.JSONDecodeError):
+            if strict:
+                raise
+            return None
+        return copy.deepcopy(self._routing_cache[1])
 
     def get_bus_sinks(self):
         """Return per-bus connected sink IDs from routing config.
@@ -181,10 +199,8 @@ class BusManager:
         Returns dict: {bus_id: set of sink_ids}
         """
         sinks = {}
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return sinks
         for bus_cfg in data.get('busses', []):
             sinks[bus_cfg['id']] = set()
@@ -215,17 +231,12 @@ class BusManager:
         if not chunks:
             return None
         # DIAG: log when we drain multiple chunks (indicates clock drift)
-        if not hasattr(self, '_pcm_drain_count'):
-            self._pcm_drain_count = 0
-            self._pcm_drain_multi = 0
-            self._pcm_drain_zero = 0
-            self._pcm_drain_diag = time.time()
         self._pcm_drain_count += 1
         if len(chunks) > 1:
             self._pcm_drain_multi += 1
         self._last_pcm_drain_n = len(chunks)  # exposed for trace
         if time.time() - self._pcm_drain_diag > 10.0:
-            if getattr(self.config, 'VERBOSE_LOGGING', False):
+            if self.config.VERBOSE_LOGGING:
                 print(f"  [PCM-DIAG] drains={self._pcm_drain_count} multi={self._pcm_drain_multi} ({self._pcm_drain_multi*100//max(1,self._pcm_drain_count)}% double)")
             self._pcm_drain_count = 0
             self._pcm_drain_multi = 0
@@ -417,46 +428,51 @@ class BusManager:
         return out
 
     def _do_sink_send(self, sink_id, payload):
-        """Dispatch a queued sink payload to the actual sink call.
+        """Send a queued payload to its sink. Runs on the sink's drain thread,
+        not the bus tick (see _enqueue_sink)."""
+        send = self._SINK_SENDERS.get(sink_id)
+        if send is not None:
+            send(self, *payload)
 
-        Runs on the per-sink drain thread, NOT the bus tick. Add a branch
-        per sink as we convert each one off-tick (v3.5-A).
-        """
-        gw = self.gateway
-        if sink_id == 'broadcastify':
-            (audio,) = payload
-            so = getattr(gw, 'stream_output', None)
-            if so is not None:
-                so.send_audio(audio)
-        elif sink_id == 'automation_recorder':
-            (audio,) = payload
-            ae = getattr(gw, 'automation_engine', None)
-            if ae is not None and getattr(ae, 'recorder', None) is not None:
-                ae.recorder.feed(audio)
-        elif sink_id == 'echolink_legacy':
-            (audio,) = payload
-            _el = getattr(gw, 'echolink_source', None)
-            if _el is not None:
-                _el.send_audio(audio)
-        elif sink_id == 'mumble':
-            (audio,) = payload
-            mumble = getattr(gw, 'mumble', None)
-            if mumble is None:
-                return
-            so = getattr(mumble, 'sound_output', None)
-            ef = getattr(so, 'encoder_framesize', None) if so else None
-            if so is None or ef is None:
-                return
-            # 20 ms frames = 960 samples = 1920 bytes at 48 kHz mono.
-            # pymumble requires whole-frame writes; partials get appended
-            # to the in-flight last frame and confuse downstream encoding.
-            frame_bytes = int(ef * getattr(gw.config, 'AUDIO_RATE', 48000) * 2)
-            buf = getattr(self, '_mumble_drain_buf', b'') + audio
-            while len(buf) >= frame_bytes:
-                so.add_sound(buf[:frame_bytes])
-                buf = buf[frame_bytes:]
-            self._mumble_drain_buf = buf
-        # Additional sinks added incrementally as v3.5-A progresses.
+    def _send_broadcastify(self, audio):
+        so = self.gateway.stream_output
+        if so is not None:
+            so.send_audio(audio)
+
+    def _send_automation_recorder(self, audio):
+        ae = self.gateway.automation_engine
+        if ae is not None and getattr(ae, 'recorder', None) is not None:
+            ae.recorder.feed(audio)
+
+    def _send_echolink(self, audio):
+        el = self.gateway.echolink_source
+        if el is not None:
+            el.send_audio(audio)
+
+    def _send_mumble(self, audio):
+        mumble = self.gateway.mumble
+        if mumble is None:
+            return
+        so = getattr(mumble, 'sound_output', None)
+        ef = getattr(so, 'encoder_framesize', None) if so else None
+        if so is None or ef is None:
+            return
+        # pymumble wants whole 20 ms frames (960 samples = 1920 bytes at
+        # 48 kHz mono); a partial one is appended to the frame in flight and
+        # confuses the encoder.
+        frame_bytes = int(ef * self.gateway.config.AUDIO_RATE * 2)
+        buf = self._mumble_drain_buf + audio
+        while len(buf) >= frame_bytes:
+            so.add_sound(buf[:frame_bytes])
+            buf = buf[frame_bytes:]
+        self._mumble_drain_buf = buf
+
+    _SINK_SENDERS = {
+        'broadcastify': _send_broadcastify,
+        'automation_recorder': _send_automation_recorder,
+        'echolink_legacy': _send_echolink,
+        'mumble': _send_mumble,
+    }
 
     def _build_tick_context(self):
         """Snapshot the read-side gateway state at the start of a tick.
@@ -470,90 +486,44 @@ class BusManager:
         # frozenset/dict copies so the tick can't observe mid-iteration
         # mutation if the web UI / MCP toggles a sink mute or gain.
         return TickContext(
-            mumble=getattr(gw, 'mumble', None),
-            stream_output=getattr(gw, 'stream_output', None),
-            transcriber=getattr(gw, 'transcriber', None),
-            remote_audio_server=getattr(gw, 'remote_audio_server', None),
-            loop_recorder=getattr(gw, 'loop_recorder', None),
-            automation_engine=getattr(gw, 'automation_engine', None),
-            echolink_source=getattr(gw, 'echolink_source', None),
-            link_server=getattr(gw, 'link_server', None),
-            web_config_server=getattr(gw, 'web_config_server', None),
-            th9800_plugin=getattr(gw, 'th9800_plugin', None),
-            kv4p_plugin=getattr(gw, 'kv4p_plugin', None),
-            muted_sinks=frozenset(getattr(gw, '_muted_sinks', ()) or ()),
-            sink_gains=dict(getattr(gw, '_sink_gains', {}) or {}),
-            link_endpoints=dict(getattr(gw, 'link_endpoints', {}) or {}),
-            link_endpoint_settings=dict(getattr(gw, 'link_endpoint_settings', {}) or {}),
-            audio_rate=int(getattr(cfg, 'AUDIO_RATE', 48000)),
-            enable_vad=bool(getattr(cfg, 'ENABLE_VAD', False)),
-            radio_to_echolink=bool(getattr(cfg, 'RADIO_TO_ECHOLINK', False)),
-            stream_trace=getattr(gw, '_stream_trace', None),
+            mumble=gw.mumble,
+            stream_output=gw.stream_output,
+            transcriber=gw.transcriber,
+            remote_audio_server=gw.remote_audio_server,
+            loop_recorder=gw.loop_recorder,
+            automation_engine=gw.automation_engine,
+            echolink_source=gw.echolink_source,
+            link_server=gw.link_server,
+            muted_sinks=frozenset(gw._muted_sinks or ()),
+            sink_gains=dict(gw._sink_gains or {}),
+            link_endpoints=dict(gw.link_endpoints or {}),
+            link_endpoint_settings=dict(gw.link_endpoint_settings or {}),
+            enable_vad=bool(cfg.ENABLE_VAD),
+            radio_to_echolink=bool(cfg.RADIO_TO_ECHOLINK),
+            stream_trace=gw._stream_trace,
         )
 
-    def _mumble_sink_vad(self, audio):
-        """Sink-side VAD gate for mumble TX from non-listen buses.
-
-        Mirrors the envelope-follower in gateway_core.check_vad but holds
-        its own state so it doesn't fight the listen-bus envelope. Used
-        by the mumble branch in _deliver_audio for solo / repeater buses
-        that don't have a bus-wide VAD pass flag.
-
-        Returns True when the gateway should transmit this chunk to
-        mumble, False otherwise. When VAD is disabled, always returns
-        True (matches gw.check_vad behavior).
-        """
-        cfg = self.config
-        if not getattr(cfg, 'ENABLE_VAD', False):
-            return True
-        if not audio:
-            return False
-        from audio_util import pcm_db
-        db_level = pcm_db(audio)
-        chunks_per_second = max(1.0, cfg.AUDIO_RATE / cfg.AUDIO_CHUNK_SIZE)
-        attack_coef = 1.0 / (cfg.VAD_ATTACK * chunks_per_second)
-        release_coef = 1.0 / (cfg.VAD_RELEASE * chunks_per_second)
-        if db_level > self._mumble_vad_envelope:
-            self._mumble_vad_envelope += (db_level - self._mumble_vad_envelope) * min(1.0, attack_coef)
-        else:
-            self._mumble_vad_envelope += (db_level - self._mumble_vad_envelope) * min(1.0, release_coef)
-        now = time.monotonic()
-        if self._mumble_vad_envelope > cfg.VAD_THRESHOLD:
-            if not self._mumble_vad_active:
-                self._mumble_vad_active = True
-                self._mumble_vad_open_time = now
-                self._mumble_vad_close_time = 0.0
-            return True
-        # Below threshold
-        if not self._mumble_vad_active:
-            self._mumble_vad_close_time = 0.0
-            return False
-        # Active — honour minimum-duration and release-tail like check_vad
-        if now - self._mumble_vad_open_time < cfg.VAD_MIN_DURATION:
-            return True
-        if self._mumble_vad_close_time == 0.0:
-            self._mumble_vad_close_time = now
-        if now - self._mumble_vad_close_time < cfg.VAD_RELEASE:
-            return True
-        self._mumble_vad_active = False
-        self._mumble_vad_close_time = 0.0
-        return False
+    def _mumble_sink_vad(self, bus_id, audio):
+        """VAD gate for Mumble TX from a bus other than the primary listen
+        bus (whose gate is gw.check_vad). A solo / repeater bus's feed (e.g.
+        the AIOC mic) is continuous even while the radio is squelched, so
+        without this the hiss shows as constant TX in the Mumble channel.
+        True: send this chunk."""
+        gate = self._mumble_vad_gates.get(bus_id)
+        if gate is None:
+            from audio_util import VadGate
+            gate = self._mumble_vad_gates[bus_id] = VadGate()
+        return gate.update(audio, self.config)
 
     def get_listen_bus_id(self):
         """Return the ID of the first listen-type bus in routing config."""
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return 'listen'
         for bus_cfg in data.get('busses', []):
             if bus_cfg.get('type') == 'listen':
                 return bus_cfg['id']
         return 'listen'
-
-    def is_bus_muted(self, bus_id):
-        """Check if a bus is muted."""
-        return self._bus_config.get(bus_id, {}).get('muted', False)
 
     def sync_listen_bus(self):
         """Reconcile primary listen bus sources with routing config.
@@ -564,78 +534,12 @@ class BusManager:
         if not self.listen_bus:
             return
         gw = self.gateway
-        import re as _re
 
-        # Build source_map: source_id → (plugin, priority, duckable)
-        source_map = {}
-        if gw.sdr_plugin:
-            _sdr = gw.sdr_plugin
-            _has_tuners = False
-            # Register tuner captures as separate source nodes for independent routing.
-            # Each tuner's sdr_priority comes from SDR_PRIORITY_ORDER (1 for the
-            # tuner that wins, 1.5 for the one it ducks, 1 for both on 'equal').
-            if getattr(_sdr, '_tuner1', None):
-                source_map['sdr1'] = (_sdr._tuner1, 10 + getattr(_sdr._tuner1, 'sdr_priority', 1),
-                                      getattr(gw.config, 'SDR_DUCK', True))
-                _has_tuners = True
-            if getattr(_sdr, '_tuner2', None):
-                source_map['sdr2'] = (_sdr._tuner2, 10 + getattr(_sdr._tuner2, 'sdr_priority', 1),
-                                      getattr(gw.config, 'SDR_DUCK', True))
-                _has_tuners = True
-            # Only register combined 'sdr' if no individual tuners (backward compat)
-            if not _has_tuners:
-                source_map['sdr'] = (_sdr, 11, getattr(gw.config, 'SDR_DUCK', True))
-        if getattr(gw, 'th9800_plugin', None):
-            source_map['aioc'] = (gw.th9800_plugin, 1, False)
-        # kv4p has no in-core source any more — each kv4p endpoint registers
-        # itself via gw.link_endpoints below and gets a routing id like
-        # 'kv4p_vhf' / 'kv4p_uhf' from the generic endpoint loop. The legacy
-        # bare 'kv4p' source id is gone.
-        if getattr(gw, 'playback_source', None):
-            source_map['playback'] = (gw.playback_source, 0, False)
-        # BGM is duckable (it is the bed). Announcer is NOT duckable and is
-        # higher priority, which is what makes it the ducker of the pair.
-        if getattr(gw, 'bgm_source', None):
-            source_map['bgm'] = (gw.bgm_source, 12, True)
-        if getattr(gw, 'announcer_source', None):
-            source_map['announcer'] = (gw.announcer_source, 1, False)
-        # Net Player is a ducker (not duckable): while an intro plays, RX and
-        # BGM on the same bus get out of its way, like the announcer.
-        if getattr(gw, 'netplayer_source', None):
-            source_map['netplayer'] = (gw.netplayer_source, 2, False)
-        if getattr(gw, 'loop_playback_source', None):
-            source_map['loop_playback'] = (gw.loop_playback_source, 10, True)
-        if getattr(gw, 'web_mic_source', None):
-            source_map['webmic'] = (gw.web_mic_source, 0, False)
-        if getattr(gw, 'announce_input_source', None):
-            source_map['announce'] = (gw.announce_input_source, 0, False)
-        if getattr(gw, 'web_monitor_source', None):
-            source_map['monitor'] = (gw.web_monitor_source, 5, False)
-        if getattr(gw, 'mumble_source', None):
-            source_map['mumble_rx'] = (gw.mumble_source, 0, False)
-        if getattr(gw, 'remote_audio_source', None):
-            source_map['remote_audio'] = (gw.remote_audio_source,
-                                          int(getattr(gw.config, 'REMOTE_AUDIO_PRIORITY', 2)) + 10,
-                                          getattr(gw.config, 'REMOTE_AUDIO_DUCK', True))
-        if getattr(gw, 'echolink_source', None):
-            source_map['echolink'] = (gw.echolink_source, 2, False)
-        # Link endpoints — use pre-computed source_id from registration
-        for name, src in gw.link_endpoints.items():
-            _sid = getattr(src, 'source_id', None) or _re.sub(r'[^a-z0-9_]', '_', name.lower())
-            source_map[_sid] = (src,
-                                int(getattr(gw.config, 'LINK_AUDIO_PRIORITY', 3)) + 10,
-                                getattr(gw.config, 'LINK_AUDIO_DUCK', False))
-        # External plugins (auto-discovered from plugins/)
-        for pid, plugin in getattr(gw, '_external_plugins', {}).items():
-            _prio = getattr(plugin, 'priority', 5)
-            _duck = getattr(plugin, 'duck', True) if not getattr(plugin, 'ptt_control', False) else False
-            source_map[pid] = (plugin, _prio, _duck)
+        source_map = self.source_registry()
 
         # Read routing config to find which sources connect to listen bus
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return
 
         # Two separate sets:
@@ -667,12 +571,13 @@ class BusManager:
                 _needed = _sid in tuner_needed
                 if _needed and not _tuner.active:
                     if _tuner.setup():
-                        _tuner._stream_trace = getattr(gw, '_stream_trace', None)
+                        _tuner._stream_trace = gw._stream_trace
                         print(f"  [sync] Started SDR tuner capture: {_sid}")
                     else:
                         print(f"  [sync] Failed to start SDR tuner capture: {_sid}")
-                elif not _needed and _tuner.active:
+                elif not _needed and (_tuner.active or getattr(_tuner, 'restart_failed', False)):
                     _tuner.cleanup()
+                    _tuner.restart_failed = False   # the watchdog needn't bring it back
                     print(f"  [sync] Stopped SDR tuner capture: {_sid} (not routed)")
 
         # Current sources on listen bus
@@ -801,8 +706,7 @@ class BusManager:
             t = self._thread
             if not (self._running and t is not None and t.is_alive()):
                 return self.reload()
-            with open(self._config_path) as f:
-                data = json.load(f)
+            data = self._routing(strict=True)
             cfgs = {b['id']: b for b in data.get('busses', [])}
             conns = strip_retired_sinks(data.get('connections', []))
             new = {bid: self._bus_signature(b, conns) for bid, b in cfgs.items()}
@@ -848,8 +752,6 @@ class BusManager:
     def _release_all_ptt(self):
         """Send PTT-off to all endpoints with active auto-PTT."""
         gw = self.gateway
-        if not hasattr(self, '_sink_ptt_hold'):
-            return
         for _ep, _until in list(self._sink_ptt_hold.items()):
             if gw._link_ptt_active.get(_ep, False):
                 try:
@@ -871,70 +773,11 @@ class BusManager:
         srv.send_command_to(ep, cmd)
         self.gateway._link_ptt_active[ep] = bool(srv.ptt_holders(ep))
 
-    def update_radio_reference(self, source_id):
-        """Hot-swap a bus's radio reference when a link endpoint reconnects.
-
-        Finds any bus whose radio matches *source_id* (sanitised) and
-        replaces it with the current object from gw.link_endpoints.
-        Also re-checks the routing config to catch TX-only buses where
-        the old radio object may have been garbage collected on disconnect.
-        No bus teardown — just swaps the pointer.
-        """
-        import json as _json
-        gw = self.gateway
-        new_radio = None
-        ep_name = None
-        for name, src in gw.link_endpoints.items():
-            if getattr(src, 'source_id', None) == source_id:
-                new_radio = src
-                ep_name = name
-                break
-        if not new_radio:
-            return
-
-        # Load routing config to find which buses use this endpoint
-        _tx_sink_id = source_id + '_tx'
-        try:
-            with open(self._config_path) as f:
-                cfg = _json.load(f)
-            connections = cfg.get('connections', [])
-        except Exception:
-            connections = []
-
-        # Find bus IDs that have this endpoint as source or TX sink
-        _bus_ids_for_ep = set()
-        for c in connections:
-            if c['type'] == 'source-bus' and c['from'] == source_id:
-                _bus_ids_for_ep.add(c['to'])
-            if c['type'] == 'bus-sink' and c['to'] == _tx_sink_id:
-                _bus_ids_for_ep.add(c['from'])
-
-        for bus_id, bus in self._busses.items():
-            # Match by endpoint_name on current radio (if it's still alive)
-            if hasattr(bus, '_radio') and bus._radio is not None:
-                old_id = getattr(bus._radio, 'endpoint_name', '')
-                if old_id == ep_name:
-                    bus.set_radio(new_radio)
-                    print(f"  [BusManager] Hot-swapped radio on bus '{bus_id}': {ep_name}")
-                    continue
-            # Match by routing config (catches stale/None radio references)
-            if bus_id in _bus_ids_for_ep and hasattr(bus, '_radio'):
-                bus.set_radio(new_radio)
-                print(f"  [BusManager] Hot-swapped radio on bus '{bus_id}': {ep_name} (from routing)")
-            # Also check TX source slots
-            for slot in getattr(bus, '_tx_sources', []):
-                old_id = getattr(slot.source, 'endpoint_name', '')
-                if old_id == ep_name:
-                    slot.source = new_radio
-                    print(f"  [BusManager] Hot-swapped TX source on bus '{bus_id}': {ep_name}")
-
     def _load_and_create_busses(self, only=None):
         """Read routing_config.json and create bus instances (all, or the ids
         in *only*)."""
-        try:
-            with open(self._config_path) as f:
-                data = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+        data = self._routing()
+        if data is None:
             return
 
         busses = data.get('busses', [])
@@ -1151,71 +994,15 @@ class BusManager:
                 print(f"  [BusManager] {bus_name}: processing [{' '.join(_tags)}]")
 
     def _get_radio_plugin(self, sink_id):
-        """Get a radio plugin by its sink ID (e.g. 'kv4p_vhf_tx' → endpoint)."""
-        gw = self.gateway
-        if sink_id in ('aioc_tx', 'aioc') and getattr(gw, 'th9800_plugin', None):
-            return gw.th9800_plugin
-        # External plugins (auto-discovered): TX sink is '<pid>_tx', RX is '<pid>'.
-        _ext = getattr(gw, '_external_plugins', {})
-        if sink_id.endswith('_tx') and sink_id[:-3] in _ext:
-            return _ext[sink_id[:-3]]
-        if sink_id in _ext:
-            return _ext[sink_id]
-        # Link endpoint lookup by source_id or sink_id (covers all kv4p
-        # endpoints as kv4p_vhf / kv4p_vhf_tx / kv4p_uhf / kv4p_uhf_tx)
-        for name, src in gw.link_endpoints.items():
-            if getattr(src, 'sink_id', None) == sink_id:
-                return src
-            if getattr(src, 'source_id', None) == sink_id:
-                return src
-        return None
+        """The radio behind a source or TX sink id: see audio_registry."""
+        return audio_registry.get_radio(self.gateway, sink_id)
+
+    def source_registry(self):
+        """{routing id: (source, listen_priority, duckable)}: see audio_registry."""
+        return audio_registry.source_registry(self.gateway)
 
     def _get_source(self, source_id):
-        """Get a source object by its ID."""
-        gw = self.gateway
-        if source_id == 'sdr1' and gw.sdr_plugin and getattr(gw.sdr_plugin, '_tuner1', None):
-            return gw.sdr_plugin._tuner1
-        elif source_id == 'sdr2' and gw.sdr_plugin and getattr(gw.sdr_plugin, '_tuner2', None):
-            return gw.sdr_plugin._tuner2
-        elif source_id == 'sdr' and gw.sdr_plugin:
-            # Legacy: return tuner1 if available, else combined plugin
-            if getattr(gw.sdr_plugin, '_tuner1', None):
-                return gw.sdr_plugin._tuner1
-            return gw.sdr_plugin
-        # 'kv4p' as a bare source_id no longer exists — kv4p endpoints
-        # appear as 'kv4p_vhf' / 'kv4p_uhf' and are handled by the link
-        # endpoint loop below.
-        elif source_id == 'aioc' and getattr(gw, 'th9800_plugin', None):
-            return gw.th9800_plugin
-        elif source_id == 'bgm' and getattr(gw, 'bgm_source', None):
-            return gw.bgm_source
-        elif source_id == 'announcer' and getattr(gw, 'announcer_source', None):
-            return gw.announcer_source
-        elif source_id == 'netplayer' and getattr(gw, 'netplayer_source', None):
-            return gw.netplayer_source
-        elif source_id == 'playback' and getattr(gw, 'playback_source', None):
-            return gw.playback_source
-        elif source_id == 'loop_playback' and getattr(gw, 'loop_playback_source', None):
-            return gw.loop_playback_source
-        elif source_id == 'webmic' and getattr(gw, 'web_mic_source', None):
-            return gw.web_mic_source
-        elif source_id == 'announce' and getattr(gw, 'announce_input_source', None):
-            return gw.announce_input_source
-        elif source_id == 'monitor' and getattr(gw, 'web_monitor_source', None):
-            return gw.web_monitor_source
-        elif source_id == 'mumble_rx' and getattr(gw, 'mumble_source', None):
-            return gw.mumble_source
-        elif source_id == 'remote_audio' and getattr(gw, 'remote_audio_source', None):
-            return gw.remote_audio_source
-        # External plugins (auto-discovered from plugins/ directory)
-        _ext = getattr(gw, '_external_plugins', {})
-        if source_id in _ext:
-            return _ext[source_id]
-        # Link endpoint lookup by source_id
-        for name, src in gw.link_endpoints.items():
-            if getattr(src, 'source_id', None) == source_id:
-                return src
-        return None
+        return audio_registry.get_source(self.gateway, source_id)
 
     def _deliver_audio(self, bus_output, bus_id, ctx):
         """Deliver a bus's audio output to connected sinks + PCM/MP3 streams.
@@ -1285,146 +1072,11 @@ class BusManager:
             if _audio_level is None:
                 _audio_level = gw.calculate_audio_level(audio)
 
-            _t_sink = time.monotonic()
-
-            # Passive sinks
-            if sink_id == 'mumble' and ctx.mumble:
-                # Listen-bus mumble: gate via the bus-wide VAD pass flag
-                # computed in _handle_listen_tick. Non-listen-bus mumble
-                # (solo / repeater) has no bus-wide VAD, so we apply a
-                # sink-side envelope-follower so squelch-hiss off the AIOC
-                # mic doesn't show as continuous TX in the Mumble channel.
-                if _is_listen:
-                    _gate_pass = self._listen_vad_pass
-                else:
-                    _gate_pass = self._mumble_sink_vad(audio)
-                if not _gate_pass:
-                    self._meters['mumble_tx'] = max(0, int(self._meters['mumble_tx'] * 0.7))
-                    continue
-                # v3.5-A: pymumble add_sound runs off-tick on
-                # SinkDrain-mumble. Frame buffering moved drain-side
-                # too (only one thread mutates the accumulator).
-                # pymumble.SoundOutput is internally thread-safe.
-                self._enqueue_sink('mumble', (audio,))
-                _prev = self._meters['mumble_tx']
-                self._meters['mumble_tx'] = update_level(_prev, _audio_level)
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', 'mumble', audio, -1, 'enq')
-            elif sink_id == 'speaker':
-                gw._speaker_enqueue(audio)
-                if _st:
-                    _st.record(f'{bus_id}_deliver', 'speaker', audio)
-            elif sink_id in ('broadcastify_l', 'broadcastify_r') and ctx.stream_output is not None:
-                # Dual-channel feed. Park this side in a per-tick slot rather
-                # than enqueueing it — the two channels come from DIFFERENT
-                # buses and must be sample-aligned before interleaving.
-                # _flush_broadcastify_stereo() combines them at the end of the
-                # tick and enqueues ONE payload, so both channels always travel
-                # through a single bounded queue. That is what keeps them in
-                # sync: with a queue each, one side dropping a chunk (maxlen=8)
-                # would offset the channels permanently, and the drift would be
-                # invisible until someone noticed the two receivers had
-                # separated by seconds.
-                _side = 'left' if sink_id.endswith('_l') else 'right'
-                self._bcfy_ch[_side] = audio
-                if ctx.stream_output.connected:
-                    # Per-channel meters: the whole point of a dual feed is that
-                    # the two sides carry different receivers, so a shared meter
-                    # would show the same bar on both nodes and hide exactly the
-                    # asymmetry you want to see. 'stream_audio' stays as the
-                    # aggregate for the dashboard and the Prometheus
-                    # bus_audio_level{bus=stream} series.
-                    _mk = 'stream_audio_l' if _side == 'left' else 'stream_audio_r'
-                    self._meters[_mk] = _audio_level
-                    self._meters['stream_audio'] = max(
-                        self._meters.get('stream_audio_l', 0),
-                        self._meters.get('stream_audio_r', 0))
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', sink_id, audio, -1, 'slot')
-            elif sink_id == 'broadcastify' and ctx.stream_output is not None:
-                # v3.5-A: send_audio runs off-tick on SinkDrain-broadcastify.
-                # Level meter still updates here so the UI tracks tick-aligned.
-                self._enqueue_sink('broadcastify', (audio,))
-                # Update the level meter whenever broadcastify is actually
-                # receiving audio, regardless of which bus delivered it.
-                # The pre-v2.0 `_is_listen` gate here was a holdover from
-                # the era when broadcastify always lived on the listen bus.
-                if ctx.stream_output.connected:
-                    self._meters['stream_audio'] = _audio_level
-                if _st and _st.active:
-                    _st.record(f'{bus_id}_deliver', 'broadcastify', audio, -1, 'enq')
-            elif sink_id == 'transcription' and ctx.transcriber is not None:
-                try:
-                    _bus_obj = self._busses.get(bus_id)
-                    _upstream = getattr(_bus_obj, 'last_dominant_source', None) if _bus_obj else None
-                    ctx.transcriber.feed(audio, source_id=bus_id, upstream_source=_upstream)
-                    _prev = self._meters['transcription']
-                    self._meters['transcription'] = update_level(_prev, _audio_level)
-                except Exception as _te:
-                    # Log once so future regressions are visible instead of silent.
-                    if not hasattr(self, '_trans_err_logged'):
-                        self._trans_err_logged = True
-                        print(f"  [Transcribe] feed error: {_te}")
-            elif sink_id == 'remote_audio_tx' and ctx.remote_audio_server is not None:
-                if ctx.remote_audio_server.connected:
-                    try:
-                        _t_ra = time.monotonic()
-                        ctx.remote_audio_server.send_audio(audio)
-                        _ra_ms = (time.monotonic() - _t_ra) * 1000
-                        if _st:
-                            _extra = f'remote_tx {_ra_ms:.1f}ms' if _ra_ms > 5 else ''
-                            _st.record(f'{bus_id}_deliver', 'remote_audio_tx', audio, -1, _extra)
-                        _prev = self._meters['remote_audio_tx']
-                        self._meters['remote_audio_tx'] = update_level(_prev, _audio_level)
-                    except Exception:
-                        log_exc()
-
-            # Radio TX sinks — SoloBus Phase 3 already calls put_audio(),
-            # so here we only track TX level for the routing page display.
-            # Listen bus: actually send audio to link endpoints via link_server.
+            handler = self._SINK_DELIVERY.get(sink_id)
+            if handler is not None:
+                handler(self, sink_id, audio, _audio_level, bus_id, ctx, _is_listen, _st)
             elif sink_id == 'aioc_tx' or self._get_radio_plugin(sink_id):
-                for _eln, _els in ctx.link_endpoints.items():
-                    if getattr(_els, 'sink_id', None) == sink_id:
-                        # Send audio to link endpoint for TX
-                        # Skip if the bus already sent via put_audio (solo bus Phase 3)
-                        _bus_obj = self._busses.get(bus_id)
-                        _already_sent = (hasattr(_bus_obj, '_tx_only') and _bus_obj._tx_only
-                                         and hasattr(_bus_obj, '_ptt_active') and _bus_obj._ptt_active)
-                        if not _already_sent and ctx.link_server is not None:
-                            _ep_settings = ctx.link_endpoint_settings.get(_eln, {})
-                            if not _ep_settings.get('tx_muted', False):
-                                try:
-                                    ctx.link_server.send_audio_to(_eln, audio)
-                                    if _st and _st.active:
-                                        _st.record(f'{bus_id}_deliver', f'link_tx:{_eln}', audio)
-                                except Exception:
-                                    log_exc()
-                                # Auto-PTT: track hold timer (actual send deferred to tick loop)
-                                if not hasattr(self, '_sink_ptt_hold'):
-                                    self._sink_ptt_hold = {}
-                                # Level (0-100) the bus output must reach to key
-                                # a link endpoint, and how long the key is held
-                                # after the last qualifying chunk. Both were
-                                # hardcoded (10 / 0.5 s); a quiet source could
-                                # never key, and a source with gaps re-keyed
-                                # constantly. Tune via gateway_config.txt.
-                                _ptt_threshold = float(getattr(
-                                    self.config, 'LINK_AUTO_PTT_THRESHOLD', 10))
-                                _ptt_hold_s = float(getattr(
-                                    self.config, 'LINK_AUTO_PTT_HOLD', 0.5))
-                                if _audio_level is not None and _audio_level >= _ptt_threshold:
-                                    if not hasattr(self, '_sink_ptt_start'):
-                                        self._sink_ptt_start = {}
-                                    if not hasattr(self, '_sink_ptt_pending'):
-                                        self._sink_ptt_pending = {}
-                                    self._sink_ptt_hold[_eln] = time.monotonic() + _ptt_hold_s
-                                    if not gw._link_ptt_active.get(_eln, False):
-                                        self._sink_ptt_pending[_eln] = True
-                                        self._sink_ptt_start[_eln] = time.monotonic()
-                        # Track TX level for routing display
-                        _prev = self._link_tx_meters.get(_eln, 0)
-                        self._link_tx_meters[_eln] = update_level(_prev, _audio_level or 0)
-                        break
+                self._deliver_radio_tx(sink_id, audio, _audio_level, bus_id, ctx, _st)
 
         # Per-bus PCM/MP3: deposit processed audio into shared buffer.
         proc_cfg = bus_cfg
@@ -1461,6 +1113,129 @@ class BusManager:
             _st.record(f'{bus_id}_deliver', 'total', bus_output.mixed_audio,
                        -1, f'{_deliver_total:.1f}ms')
 
+    # ── Sinks ──────────────────────────────────────────────────────────────
+    # One method per passive sink, looked up by sink id in _SINK_DELIVERY.
+    # Each gets the bus's processed audio for this tick and its level. A sink
+    # id with no entry is a radio TX sink (_deliver_radio_tx) or ignored.
+
+    def _deliver_mumble(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if not ctx.mumble:
+            return
+        # Primary listen bus: the pass computed in _handle_listen_tick by the
+        # gateway's own gate. Any other bus: its own gate (_mumble_sink_vad).
+        gate_pass = self._listen_vad_pass if is_listen else self._mumble_sink_vad(bus_id, audio)
+        if not gate_pass:
+            self._meters['mumble_tx'] = max(0, int(self._meters['mumble_tx'] * 0.7))
+            return
+        # pymumble add_sound runs off-tick on SinkDrain-mumble, with the frame
+        # buffering (only that thread touches the accumulator).
+        self._enqueue_sink('mumble', (audio,))
+        self._meters['mumble_tx'] = update_level(self._meters['mumble_tx'], level)
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', 'mumble', audio, -1, 'enq')
+
+    def _deliver_speaker(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        self.gateway._speaker_enqueue(audio)
+        if st:
+            st.record(f'{bus_id}_deliver', 'speaker', audio)
+
+    def _deliver_broadcastify_side(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        """Dual-channel feed. The two sides come from DIFFERENT buses and must
+        be sample-aligned before interleaving, so each side is parked in a
+        per-tick slot and _flush_broadcastify_stereo() sends ONE payload at
+        the end of the tick. A queue per side would let one side drop a chunk
+        and offset the channels for good, unseen until the receivers had
+        drifted apart by seconds."""
+        if ctx.stream_output is None:
+            return
+        side = 'left' if sink_id.endswith('_l') else 'right'
+        self._bcfy_ch[side] = audio
+        if ctx.stream_output.connected:
+            # A meter per side: the point of a dual feed is that the sides
+            # carry different receivers. 'stream_audio' stays the aggregate.
+            self._meters['stream_audio_l' if side == 'left' else 'stream_audio_r'] = level
+            self._meters['stream_audio'] = max(self._meters.get('stream_audio_l', 0),
+                                               self._meters.get('stream_audio_r', 0))
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', sink_id, audio, -1, 'slot')
+
+    def _deliver_broadcastify(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if ctx.stream_output is None:
+            return
+        # send_audio runs off-tick on SinkDrain-broadcastify; the meter
+        # updates here so the UI tracks the tick, whichever bus feeds it.
+        self._enqueue_sink('broadcastify', (audio,))
+        if ctx.stream_output.connected:
+            self._meters['stream_audio'] = level
+        if st and st.active:
+            st.record(f'{bus_id}_deliver', 'broadcastify', audio, -1, 'enq')
+
+    def _deliver_transcription(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        if ctx.transcriber is None:
+            return
+        try:
+            bus = self._busses.get(bus_id)
+            upstream = getattr(bus, 'last_dominant_source', None) if bus else None
+            ctx.transcriber.feed(audio, source_id=bus_id, upstream_source=upstream)
+            self._meters['transcription'] = update_level(self._meters['transcription'], level)
+        except Exception:
+            log_exc()
+
+    def _deliver_remote_audio(self, sink_id, audio, level, bus_id, ctx, is_listen, st):
+        server = ctx.remote_audio_server
+        if server is None or not server.connected:
+            return
+        try:
+            t0 = time.monotonic()
+            server.send_audio(audio)
+            ms = (time.monotonic() - t0) * 1000
+            if st:
+                st.record(f'{bus_id}_deliver', 'remote_audio_tx', audio, -1,
+                          f'remote_tx {ms:.1f}ms' if ms > 5 else '')
+            self._meters['remote_audio_tx'] = update_level(self._meters['remote_audio_tx'], level)
+        except Exception:
+            log_exc()
+
+    def _deliver_radio_tx(self, sink_id, audio, level, bus_id, ctx, st):
+        """Radio TX sinks. A solo bus already calls put_audio() itself, so for
+        that this only tracks the TX level for the routing page; otherwise the
+        audio goes to the link endpoint whose sink this is, with auto-PTT."""
+        gw = self.gateway
+        for name, src in ctx.link_endpoints.items():
+            if getattr(src, 'sink_id', None) != sink_id:
+                continue
+            bus = self._busses.get(bus_id)
+            already_sent = (getattr(bus, '_tx_only', False) and getattr(bus, '_ptt_active', False))
+            if not already_sent and ctx.link_server is not None:
+                if not ctx.link_endpoint_settings.get(name, {}).get('tx_muted', False):
+                    try:
+                        ctx.link_server.send_audio_to(name, audio)
+                        if st and st.active:
+                            st.record(f'{bus_id}_deliver', f'link_tx:{name}', audio)
+                    except Exception:
+                        log_exc()
+                    # Auto-PTT: keep the key held while the output is above
+                    # LINK_AUTO_PTT_THRESHOLD (0-100), for LINK_AUTO_PTT_HOLD
+                    # seconds after the last such chunk; the key itself is
+                    # sent from the tick loop.
+                    if level is not None and level >= float(self.config.LINK_AUTO_PTT_THRESHOLD):
+                        self._sink_ptt_hold[name] = time.monotonic() + float(self.config.LINK_AUTO_PTT_HOLD)
+                        if not gw._link_ptt_active.get(name, False):
+                            self._sink_ptt_pending[name] = True
+                            self._sink_ptt_start[name] = time.monotonic()
+            self._link_tx_meters[name] = update_level(self._link_tx_meters.get(name, 0), level or 0)
+            break
+
+    _SINK_DELIVERY = {
+        'mumble': _deliver_mumble,
+        'speaker': _deliver_speaker,
+        'broadcastify_l': _deliver_broadcastify_side,
+        'broadcastify_r': _deliver_broadcastify_side,
+        'broadcastify': _deliver_broadcastify,
+        'transcription': _deliver_transcription,
+        'remote_audio_tx': _deliver_remote_audio,
+    }
+
     def _handle_listen_tick(self, output, chunk_size, ctx):
         """Handle listen-bus-specific post-tick work.
 
@@ -1470,13 +1245,6 @@ class BusManager:
         """
         gw = self.gateway
         data = output.mixed_audio
-
-        # Health flags
-        if data is not None:
-            gw.last_audio_capture_time = time.time()
-            gw.audio_capture_active = True
-        else:
-            gw.audio_capture_active = False
 
         # Ducked states for status bar
         gw.sdr_ducked = 'SDR1' in output.ducked_sources
@@ -1566,8 +1334,6 @@ class BusManager:
         file). Now: a traceback the first time an error message is seen for
         a bus, then one summary line a minute while it keeps happening.
         """
-        if not hasattr(self, '_tick_err_state'):
-            self._tick_err_state = {}
         if len(self._tick_err_state) > 200:
             self._tick_err_state.clear()  # messages that embed changing values
         key = (bus_id, f'{type(exc).__name__}: {exc}')
@@ -1603,46 +1369,10 @@ class BusManager:
         systematic clock drift.  Previous code reset next_tick after each
         iteration, causing period = tick_interval + processing_time.
         """
-        chunk_size = getattr(self.config, 'AUDIO_CHUNK_SIZE', 2400)
+        chunk_size = self.config.AUDIO_CHUNK_SIZE
 
-        # ── Thread priority ─────────────────────────────────────────────
-        # v2.0 moved ALL mixing, source reads and sink delivery onto this
-        # thread, and the SCHED_RR elevation with it; audio_transmit_loop,
-        # which now only drains queues, runs at normal priority, so the thread doing
-        # the actual audio work isn't starved by transcription / denoise /
-        # web threads under load.
-        #
-        # SCHED_RESET_ON_FORK: Linux threads inherit their creator's policy,
-        # so every thread started from the tick (TranscribeFeed, SinkDrain-*,
-        # PTT-*) silently ran SCHED_RR too and could preempt rtl_airband /
-        # sdrplay_apiService (found 2026-11-14). With the flag, threads this
-        # one creates start as normal SCHED_OTHER threads; only the tick is RT.
-        try:
-            os.sched_setscheduler(0, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(10))
-            print("  [BusManager] Tick thread: SCHED_RR (realtime, priority 10)")
-        except (PermissionError, OSError, AttributeError):
-            try:
-                os.nice(-10)
-                print("  [BusManager] Tick thread: nice -10")
-            except (PermissionError, OSError):
-                pass  # best-effort
-
-        # ── GC control: disable automatic collection in this hot path ──
-        gc.disable()
-        # The collect+freeze is DEFERRED to the tick body (_FREEZE_AT_TICK), not
-        # done here. Freezing at loop entry only captures what has been
-        # allocated by this instant, and the expensive graphs are allocated
-        # later: RadioTranscriber.start() returns immediately and loads Silero
-        # VAD + Moonshine ONNX on its own thread ~2 s afterwards, and
-        # discover_plugins() + reload() also run after start(). Measured
-        # 2026-07-27 over 2h23m with the freeze here: every one of 14 gen-2
-        # collects took ~63 ms against a 50 ms tick, i.e. delayed a tick every
-        # 10 minutes. Building those subsystems earlier does NOT fix it — the
-        # allocation is late, not the construction — so the freeze waits
-        # instead. See core/lifecycle.py for why the build order still matters
-        # for gen-0/gen-1.
-        gc.callbacks.append(self._gc_callback)
-        print("  [BusManager] GC disabled in tick loop; manual gen-0/5s, gen-1/60s, gen-2/10min")
+        self._elevate_tick_priority()
+        self._take_over_gc()
 
         # ── Accumulative self-clock (matches gateway_core.audio_transmit_loop) ──
         _next_tick = time.monotonic()
@@ -1655,7 +1385,6 @@ class BusManager:
         _me = threading.current_thread()
         while self._running:
             if self._thread is not _me:
-                self.stale_tick_exits += 1
                 try:
                     import metrics as _m
                     _m.bus_stale_tick_exits_total.inc()
@@ -1691,53 +1420,12 @@ class BusManager:
             self._bm_tick_mono = (_tick_num, _tick_start)
 
             # ── Per-bus tick + deliver ──────────────────────────────────────
-            _bus_timings = {}
             gw = self.gateway
             # v3.5-C: snapshot the read-side gateway state once for the
             # whole tick so deliver / listen-tick code observes a stable
             # view of routing + config + sink target refs.
             ctx = self._build_tick_context()
-            self._bus_final_tick.clear()
-            # A copy: apply_changes() adds and drops buses while this runs.
-            for bus_id, bus in list(self._busses.items()):
-                try:
-                    # Skip muted busses
-                    if self._bus_config.get(bus_id, {}).get('muted', False):
-                        self._bus_levels[bus_id] = 0
-                        continue
-                    _t0 = time.monotonic()
-                    output = bus.tick(chunk_size)
-                    _t_tick = (time.monotonic() - _t0) * 1000
-
-                    # ── Listen bus specific handling ──
-                    if bus_id == self._listen_bus_id:
-                        self._handle_listen_tick(output, chunk_size, ctx)
-
-                    # Track bus output level
-                    _mixed = output.mixed_audio
-                    if _mixed is not None:
-                        _prev = self._bus_levels.get(bus_id, 0)
-                        _lv = pcm_level(_mixed, current=_prev)
-                    else:
-                        _tx_active = output.status.get('tx_audio_active', False)
-                        _lv = 50 if _tx_active else 0
-                        _prev = self._bus_levels.get(bus_id, 0)
-                    self._bus_levels[bus_id] = _lv
-
-                    _t1 = time.monotonic()
-                    self._deliver_audio(output, bus_id, ctx)
-                    _t_deliver = (time.monotonic() - _t1) * 1000
-
-                    _bus_timings[bus_id] = (_t_tick, _t_deliver, _lv)
-
-                    # Stream trace: record bus tick + deliver with timing
-                    if ctx.stream_trace and (_t_tick > 5 or _t_deliver > 5):
-                        ctx.stream_trace.record(f'{bus_id}_bus', 'tick_slow',
-                                   output.mixed_audio, -1,
-                                   f'tick={_t_tick:.1f}ms deliver={_t_deliver:.1f}ms')
-
-                except Exception as e:
-                    self._log_tick_error(bus_id, e)
+            _bus_timings = self._tick_buses(chunk_size, ctx)
 
             # ── Dual-channel Broadcastify: combine L/R for THIS tick ────────
             # Must run after every bus has delivered, so both channels cover
@@ -1746,131 +1434,13 @@ class BusManager:
             # attributed to whichever bus happened to be last.
             try:
                 self._flush_broadcastify_stereo(chunk_size)
-            except Exception as e:
-                if not hasattr(self, '_bcfy_err_logged'):
-                    self._bcfy_err_logged = True
-                    print(f"  [BusManager] broadcastify stereo combine error: {e}")
-
-            # ── v3.5-D: publish tick-owned meters to gateway ───────────────
-            # BusManager owns the canonical level values; one-shot mirror
-            # per tick keeps existing UI consumers (status JSON, level bars,
-            # link endpoint /level field) reading from gw without each
-            # consumer learning a new attribute path.
-            gw.stream_audio_level = self._meters['stream_audio']
-            gw.stream_audio_l_level = self._meters['stream_audio_l']
-            gw.stream_audio_r_level = self._meters['stream_audio_r']
-            gw.mumble_tx_level = self._meters['mumble_tx']
-            gw.transcription_audio_level = self._meters['transcription']
-            gw.remote_audio_tx_level = self._meters['remote_audio_tx']
-            try:
-                import metrics as _m
-                _m.bus_audio_level.labels(bus='stream').set(self._meters['stream_audio'] / 100.0)
-                _m.bus_audio_level.labels(bus='mumble_tx').set(self._meters['mumble_tx'] / 100.0)
-                _m.bus_audio_level.labels(bus='transcription').set(self._meters['transcription'] / 100.0)
-                _m.bus_audio_level.labels(bus='remote_audio_tx').set(self._meters['remote_audio_tx'] / 100.0)
-                for _eln, _lv in self._link_tx_meters.items():
-                    _m.bus_audio_level.labels(bus=f'link_{_eln}').set(_lv / 100.0)
             except Exception:
-                log_exc()
-            # Reuse the dict in-place so anything holding a reference still works.
-            _gw_link_tx = getattr(gw, '_link_tx_levels', None)
-            if _gw_link_tx is not None:
-                _gw_link_tx.clear()
-                _gw_link_tx.update(self._link_tx_meters)
-            else:
-                gw._link_tx_levels = dict(self._link_tx_meters)
+                log_exc()      # once per 5 minutes, not once per run
 
-            # ── Flush per-tick PCM/MP3: mix contributions from all buses ──
-            # Multiple buses routed to pcm/mp3 are mixed (summed with soft
-            # limiter) into one chunk per tick rather than interleaved.
-            # Browser monitor taps. EXCLUSIVE with the bus mix: the PCM stream
-            # carries either the routing-selected buses, or one tapped node —
-            # never both. Mixing them meant pressing AS1 also brought in every
-            # bus with 'P' set, which is not what "monitor this node" means.
-            # Selecting a tap therefore discards this tick's bus contributions.
-            # Taps are bus-following (SDR tuners and AllStar nodes,
-            # tap_from_bus=True): they carry the PROCESSED output of the bus
-            # the source is routed to — the same audio a 'P' sink on that bus
-            # would get, so the source gain slider and the bus's D/C/...
-            # buttons are audible. An AllStar node on no bus falls back to its
-            # own raw queue (pcm_taps.take_chunk).
-            _taps = [src for src in tap_sources(gw) if src.pcm_tap]
-            if _taps:
-                self._pcm_tick.clear()
-                for _plg in _taps:
-                    _tapped = take_tap_chunk(self._busses, self._bus_final_tick, _plg)
-                    if _tapped:
-                        self._pcm_tick.append(_tapped)
-
-            if self._pcm_tick:
-                # Same-tick contributions from different buses ARE mixed
-                # (they're simultaneous) — additive_mix sums once and
-                # limits once instead of the old pairwise chaining.
-                _pcm_out = additive_mix(self._pcm_tick)
-                self._pcm_queue.append(_pcm_out)
-                _wcs = getattr(gw, 'web_config_server', None)
-                if _wcs and _wcs._ws_clients:
-                    _wcs.push_ws_audio(_pcm_out)
-                self._pcm_tick.clear()
-            if self._mp3_tick:
-                _mp3_out = additive_mix(self._mp3_tick)
-                self._mp3_queue.append(_mp3_out)
-                self._mp3_tick.clear()
-
-            # ── Auto-PTT key/release for link endpoint TX sinks ─────────
-            # PTT commands sent here (outside deliver) to avoid blocking tick
-            if not hasattr(self, '_sink_ptt_start'):
-                self._sink_ptt_start = {}
-            if not hasattr(self, '_sink_ptt_pending'):
-                self._sink_ptt_pending = {}
-            # Send pending PTT-on commands
-            for _ptt_ep in list(self._sink_ptt_pending):
-                if self._sink_ptt_pending.pop(_ptt_ep, False):
-                    try:
-                        self._auto_ptt(_ptt_ep, True)
-                    except Exception:
-                        log_exc()
-            _PTT_SAFETY_TIMEOUT = 180.0
-            if hasattr(self, '_sink_ptt_hold'):
-                _now_ptt = time.monotonic()
-                for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
-                    # Safety timeout — force unkey after 3 minutes
-                    _ptt_start = self._sink_ptt_start.get(_ptt_ep, 0)
-                    if _ptt_start > 0 and _now_ptt - _ptt_start > _PTT_SAFETY_TIMEOUT:
-                        if gw._link_ptt_active.get(_ptt_ep, False):
-                            print(f"  [BusManager] PTT safety timeout on {_ptt_ep} — forcing unkey")
-                            try:
-                                self._auto_ptt(_ptt_ep, False, force=True)
-                            except Exception:
-                                log_exc()
-                        self._sink_ptt_hold[_ptt_ep] = 0
-                        self._sink_ptt_start[_ptt_ep] = 0
-                        continue
-                    # Normal release after hold timer
-                    if _ptt_until > 0 and _now_ptt > _ptt_until:
-                        if gw._link_ptt_active.get(_ptt_ep, False):
-                            try:
-                                self._auto_ptt(_ptt_ep, False)
-                            except Exception:
-                                log_exc()
-                        self._sink_ptt_hold[_ptt_ep] = 0
-                        self._sink_ptt_start[_ptt_ep] = 0
-
-            # ── Periodic TX level decay (every 4 ticks ≈ 200ms) ──────────
-            # Ensures link/radio TX bars clear after playback even when
-            # the routing page is not open (routing/levels is not polled).
-            if _tick_num % 4 == 0:
-                for _ln in list(self._link_tx_meters):
-                    self._link_tx_meters[_ln] = max(0, int(self._link_tx_meters[_ln] * 0.8))
-                # Decay each link endpoint's own tx_audio_level (covers all
-                # kv4p endpoints + any other endpoint-hosted radio).
-                for _src in (getattr(gw, 'link_endpoints', {}) or {}).values():
-                    _cur = getattr(_src, 'tx_audio_level', 0)
-                    if _cur:
-                        _src.tx_audio_level = max(0, int(_cur * 0.8))
-                if getattr(gw, 'th9800_plugin', None):
-                    gw.th9800_plugin.tx_audio_level = max(
-                        0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
+            self._publish_meters(gw)
+            self._flush_pcm_and_mp3(gw)
+            self._service_auto_ptt(gw)
+            self._decay_tx_meters(gw, _tick_num)
 
             _tick_total = (time.monotonic() - _tick_start) * 1000
 
@@ -1884,47 +1454,273 @@ class BusManager:
                 _bus_timings,         # 5: {bus_id: (tick_ms, deliver_ms, level)}
             ))
 
-            # ── Manual GC ────────────────────────────────────────────────
-            # gc.disable() only stops AUTOMATIC collection. With just a
-            # gen-0 sweep, cyclic garbage promoted to gen-1/gen-2 was never
-            # freed for the life of the process (the only full collect in
-            # the codebase runs in transcriber.stop()) — unbounded RSS
-            # growth. Escalating cadence keeps every generation bounded.
-            #
-            # DO NOT "optimise" this onto a background thread. CPython
-            # collects with the GIL held, so a collect from any thread
-            # stops every thread — measured 2026-07-27: a 41 ms gen-2
-            # collect stalled an unrelated thread for 42 ms. Running it
-            # here, as the LAST thing in the tick body, is what makes it
-            # cheap: the pause is spent out of the ~45 ms sleep window
-            # instead of landing at a random point mid-tick. Pauses are
-            # recorded by _gc_callback (rg_gc_pause_ms) and an overrun past
-            # the tick interval increments rg_gc_pause_overrun_total.
-            if _tick_num == self._FREEZE_AT_TICK:
-                # One-shot: sweep everything startup allocated — including the
-                # async model loads that a freeze at loop entry misses — then
-                # move the survivors into the permanent generation so no later
-                # gen-2 walks them again. Measured 2026-07-27: this full collect
-                # cost 135 ms ONCE (it sweeps a minute of accumulated startup
-                # heap, so it is dearer than a steady-state gen-2 — do not size
-                # it from those), froze 427045 objects, and dropped steady-state
-                # gen-2 from ~63 ms to ~4.4 ms, i.e. inside the tick budget.
-                # It increments rg_gc_pause_overrun_total by 1 at startup; that
-                # single overrun is expected, not a regression. It takes
-                # this tick's slot in the chain rather than adding work: a full
-                # collect supersedes the gen-1 sweep that would otherwise run
-                # here (_FREEZE_AT_TICK is a multiple of the 1200-tick gen-1
-                # cadence). Anything allocated after this point stays
-                # collectable, which is correct — it is runtime state, not
-                # startup state.
-                gc.collect()
-                gc.freeze()
-                print(f"  [BusManager] GC: froze {gc.get_freeze_count()} startup "
-                      f"objects at tick {_tick_num} "
-                      f"({_tick_num * self._tick_interval:.0f}s)")
-            elif _tick_num % 12000 == 0:    # ~10 min: full collect
-                gc.collect(2)
-            elif _tick_num % 1200 == 0:     # ~60 s: gen-1
-                gc.collect(1)
-            elif _tick_num % 100 == 0:      # ~5 s: gen-0
-                gc.collect(0)
+            self._collect_garbage(_tick_num)
+
+    # ── Tick loop, in the order each tick runs ─────────────────────────────
+
+    def _elevate_tick_priority(self):
+        """Run the calling (tick) thread at real-time priority, best effort."""
+        # ── Thread priority ─────────────────────────────────────────────
+        # v2.0 moved ALL mixing, source reads and sink delivery onto this
+        # thread, and the SCHED_RR elevation with it; audio_transmit_loop,
+        # which now only drains queues, runs at normal priority, so the thread doing
+        # the actual audio work isn't starved by transcription / denoise /
+        # web threads under load.
+        #
+        # SCHED_RESET_ON_FORK: Linux threads inherit their creator's policy,
+        # so every thread started from the tick (TranscribeFeed, SinkDrain-*,
+        # PTT-*) silently ran SCHED_RR too and could preempt rtl_airband /
+        # sdrplay_apiService (found 2026-11-14). With the flag, threads this
+        # one creates start as normal SCHED_OTHER threads; only the tick is RT.
+        try:
+            os.sched_setscheduler(0, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(10))
+            print("  [BusManager] Tick thread: SCHED_RR (realtime, priority 10)")
+        except (PermissionError, OSError, AttributeError):
+            try:
+                os.nice(-10)
+                print("  [BusManager] Tick thread: nice -10")
+            except (PermissionError, OSError):
+                pass  # best-effort
+
+    def _take_over_gc(self):
+        """Switch automatic GC off for the process; the tick collects."""
+        # ── GC control: disable automatic collection in this hot path ──
+        gc.disable()
+        # The collect+freeze is DEFERRED to the tick body (_FREEZE_AT_TICK), not
+        # done here. Freezing at loop entry only captures what has been
+        # allocated by this instant, and the expensive graphs are allocated
+        # later: RadioTranscriber.start() returns immediately and loads Silero
+        # VAD + Moonshine ONNX on its own thread ~2 s afterwards, and
+        # discover_plugins() + reload() also run after start(). Measured
+        # 2026-07-27 over 2h23m with the freeze here: every one of 14 gen-2
+        # collects took ~63 ms against a 50 ms tick, i.e. delayed a tick every
+        # 10 minutes. Building those subsystems earlier does NOT fix it — the
+        # allocation is late, not the construction — so the freeze waits
+        # instead. See core/lifecycle.py for why the build order still matters
+        # for gen-0/gen-1.
+        gc.callbacks.append(self._gc_callback)
+        print("  [BusManager] GC disabled in tick loop; manual gen-0/5s, gen-1/60s, gen-2/10min")
+
+    def _tick_buses(self, chunk_size, ctx):
+        """Tick every bus and deliver its output. Returns
+        {bus_id: (tick_ms, deliver_ms, level)} for the tick trace."""
+        # ── Per-bus tick + deliver ──────────────────────────────────────
+        _bus_timings = {}
+        self._bus_final_tick.clear()
+        # A copy: apply_changes() adds and drops buses while this runs.
+        for bus_id, bus in list(self._busses.items()):
+            try:
+                # Skip muted busses
+                if self._bus_config.get(bus_id, {}).get('muted', False):
+                    self._bus_levels[bus_id] = 0
+                    continue
+                _t0 = time.monotonic()
+                output = bus.tick(chunk_size)
+                _t_tick = (time.monotonic() - _t0) * 1000
+
+                # ── Listen bus specific handling ──
+                if bus_id == self._listen_bus_id:
+                    self._handle_listen_tick(output, chunk_size, ctx)
+
+                # Track bus output level
+                _mixed = output.mixed_audio
+                if _mixed is not None:
+                    _prev = self._bus_levels.get(bus_id, 0)
+                    _lv = pcm_level(_mixed, current=_prev)
+                else:
+                    _tx_active = output.status.get('tx_audio_active', False)
+                    _lv = 50 if _tx_active else 0
+                    _prev = self._bus_levels.get(bus_id, 0)
+                self._bus_levels[bus_id] = _lv
+
+                _t1 = time.monotonic()
+                self._deliver_audio(output, bus_id, ctx)
+                _t_deliver = (time.monotonic() - _t1) * 1000
+
+                _bus_timings[bus_id] = (_t_tick, _t_deliver, _lv)
+
+                # Stream trace: record bus tick + deliver with timing
+                if ctx.stream_trace and (_t_tick > 5 or _t_deliver > 5):
+                    ctx.stream_trace.record(f'{bus_id}_bus', 'tick_slow',
+                               output.mixed_audio, -1,
+                               f'tick={_t_tick:.1f}ms deliver={_t_deliver:.1f}ms')
+
+            except Exception as e:
+                self._log_tick_error(bus_id, e)
+        return _bus_timings
+
+    def _publish_meters(self, gw):
+        """Mirror the tick-owned meters onto the gateway and Prometheus."""
+        # ── v3.5-D: publish tick-owned meters to gateway ───────────────
+        # BusManager owns the canonical level values; one-shot mirror
+        # per tick keeps existing UI consumers (status JSON, level bars,
+        # link endpoint /level field) reading from gw without each
+        # consumer learning a new attribute path.
+        gw.stream_audio_level = self._meters['stream_audio']
+        gw.stream_audio_l_level = self._meters['stream_audio_l']
+        gw.stream_audio_r_level = self._meters['stream_audio_r']
+        gw.mumble_tx_level = self._meters['mumble_tx']
+        gw.transcription_audio_level = self._meters['transcription']
+        gw.remote_audio_tx_level = self._meters['remote_audio_tx']
+        try:
+            import metrics as _m
+            _m.bus_audio_level.labels(bus='stream').set(self._meters['stream_audio'] / 100.0)
+            _m.bus_audio_level.labels(bus='mumble_tx').set(self._meters['mumble_tx'] / 100.0)
+            _m.bus_audio_level.labels(bus='transcription').set(self._meters['transcription'] / 100.0)
+            _m.bus_audio_level.labels(bus='remote_audio_tx').set(self._meters['remote_audio_tx'] / 100.0)
+            for _eln, _lv in self._link_tx_meters.items():
+                _m.bus_audio_level.labels(bus=f'link_{_eln}').set(_lv / 100.0)
+        except Exception:
+            log_exc()
+        # Reuse the dict in-place so anything holding a reference still works.
+        _gw_link_tx = gw._link_tx_levels
+        if _gw_link_tx is not None:
+            _gw_link_tx.clear()
+            _gw_link_tx.update(self._link_tx_meters)
+        else:
+            gw._link_tx_levels = dict(self._link_tx_meters)
+
+    def _flush_pcm_and_mp3(self, gw):
+        """Mix this tick's browser-monitor (PCM) and MP3 contributions."""
+        # ── Flush per-tick PCM/MP3: mix contributions from all buses ──
+        # Multiple buses routed to pcm/mp3 are mixed (summed with soft
+        # limiter) into one chunk per tick rather than interleaved.
+        # Browser monitor taps. EXCLUSIVE with the bus mix: the PCM stream
+        # carries either the routing-selected buses, or one tapped node —
+        # never both. Mixing them meant pressing AS1 also brought in every
+        # bus with 'P' set, which is not what "monitor this node" means.
+        # Selecting a tap therefore discards this tick's bus contributions.
+        # Taps are bus-following (SDR tuners and AllStar nodes,
+        # tap_from_bus=True): they carry the PROCESSED output of the bus
+        # the source is routed to — the same audio a 'P' sink on that bus
+        # would get, so the source gain slider and the bus's D/C/...
+        # buttons are audible. An AllStar node on no bus falls back to its
+        # own raw queue (pcm_taps.take_chunk).
+        _taps = [src for src in tap_sources(gw) if src.pcm_tap]
+        if _taps:
+            self._pcm_tick.clear()
+            for _plg in _taps:
+                _tapped = take_tap_chunk(self._busses, self._bus_final_tick, _plg)
+                if _tapped:
+                    self._pcm_tick.append(_tapped)
+
+        if self._pcm_tick:
+            # Same-tick contributions from different buses ARE mixed
+            # (they're simultaneous) — additive_mix sums once and
+            # limits once instead of the old pairwise chaining.
+            _pcm_out = additive_mix(self._pcm_tick)
+            self._pcm_queue.append(_pcm_out)
+            _wcs = gw.web_config_server
+            if _wcs and _wcs._ws_clients:
+                _wcs.push_ws_audio(_pcm_out)
+            self._pcm_tick.clear()
+        if self._mp3_tick:
+            _mp3_out = additive_mix(self._mp3_tick)
+            self._mp3_queue.append(_mp3_out)
+            self._mp3_tick.clear()
+
+    def _service_auto_ptt(self, gw):
+        """Key pending link-endpoint TX sinks, release or time out held ones."""
+        # ── Auto-PTT key/release for link endpoint TX sinks ─────────
+        # PTT commands sent here (outside deliver) to avoid blocking tick
+        # Send pending PTT-on commands
+        for _ptt_ep in list(self._sink_ptt_pending):
+            if self._sink_ptt_pending.pop(_ptt_ep, False):
+                try:
+                    self._auto_ptt(_ptt_ep, True)
+                except Exception:
+                    log_exc()
+        # Auto-PTT time-out: the same PTT_TIMEOUT_SECONDS as manual keying
+        # (it was a separate hard-coded 180 s). With the time-out set to
+        # 0 (off) this bus backstop stays at 180 s, as before: auto-PTT
+        # follows audio, and stuck audio must not hold a radio forever.
+        _PTT_SAFETY_TIMEOUT = float(self.config.PTT_TIMEOUT_SECONDS or 0) or 180.0
+        if self._sink_ptt_hold:
+            _now_ptt = time.monotonic()
+            for _ptt_ep, _ptt_until in list(self._sink_ptt_hold.items()):
+                # Safety timeout: force unkey after _PTT_SAFETY_TIMEOUT
+                _ptt_start = self._sink_ptt_start.get(_ptt_ep, 0)
+                if _ptt_start > 0 and _now_ptt - _ptt_start > _PTT_SAFETY_TIMEOUT:
+                    if gw._link_ptt_active.get(_ptt_ep, False):
+                        print(f"  [BusManager] PTT time-out ({_PTT_SAFETY_TIMEOUT:g} s) on {_ptt_ep} — forcing unkey")
+                        try:
+                            self._auto_ptt(_ptt_ep, False, force=True)
+                        except Exception:
+                            log_exc()
+                    self._sink_ptt_hold[_ptt_ep] = 0
+                    self._sink_ptt_start[_ptt_ep] = 0
+                    continue
+                # Normal release after hold timer
+                if _ptt_until > 0 and _now_ptt > _ptt_until:
+                    if gw._link_ptt_active.get(_ptt_ep, False):
+                        try:
+                            self._auto_ptt(_ptt_ep, False)
+                        except Exception:
+                            log_exc()
+                    self._sink_ptt_hold[_ptt_ep] = 0
+                    self._sink_ptt_start[_ptt_ep] = 0
+
+    def _decay_tx_meters(self, gw, tick_num):
+        """Let TX level bars fall back after playback."""
+        # ── Periodic TX level decay (every 4 ticks ≈ 200ms) ──────────
+        # Ensures link/radio TX bars clear after playback even when
+        # the routing page is not open (routing/levels is not polled).
+        if tick_num % 4 == 0:
+            for _ln in list(self._link_tx_meters):
+                self._link_tx_meters[_ln] = max(0, int(self._link_tx_meters[_ln] * 0.8))
+            # Decay each link endpoint's own tx_audio_level (covers all
+            # kv4p endpoints + any other endpoint-hosted radio).
+            for _src in (gw.link_endpoints or {}).values():
+                _cur = getattr(_src, 'tx_audio_level', 0)
+                if _cur:
+                    _src.tx_audio_level = decay_level(_cur, 0.8)
+            if gw.th9800_plugin:
+                gw.th9800_plugin.tx_audio_level = max(
+                    0, int(getattr(gw.th9800_plugin, 'tx_audio_level', 0) * 0.8))
+
+    def _collect_garbage(self, tick_num):
+        """This tick's manual GC step (see _take_over_gc)."""
+        # ── Manual GC ────────────────────────────────────────────────
+        # gc.disable() only stops AUTOMATIC collection. With just a
+        # gen-0 sweep, cyclic garbage promoted to gen-1/gen-2 was never
+        # freed for the life of the process (the only full collect in
+        # the codebase runs in transcriber.stop()) — unbounded RSS
+        # growth. Escalating cadence keeps every generation bounded.
+        #
+        # DO NOT "optimise" this onto a background thread. CPython
+        # collects with the GIL held, so a collect from any thread
+        # stops every thread — measured 2026-07-27: a 41 ms gen-2
+        # collect stalled an unrelated thread for 42 ms. Running it
+        # here, as the LAST thing in the tick body, is what makes it
+        # cheap: the pause is spent out of the ~45 ms sleep window
+        # instead of landing at a random point mid-tick. Pauses are
+        # recorded by _gc_callback (rg_gc_pause_ms) and an overrun past
+        # the tick interval increments rg_gc_pause_overrun_total.
+        if tick_num == self._FREEZE_AT_TICK:
+            # One-shot: sweep everything startup allocated — including the
+            # async model loads that a freeze at loop entry misses — then
+            # move the survivors into the permanent generation so no later
+            # gen-2 walks them again. Measured 2026-07-27: this full collect
+            # cost 135 ms ONCE (it sweeps a minute of accumulated startup
+            # heap, so it is dearer than a steady-state gen-2 — do not size
+            # it from those), froze 427045 objects, and dropped steady-state
+            # gen-2 from ~63 ms to ~4.4 ms, i.e. inside the tick budget.
+            # It increments rg_gc_pause_overrun_total by 1 at startup; that
+            # single overrun is expected, not a regression. It takes
+            # this tick's slot in the chain rather than adding work: a full
+            # collect supersedes the gen-1 sweep that would otherwise run
+            # here (_FREEZE_AT_TICK is a multiple of the 1200-tick gen-1
+            # cadence). Anything allocated after this point stays
+            # collectable, which is correct — it is runtime state, not
+            # startup state.
+            gc.collect()
+            gc.freeze()
+            print(f"  [BusManager] GC: froze {gc.get_freeze_count()} startup "
+                  f"objects at tick {tick_num} "
+                  f"({tick_num * self._tick_interval:.0f}s)")
+        elif tick_num % 12000 == 0:    # ~10 min: full collect
+            gc.collect(2)
+        elif tick_num % 1200 == 0:     # ~60 s: gen-1
+            gc.collect(1)
+        elif tick_num % 100 == 0:      # ~5 s: gen-0
+            gc.collect(0)

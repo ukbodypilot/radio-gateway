@@ -24,9 +24,9 @@ import queue as _queue_mod
 
 import numpy as np
 
-from audio_util import AudioProcessor, HeardAudio, pcm_level
+from audio_util import AudioProcessor, HeardAudio, decay_level, pcm_level
 from cat_client import RadioCATClient
-from ptt import RelayController, GPIORelayController
+from relays import RelayController, GPIORelayController
 from plugins._base import (
     CAPABILITY_AUDIO_RX, CAPABILITY_AUDIO_TX, CAPABILITY_PTT,
     CAPABILITY_FREQUENCY, CAPABILITY_STATUS, CAPABILITY_CAT,
@@ -93,7 +93,7 @@ class TH9800Plugin:
 
     Migrated to ``plugins/`` in Phase 2.B. The class is duck-typed against
     ``plugins._base.RadioPlugin`` — no inheritance from the legacy
-    ``gateway_link.RadioPlugin`` (that base targets link-endpoint plugins
+    ``gateway_link.EndpointPlugin`` (that base targets link-endpoint plugins
     running on remote hosts, not gateway-resident plugins).
     """
 
@@ -186,7 +186,6 @@ class TH9800Plugin:
         self._ptt_active = False
         self._ptt_method = 'aioc'
         self._ptt_channel = 3
-        self._ptt_change_time = 0.0
         # Serialises the whole check-then-act + multi-step key sequence.
         # _set_ptt has four concurrent entry points (SoloBus PTT worker,
         # main-loop SDR rebroadcast, manual/web/MCP PTT, repeater bus ticks)
@@ -222,7 +221,6 @@ class TH9800Plugin:
         self.tx_audio_boost = 1.0
 
         # Stream health (reader thread manages lifecycle)
-        self._last_audio_capture_time = 0
         self._stream_restart_count = 0
         self._stream_trace = None  # set by gateway after setup
 
@@ -233,11 +231,11 @@ class TH9800Plugin:
 
         self._config = config
         self._gateway = gateway
-        from gateway_link import PttTimeOutTimer
-        self._tot = PttTimeOutTimer(getattr(config, 'PTT_TIMEOUT_SECONDS', 180),
+        from link_server import PttTimeOutTimer
+        self._tot = PttTimeOutTimer(config.PTT_TIMEOUT_SECONDS,
                                     self._tot_expired)
-        self._ptt_method = str(getattr(config, 'PTT_METHOD', 'aioc')).lower()
-        self._ptt_channel = int(getattr(config, 'AIOC_PTT_CHANNEL', 3))
+        self._ptt_method = str(config.PTT_METHOD).lower()
+        self._ptt_channel = int(config.AIOC_PTT_CHANNEL)
 
         # Audio processing
         self._processor = AudioProcessor("radio", config)
@@ -249,7 +247,7 @@ class TH9800Plugin:
         # Initialize PyAudio and audio streams (simple blocking reader, no callback)
         have_audio = self._init_audio_streams()
         if not have_audio:
-            if not getattr(config, 'ENABLE_CAT_CONTROL', False):
+            if not config.ENABLE_TH9800:
                 print("  TH-9800: audio stream init failed")
                 return False
             # There is a radio, just no AIOC yet. Run without it: CAT works,
@@ -357,7 +355,7 @@ class TH9800Plugin:
         try:
             data = self._rx_queue.get_nowait()
         except _queue_mod.Empty:
-            self.audio_level = max(0, int(self.audio_level * 0.7))
+            self.audio_level = decay_level(self.audio_level, 0.7)
             _st = self._stream_trace
             if _st:
                 _st.record('aioc_rx', 'queue_get', None, _qd, 'empty')
@@ -409,7 +407,7 @@ class TH9800Plugin:
             # TX level metering
             self.tx_audio_level = pcm_level(pcm, self.tx_audio_level)
         except Exception as e:
-            if getattr(self._config, 'VERBOSE_LOGGING', False):
+            if self._config.VERBOSE_LOGGING:
                 print(f"  [TH-9800] TX write error: {e}")
 
     def _start_tx_writer(self, stream):
@@ -448,6 +446,7 @@ class TH9800Plugin:
                 self._tx_written += 1
                 self._tx_error_run = 0
             except Exception:
+                log_exc()
                 self._tx_write_errors += 1
                 self._tx_error_run += 1
                 if self._aioc_watch and self._tx_error_run >= self.TX_ERROR_LIMIT:
@@ -471,7 +470,7 @@ class TH9800Plugin:
         except Exception:
             pass
         card = self._find_alsa_card(
-            str(getattr(self._config, 'AIOC_DEVICE_NAME', 'All-In-One')).lower())
+            str(self._config.AIOC_DEVICE_NAME).lower())
         if card is None or self._aioc_usb_id() is None:
             time.sleep(0.5)         # _tx_reopen stays set: try again
             return
@@ -582,6 +581,14 @@ class TH9800Plugin:
         """No-op — stream lifecycle is fully managed by _rx_reader_loop."""
         pass
 
+    def _rx_wanted(self):
+        """Keep reading (and reopening arecord)? Not once the gateway is
+        shutting down: systemd's SIGTERM kills arecord along with us, and the
+        reader used to see that as a dropout and reopen it while the rest of
+        the gateway was stopping. The SDR watchdog stands down the same way."""
+        gw = self._gateway
+        return self._rx_running and (gw is None or getattr(gw, 'running', True))
+
     def cleanup(self):
         self.teardown()
 
@@ -591,8 +598,8 @@ class TH9800Plugin:
         """Open AIOC HID device for GPIO PTT."""
         try:
             import hid
-            _vid = getattr(self._config, 'AIOC_VID', 0x1209)
-            _pid = getattr(self._config, 'AIOC_PID', 0x7388)
+            _vid = self._config.AIOC_VID
+            _pid = self._config.AIOC_PID
             vid = int(str(_vid), 16) if isinstance(_vid, str) else int(_vid)
             pid = int(str(_pid), 16) if isinstance(_pid, str) else int(_pid)
             self._aioc_device = hid.Device(vid=vid, pid=pid)
@@ -619,8 +626,8 @@ class TH9800Plugin:
                 return self._aioc_id
         def hex4(v):
             return f"{int(str(v), 16) if isinstance(v, str) else int(v):04x}"
-        want = (hex4(getattr(self._config, 'AIOC_VID', 0x1209)),
-                hex4(getattr(self._config, 'AIOC_PID', 0x7388)))
+        want = (hex4(self._config.AIOC_VID),
+                hex4(self._config.AIOC_PID))
         for vid_file in glob.glob('/sys/bus/usb/devices/*/idVendor'):
             path = os.path.dirname(vid_file)
             if (read(vid_file), read(path + '/idProduct')) == want:
@@ -692,10 +699,10 @@ class TH9800Plugin:
         chunk_bytes = chunk_size * 2  # 16-bit mono
         rate = self._config.AUDIO_RATE
         channels = self._config.AUDIO_CHANNELS
-        name_match = str(getattr(self._config, 'AIOC_DEVICE_NAME', 'All-In-One')).lower()
+        name_match = str(self._config.AIOC_DEVICE_NAME).lower()
         _missing = False
 
-        while self._rx_running:
+        while self._rx_wanted():
             # ── Phase 1: Find ALSA device and start arecord ──
             proc = None
             alsa_card = self._find_alsa_card(name_match)
@@ -724,13 +731,12 @@ class TH9800Plugin:
 
             # ── Phase 2: Read loop — read fixed-size chunks from stdout ──
             _consecutive_errors = 0
-            while self._rx_running:
+            while self._rx_wanted():
                 try:
                     data = proc.stdout.read(chunk_bytes)
                     if not data or len(data) == 0:
                         break  # arecord died
 
-                    self._last_audio_capture_time = time.time()
                     _consecutive_errors = 0
 
                     chunk = data
@@ -793,7 +799,7 @@ class TH9800Plugin:
                     proc.wait(timeout=2)
                 except Exception:
                     pass
-            if self._rx_running:
+            if self._rx_wanted():
                 print("  [TH9800-RX] arecord stopped — reopening in 1s")
                 time.sleep(1)
 
@@ -807,7 +813,7 @@ class TH9800Plugin:
         """
         if not self._pyaudio:
             return None, None
-        name_match = str(getattr(self._config, 'AIOC_DEVICE_NAME', 'All-In-One')).lower()
+        name_match = str(self._config.AIOC_DEVICE_NAME).lower()
 
         # Pass 1: find ALSA card number from /proc/asound/cards.
         # This is the reliable path — immune to PipeWire/WirePlumber state.
@@ -869,13 +875,13 @@ class TH9800Plugin:
 
     def _init_cat(self):
         """Connect to TH-9800 CAT TCP server."""
-        if not getattr(self._config, 'ENABLE_CAT_CONTROL', False):
+        if not self._config.ENABLE_TH9800:
             return
         try:
-            host = str(getattr(self._config, 'CAT_HOST', 'localhost'))
-            port = int(getattr(self._config, 'CAT_PORT', 9800))
-            password = str(getattr(self._config, 'CAT_PASSWORD', ''))
-            verbose = getattr(self._config, 'VERBOSE_LOGGING', False)
+            host = str(self._config.CAT_HOST)
+            port = int(self._config.CAT_PORT)
+            password = str(self._config.CAT_PASSWORD)
+            verbose = self._config.VERBOSE_LOGGING
             self._cat_client = RadioCATClient(host, port, password, verbose=verbose)
             if self._cat_client.connect():
                 print(f"  TH-9800: CAT connected ({host}:{port})")
@@ -899,7 +905,7 @@ class TH9800Plugin:
         if self._ptt_method == 'relay' or getattr(self._config, 'ENABLE_PTT_RELAY', False):
             try:
                 device = str(self._config.PTT_RELAY_DEVICE)
-                baud = int(getattr(self._config, 'PTT_RELAY_BAUD', 9600))
+                baud = int(self._config.PTT_RELAY_BAUD)
                 self._relay_ptt = RelayController(device, baud)
                 self._relay_ptt.open()
                 print(f"  TH-9800: PTT relay on {device}")
@@ -907,10 +913,10 @@ class TH9800Plugin:
                 print(f"  TH-9800: PTT relay error: {e}")
 
         # Radio power button relay
-        if getattr(self._config, 'ENABLE_RELAY_RADIO', False):
+        if self._config.ENABLE_RELAY_RADIO:
             try:
                 device = str(self._config.RELAY_RADIO_DEVICE)
-                baud = int(getattr(self._config, 'RELAY_RADIO_BAUD', 9600))
+                baud = int(self._config.RELAY_RADIO_BAUD)
                 self._relay_radio = RelayController(device, baud)
                 self._relay_radio.open()
                 print(f"  TH-9800: Radio power relay on {device}")
@@ -918,7 +924,7 @@ class TH9800Plugin:
                 print(f"  TH-9800: Radio relay error: {e}")
 
         # Charger relay (GPIO or serial)
-        if getattr(self._config, 'ENABLE_RELAY_CHARGER', False):
+        if self._config.ENABLE_RELAY_CHARGER:
             try:
                 # The form sets RELAY_CHARGER_CONTROL (gpio|serial) and
                 # CHARGER_RELAY_GPIO; this used to read RELAY_CHARGER_GPIO, a
@@ -931,7 +937,7 @@ class TH9800Plugin:
                     self._relay_charger = GPIORelayController(int(gpio))
                 else:
                     device = str(self._config.RELAY_CHARGER_DEVICE)
-                    baud = int(getattr(self._config, 'RELAY_CHARGER_BAUD', 9600))
+                    baud = int(self._config.RELAY_CHARGER_BAUD)
                     self._relay_charger = RelayController(device, baud)
                 self._relay_charger.open()
                 print(f"  TH-9800: Charger relay ready")
@@ -949,7 +955,7 @@ class TH9800Plugin:
         self._set_ptt(False, _from_tot=_from_tot)
         self._ptt_last_error = f'unkeyed: {why}'
         gw = self._gateway
-        if gw is not None and (getattr(gw, '_ptt_radio', None) or 'th9800') == 'th9800':
+        if gw is not None and (gw._ptt_radio or 'th9800') == 'th9800':
             # Otherwise the manual-PTT key still thinks it is on and the next
             # press "releases" a radio that is already released.
             gw.ptt_active = False
@@ -962,7 +968,7 @@ class TH9800Plugin:
 
     def _holds(self):
         if self._ptt_holds is None:
-            from gateway_link import PttHolds
+            from link_server import PttHolds
             self._ptt_holds = PttHolds()
         return self._ptt_holds
 
@@ -1017,7 +1023,6 @@ class TH9800Plugin:
             # the key failed: the unkey that follows must always be attempted.
             # "Not active, not ok" is an unkey still owed, see ptt_active.
             self._ptt_active = state_on
-            self._ptt_change_time = time.monotonic()
             if self._ptt_ok:
                 self._ptt_last_error = ''
             if not state_on:
@@ -1269,12 +1274,12 @@ class TH9800Plugin:
         if not self._processor or not self._config:
             return
         p = self._processor
-        p.enable_noise_gate = getattr(self._config, 'ENABLE_NOISE_GATE', True)
-        p.gate_threshold = getattr(self._config, 'NOISE_GATE_THRESHOLD', -50)
-        p.gate_attack = getattr(self._config, 'NOISE_GATE_ATTACK', 0.01)
-        p.gate_release = getattr(self._config, 'NOISE_GATE_RELEASE', 0.1)
-        p.enable_hpf = getattr(self._config, 'ENABLE_HIGHPASS_FILTER', True)
-        p.hpf_cutoff = getattr(self._config, 'HIGHPASS_CUTOFF_FREQ', 300)
-        p.enable_lpf = getattr(self._config, 'ENABLE_LOWPASS_FILTER', False)
-        p.lpf_cutoff = getattr(self._config, 'LOWPASS_CUTOFF_FREQ', 3000)
+        p.enable_noise_gate = self._config.ENABLE_NOISE_GATE
+        p.gate_threshold = self._config.NOISE_GATE_THRESHOLD
+        p.gate_attack = self._config.NOISE_GATE_ATTACK
+        p.gate_release = self._config.NOISE_GATE_RELEASE
+        p.enable_hpf = self._config.ENABLE_HIGHPASS_FILTER
+        p.hpf_cutoff = self._config.HIGHPASS_CUTOFF_FREQ
+        p.enable_lpf = self._config.ENABLE_LOWPASS_FILTER
+        p.lpf_cutoff = self._config.LOWPASS_CUTOFF_FREQ
 

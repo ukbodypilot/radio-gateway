@@ -6,6 +6,8 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from _cfg import stub_config  # noqa: E402
+from _gw import stub_gateway  # noqa: E402
 from _tmpdirs import mkdtemp  # noqa: E402
 import audio_sources  # noqa: E402
 import audio_bus  # noqa: E402
@@ -23,8 +25,8 @@ def check(name, cond, detail=''):
 
 
 def fake_gw(**cfg):
-    c = types.SimpleNamespace(AUDIO_CHANNELS=1, AUDIO_RATE=48000, **cfg)
-    return types.SimpleNamespace(config=c, playback_source=None)
+    c = stub_config(AUDIO_CHANNELS=1, AUDIO_RATE=48000, **cfg)
+    return stub_gateway(config=c, playback_source=None)
 
 
 print("\n1. BGM loops its bed seamlessly")

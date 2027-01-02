@@ -14,7 +14,6 @@ not re-render text that has not changed.
 from log_util import log_exc
 import json
 import os
-import tempfile
 import threading
 
 _PATH = os.path.expanduser('~/.config/radio-gateway/announcer.json')
@@ -94,40 +93,19 @@ def synthesize(gw, text, voice=''):
     text = (text or '').strip()
     if not text:
         return None, 'no message text'
-    engine = getattr(gw, 'tts_engine', None)
-    backend = getattr(gw, '_tts_backend', '')
+    from text_commands import render_tts_file, tts_snapshot
+    backend, engine = tts_snapshot(gw)
     if not engine:
         return None, 'TTS not available'
-    ps = getattr(gw, 'playback_source', None)
+    ps = gw.playback_source
     if ps is None:
         return None, 'playback source not available'
 
-    suffix = '.wav' if backend == 'kokoro' else '.mp3'
-    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False, prefix='announcer_')
-    tmp.close()
-    path = tmp.name
+    path, err = render_tts_file(gw, text, voice or None, backend, engine, prefix='announcer_')
+    if path is None:
+        return None, err
     try:
-        if backend == 'kokoro':
-            import soundfile as sf
-            vid = str(voice or getattr(gw.config, 'KOKORO_DEFAULT_VOICE', 'af_heart'))
-            lang_map = {'a': 'en-us', 'b': 'en-gb', 'j': 'ja', 'z': 'zh', 'e': 'es',
-                        'f': 'fr-fr', 'h': 'hi', 'i': 'it', 'p': 'pt-br'}
-            samples, rate = engine.create(
-                text, voice=vid, speed=1.0,
-                lang=lang_map.get(vid[0], 'en-us') if vid else 'en-us')
-            sf.write(path, samples, rate)
-        elif backend == 'edge':
-            import asyncio
-            from text_commands import _resolve_voice_index
-            n = _resolve_voice_index(gw, voice or None, gw.EDGE_TTS_VOICES)
-            asyncio.run(engine.Communicate(text, gw.EDGE_TTS_VOICES[n][0]).save(path))
-        else:
-            from text_commands import _resolve_voice_index
-            n = _resolve_voice_index(gw, voice or None, gw.TTS_VOICES)
-            lang, tld, _ = gw.TTS_VOICES[n]
-            engine(text, lang=lang, tld=tld, slow=False).save(path)
-
-        pcm = ps._decode_file(path, target_rms_db=getattr(gw.config, 'TTS_TARGET_RMS_DB', None))
+        pcm = ps._decode_file(path, target_rms_db=gw.config.TTS_TARGET_RMS_DB)
         if not pcm:
             return None, 'could not decode the synthesised audio'
         return pcm, ''
@@ -159,7 +137,7 @@ def valid_voice(gw, voice):
 
 def _pcm_for(gw, slot, text, voice):
     """Cached synthesis for one bed. Returns (pcm, error)."""
-    backend = getattr(gw, '_tts_backend', '')
+    backend = gw._tts_backend
     key = (str(text), str(voice), backend)
     hit = _cache.get(str(slot))
     if hit and hit[0] == key:
@@ -184,8 +162,8 @@ def on_bgm_changed(gw, state=None):
     Called whenever a bed starts or stops. No bed playing, no message for it,
     or the master switch off => the announcer goes quiet.
     """
-    src = getattr(gw, 'announcer_source', None)
-    bgm = getattr(gw, 'bgm_source', None)
+    src = gw.announcer_source
+    bgm = gw.bgm_source
     if src is None:
         return False, 'announcer source not available'
     st = state if state is not None else load()

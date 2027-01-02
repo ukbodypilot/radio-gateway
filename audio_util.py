@@ -447,6 +447,14 @@ def update_level(current, new_level, attack=1.0, decay=0.5):
     return int(current * (1 - decay) + new_level * decay)
 
 
+def decay_level(level, factor=0.7):
+    """One step of meter fall-off when no new audio arrived: level * factor,
+    as a non-negative int. The canonical decay; don't hand-roll
+    `max(0, int(x * 0.7))` (it had been copied to some 25 places, with
+    factors drifting between 0.5 and 0.9)."""
+    return max(0, int(level * factor))
+
+
 def pcm_level(pcm_bytes, current=0, gain=1.0):
     """One-call convenience: pcm → rms → level → smoothed.
 
@@ -488,6 +496,55 @@ def pcm_db(pcm_bytes):
     return 20.0 * _math.log10(rms / 32767.0)
 
 
+class VadGate:
+    """Voice-activity gate: an envelope follower on the chunk level with an
+    attack, a minimum open time and a release tail (VAD_* config keys).
+
+    One instance per audio stream. The listen bus and every other bus that
+    feeds Mumble each have their own (BusManager), so one bus's envelope
+    can't hold another's gate open. Used to be written out twice
+    (gateway check_vad and BusManager._mumble_sink_vad).
+    """
+
+    def __init__(self, envelope=-90.0):
+        self.envelope = envelope
+        self.active = False
+        self._open_time = 0.0
+        self._close_time = 0.0
+
+    def update(self, pcm, cfg, now=None):
+        """Feed one chunk; True while the gate is open (send it)."""
+        if not cfg.ENABLE_VAD:
+            return True
+        if not pcm:
+            return False
+        db_level = pcm_db(pcm)
+        chunks_per_second = max(1.0, cfg.AUDIO_RATE / cfg.AUDIO_CHUNK_SIZE)
+        coef = cfg.VAD_ATTACK if db_level > self.envelope else cfg.VAD_RELEASE
+        self.envelope += (db_level - self.envelope) * min(1.0, 1.0 / (coef * chunks_per_second))
+        now = _time.monotonic() if now is None else now
+        if self.envelope > cfg.VAD_THRESHOLD:
+            if not self.active:
+                self.active = True
+                self._open_time = now
+            # Speech again: the next dip gets a full release tail. Both old
+            # copies kept the first dip's start, so a second dip after a
+            # pause closed the gate at once, clipping the end of the over.
+            self._close_time = 0.0
+            return True
+        if not self.active:
+            return False
+        if now - self._open_time < cfg.VAD_MIN_DURATION:
+            return True
+        if self._close_time == 0.0:
+            self._close_time = now
+        if now - self._close_time < cfg.VAD_RELEASE:
+            return True
+        self.active = False
+        self._close_time = 0.0
+        return False
+
+
 def apply_gain(audio, gain):
     """Apply gain with tanh soft-clipping when gain > 1.
 
@@ -497,12 +554,15 @@ def apply_gain(audio, gain):
     instead of flat-topping. Small-signal region stays near-linear so quiet
     passages are still boosted; only the loudest samples round off.
 
-    Accepts `bytes` (int16 little-endian PCM) or a numpy int16 array; returns
-    the same type. No-op when gain == 1.0 (caller shouldn't need to check).
+    Accepts `bytes` (int16 little-endian PCM) or a numpy array (int16, or a
+    float array already in int16 scale); returns bytes for bytes, an int16
+    array otherwise. No-op for bytes/int16 when gain == 1.0 (callers needn't
+    check). Sources and sinks both boost through here, so a source pushed past
+    100% rounds off the same way a sink does (sources used to hard-clip).
     """
-    if gain == 1.0:
-        return audio
     _from_bytes = isinstance(audio, (bytes, bytearray, memoryview))
+    if gain == 1.0 and (_from_bytes or audio.dtype == np.int16):
+        return audio
     arr_f32 = (np.frombuffer(audio, dtype=np.int16).astype(np.float32)
                if _from_bytes else audio.astype(np.float32))
     if gain > 1.0:
@@ -537,7 +597,7 @@ class AudioProcessor:
         self.gate_attack = 0.01       # seconds
         self.gate_release = 0.1       # seconds
         self.enable_agc = False       # Automatic gain control, last in the
-                                      # chain. See _apply_agc.
+                                      # chain. See _apply_level.
         self.agc_gain_db = 0.0        # current AGC gain (state)
         self.agc_limited = 0          # chunks where the clip guard cut gain
         self.enable_comp = False      # Compressor after the AGC. See _apply_comp.
@@ -566,7 +626,6 @@ class AudioProcessor:
         self.highpass_state = None
         self.lowpass_state = None
         self.gate_envelope = 0.0
-        self.dfn_stream = None
         # Off-tick denoise worker + fixed-lag delay line (see _apply_dfn).
         # The tick hands chunk N to the worker and emits chunk N-DN_LAG:
         # the denoised copy if the worker finished it, else the DRY copy of
@@ -604,9 +663,8 @@ class AudioProcessor:
             print(f"  [AudioProcessor] rejecting unknown dfn_engine '{engine}'")
             return
         self.dfn_engine = engine
-        # Worker owns the stream — signal it to rebuild. We can't just
-        # close the stream here since we don't hold the worker's lock.
-        self._dn_engine_dirty = True
+        # The worker owns the stream and rebuilds it when the next chunk
+        # arrives tagged with a different engine (see _dn_worker_loop).
 
     def reset_state(self):
         """Reset all filter states (e.g. when source restarts)."""
@@ -741,6 +799,7 @@ class AudioProcessor:
             settle_filter_state(self.highpass_state)
             return np.clip(filtered, -32768, 32767).astype(np.int16).tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
     def _apply_lpf(self, pcm_data):
@@ -768,6 +827,7 @@ class AudioProcessor:
             settle_filter_state(self.lowpass_state)
             return np.clip(filtered, -32768, 32767).astype(np.int16).tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
     def _apply_dfn(self, pcm_data):
@@ -862,7 +922,6 @@ class AudioProcessor:
         if self._dn_lock is None:
             self._dn_lock = threading.Lock()
             self._dn_evt = threading.Event()
-        self._dn_engine_dirty = False
         self._dn_running = True
         self._dn_thread = threading.Thread(
             target=self._dn_worker_loop, daemon=True,
@@ -1026,7 +1085,7 @@ class AudioProcessor:
         if rms_db > self.AGC_FLOOR_DBFS:
             want = max(self.AGC_MIN_GAIN_DB,
                        min(self.AGC_MAX_GAIN_DB, self.AGC_TARGET_DBFS - rms_db))
-            dt = n / float(getattr(self.config, 'AUDIO_RATE', 48000) or 48000)
+            dt = n / float(self.config.AUDIO_RATE or 48000)
             tc = self.AGC_ATTACK_S if want < g0 else self.AGC_RELEASE_S
             g1 = g0 + (want - g0) * (1.0 - _math.exp(-dt / tc))
         return g0, g1
@@ -1050,15 +1109,6 @@ class AudioProcessor:
             _m.agc_limited_total.labels(bus=getattr(self, 'name', 'unknown')).inc()
         except Exception:
             log_exc()
-
-    def _apply_agc(self, pcm_data):
-        """AGC alone (kept for callers and tests): see _apply_level."""
-        comp, self.enable_comp = self.enable_comp, False
-        agc, self.enable_agc = self.enable_agc, True
-        try:
-            return self._apply_level(pcm_data)
-        finally:
-            self.enable_comp, self.enable_agc = comp, agc
 
     def _apply_comp(self, y, level_db):
         """Feed-forward soft-knee compressor on float samples (int16 scale).
@@ -1144,6 +1194,7 @@ class AudioProcessor:
             self.gate_envelope = float(env)
             return gated.tobytes()
         except Exception:
+            log_exc()
             return pcm_data
 
 

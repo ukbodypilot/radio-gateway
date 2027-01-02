@@ -18,6 +18,36 @@ from web import auth_guard
 _REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+_CONTAINER_NETS = None
+_CONTAINER_IFACE_PREFIXES = ('docker', 'br-', 'veth', 'cni', 'podman', 'virbr', 'lxc', 'lxd')
+
+
+def _container_nets():
+    """Subnets of this machine's container bridge interfaces, read once from
+    `ip -o addr`. Empty if `ip` isn't there."""
+    global _CONTAINER_NETS
+    if _CONTAINER_NETS is None:
+        import ipaddress
+        import subprocess
+        nets = []
+        try:
+            out = subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True,
+                                 text=True, timeout=3).stdout
+            for line in out.splitlines():
+                f = line.split()
+                # "5: docker0    inet 172.17.0.1/16 brd ... scope global docker0"
+                if len(f) >= 4 and f[2] in ('inet', 'inet6') and \
+                        f[1].rstrip(':').startswith(_CONTAINER_IFACE_PREFIXES):
+                    try:
+                        nets.append(ipaddress.ip_interface(f[3]).network)
+                    except ValueError:
+                        pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _CONTAINER_NETS = tuple(nets)
+    return _CONTAINER_NETS
+
+
 class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     """Request handler for the web UI, API and WebSocket endpoints.
 
@@ -35,8 +65,31 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
     password = ''     # WEB_CONFIG_PASSWORD; empty means no auth
     tunnel_allow_open = False  # WEB_TUNNEL_ALLOW_NO_PASSWORD
     lan_no_login = False       # WEB_LAN_NO_LOGIN
+    allowed_hosts = ()         # WEB_ALLOWED_HOSTS, parsed by host_check.parse_allowed
+    csp = ''                   # WEB_CSP: '' = DEFAULT_CSP, 'off', or a policy of your own
 
     protocol_version = "HTTP/1.1"  # Required for WebSocket upgrade
+
+    # Socket timeout for reading the request line, headers and body, and for
+    # writes to a client that stopped reading. A client that went quiet used
+    # to hold its thread forever. WebSocket and stream handlers set their own.
+    timeout = 60
+
+    # Loose on purpose: the pages use inline scripts and handlers, Leaflet from
+    # unpkg, OSM tiles, and the shell frames APP_LINKS on other hosts. blob: is
+    # the PCM player's AudioWorklet (shell.js); only our own script can make one,
+    # and browsers check a worklet against script-src, not worker-src. What it
+    # still stops: scripts from anywhere else, plugins, <base> and form
+    # hijacking, and other sites framing the UI (clickjacking /desk or /radio).
+    # {ws} becomes this request's own ws:// and wss:// origins.
+    DEFAULT_CSP = ("default-src 'self'; "
+                   "script-src 'self' 'unsafe-inline' blob: https://unpkg.com; "
+                   "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+                   "img-src 'self' data: blob: https:; font-src 'self' data:; "
+                   "connect-src 'self' {ws}; media-src 'self' blob: data:; "
+                   "worker-src 'self' blob:; frame-src 'self' http: https:; "
+                   "object-src 'none'; base-uri 'self'; form-action 'self'; "
+                   "frame-ancestors 'self'")
 
     def end_headers(self):
         # For non-WebSocket responses, close connection to avoid
@@ -44,17 +97,51 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         if not self._upgrading_ws:
             self.send_header('Connection', 'close')
             self.close_connection = True
+            self._security_headers()
         super().end_headers()
+
+    def _security_headers(self):
+        """nosniff, framing and CSP on everything the gateway itself serves.
+        Proxied apps (Grafana, Family Locator ...) keep their own headers: a
+        policy written for these pages would break theirs."""
+        if self._proxied or getattr(self, 'headers', None) is None:
+            return
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'same-origin')
+        policy = (self.csp or '').strip()
+        if policy.lower() == 'off':
+            return
+        if not policy:
+            host = ''.join(ch for ch in self.headers.get('Host', '') if ch.isalnum() or ch in '.-:[]')
+            ws = f'ws://{host} wss://{host}' if host else ''
+            policy = self.DEFAULT_CSP.replace('{ws}', ws)
+        if 'frame-ancestors' not in (self.csp or ''):
+            # A frame-ancestors list of your own in WEB_CSP replaces this.
+            self.send_header('X-Frame-Options', 'SAMEORIGIN')
+        self.send_header('Content-Security-Policy', policy)
 
     def setup(self):
         super().setup()
         self._upgrading_ws = False
+        self._proxied = False
+        # HTTPS: the TLS handshake runs here, on this request's own thread and
+        # under the timeout above. It used to run in accept(), on the one
+        # thread that takes new connections, so one stalled client blocked
+        # everyone (the socket is wrapped with do_handshake_on_connect=False).
+        do_hs = getattr(self.connection, 'do_handshake', None)
+        if do_hs is not None:
+            do_hs()
 
     def log_message(self, format, *args):
         pass  # Suppress request logging
 
     # ── Access control ───────────────────────────────────────────
     # _check_access() runs first on every request. In order:
+    #   0. Host check (DNS rebinding, web/host_check.py). A Host header that
+    #      doesn't name this gateway gets 421, except on the routes below that
+    #      are open to everyone anyway (endpoint updates, /ws/link, the Family
+    #      Locator user pages), so endpoints that know the gateway by some
+    #      other name keep working.
     #   1. Cross-site check (CSRF). A POST or WebSocket upgrade whose Origin
     #      is not this server is refused, and so is a cross-site GET that
     #      isn't a top-level visit to a page. Browsers attach Basic auth
@@ -98,14 +185,14 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _check_access(self):
         path = self.path.split('?', 1)[0]
+        if path in self._ENDPOINT_UPDATE_PATHS or path == self._LINK_WS_PATH:
+            return self._check_same_origin(path)
+        if self._login_free(path):
+            return self._check_same_origin(path)
+        if not self._check_host():
+            return False
         if not self._check_same_origin(path):
             return False
-        if path in self._ENDPOINT_UPDATE_PATHS:
-            return True
-        if path == self._LINK_WS_PATH:
-            return True
-        if self._login_free(path):
-            return True
         # Prometheus on the box scrapes /metrics with no credentials.
         if path == '/metrics' and self._from_this_box():
             return True
@@ -121,11 +208,49 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return True
         return self._check_auth()
 
+    def _tunnel_hosts(self):
+        gw = getattr(self.parent, 'gateway', None)
+        tunnel = getattr(gw, 'cloudflare_tunnel', None)
+        if not tunnel:
+            return ()
+        try:
+            url = tunnel.get_url()
+        except Exception:
+            log_exc()
+            return ()
+        if not url:
+            return ()
+        from urllib.parse import urlsplit
+        return (urlsplit(url).netloc,)
+
+    def _check_host(self):
+        from web import host_check
+        host = self.headers.get('Host', '')
+        if host_check.is_allowed(host, self.allowed_hosts, self._tunnel_hosts()):
+            return True
+        shown = ''.join(ch if ' ' < ch <= '~' else '?' for ch in host)[:80]
+        msg = (f"Unknown host name {shown!r}. If this is your gateway, add it to "
+               "WEB_ALLOWED_HOSTS in gateway_config.txt.")
+        print(f"  [WebConfig] 421 {self.command} {self.path.split('?', 1)[0][:60]} "
+              f"from {self.client_address[0]}: unknown Host {shown!r}")
+        try:
+            body = msg.encode('utf-8')
+            self.send_response(421)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return False
+
     _HOME_NETS = None
 
     def _from_home_network(self):
         """The TCP peer itself is a LAN or Tailscale address (never loopback, so never
-        the tunnel). Headers are not consulted: they can be forged, the socket can't."""
+        the tunnel). Headers are not consulted: they can be forged, the socket can't.
+        Docker and Podman bridges on this machine (172.17.0.0/16 and friends sit
+        inside 172.16.0.0/12) are not the home network: a container must log in."""
         import ipaddress
         if GatewayRequestHandler._HOME_NETS is None:
             GatewayRequestHandler._HOME_NETS = [ipaddress.ip_network(n) for n in (
@@ -137,6 +262,8 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return False
         if a.version == 6 and a.ipv4_mapped:
             a = a.ipv4_mapped
+        if any(a in n for n in _container_nets()):
+            return False
         return any(a in n for n in GatewayRequestHandler._HOME_NETS)
 
     def _from_this_box(self):
@@ -158,16 +285,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         """host[:port] values that count as this server, lower case."""
         hosts = {self.headers.get('Host', ''),
                  self.headers.get('X-Forwarded-Host', '')}
-        gw = getattr(self.parent, 'gateway', None)
-        tunnel = getattr(gw, 'cloudflare_tunnel', None)
-        try:
-            url = tunnel.get_url() if tunnel else None
-        except Exception:
-            log_exc()
-            url = None
-        if url:
-            from urllib.parse import urlsplit
-            hosts.add(urlsplit(url).netloc)
+        hosts.update(self._tunnel_hosts())
         return {h.strip().lower() for h in hosts if h and h.strip()}
 
     def _check_same_origin(self, path):
@@ -312,7 +430,6 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/dashboard/endpoints': 'dash_endpoints.html',
         '/dashboard/services': 'dash_services.html',
         '/dashboard/operate': 'dash_operate.html',
-        '/controls': 'controls.html',
         '/sdr': 'sdr.html',
         '/d75': 'd75.html',
         '/ic7100': 'ic7100.html',
@@ -473,18 +590,24 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         import os
 
+        # /controls was a second copy of the Operate and Endpoints pages that
+        # nothing linked to; old bookmarks land on the dashboard's Operate.
+        if self.path.split('?', 1)[0] == '/controls':
+            self.send_response(302)
+            self.send_header('Location', '/dashboard/operate')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+
         # Serve static HTML pages
         if self.path in self._STATIC_PAGES:
             _fname = self._STATIC_PAGES[self.path]
             _p = os.path.join(_REPO_DIR, 'web_pages', _fname)
+            from web.static import send_file
             try:
-                with open(_p, 'rb') as _f:
-                    _body = _f.read()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Cache-Control', 'no-cache')
-                self.end_headers()
-                self.wfile.write(_body)
+                send_file(self, _p, 'text/html; charset=utf-8')
+            except BrokenPipeError:
+                pass
             except Exception:
                 self.send_response(500)
                 self.end_headers()
@@ -529,6 +652,7 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/gpscmd':                     'p:handle_gpscmd',
         '/kv4pcmd':                    'p:handle_kv4pcmd',
         '/linkcmd':                    'p:handle_linkcmd',
+        '/testtone':                   'p:handle_testtone',
         '/catcmd':                     'p:handle_catcmd',
         '/sdrcmd':                     'p:handle_sdrcmd',
         '/tracecmd':                   'p:handle_tracecmd',
@@ -538,7 +662,6 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         '/soundboard/categories':      'p:handle_soundboard_categories',
         '/tts/engine':                 'p:handle_tts_engine',
         '/recordingsdelete':           'p:handle_recordingsdelete',
-        '/exit':                       'p:handle_exit',
         '/routing/cmd':                'p:handle_routing_cmd',
         '/desk/cmd':                   'p:handle_desk_cmd',
         # Exact match wins before the '/loop/' prefix below.
@@ -565,8 +688,50 @@ class GatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         ('/speakers/',   'k:handle_speakers_post'),
     )
 
+    # Request bodies: 1 MB unless the route takes more. Handlers read
+    # Content-Length bytes as given, so this is where a 4 GB claim, a negative
+    # one (rfile.read(-1) waits for EOF) or a non-number is turned away.
+    BODY_LIMIT = 1024 * 1024
+    _BODY_LIMITS = (
+        ('/netplayer/upload', 61 * 1024 * 1024),   # sources.netplayer.MAX_UPLOAD_BYTES + form overhead
+        ('/pat/', 64 * 1024 * 1024),               # Winlink attachments
+        ('/family/', 64 * 1024 * 1024),
+        ('/grafana/', 16 * 1024 * 1024),
+        ('/tesla/', 16 * 1024 * 1024),
+        ('/prometheus/', 16 * 1024 * 1024),
+    )
+
+    def _body_ok(self):
+        raw = self.headers.get('Content-Length')
+        if raw is None:
+            return True
+        try:
+            n = int(raw)
+        except ValueError:
+            n = -1
+        path = self.path.split('?', 1)[0]
+        limit = next((lim for pfx, lim in self._BODY_LIMITS if path.startswith(pfx)), self.BODY_LIMIT)
+        if 0 <= n <= limit:
+            return True
+        code, msg = (413, f'Request body over {limit // 1024} KB.') if n > limit else \
+            (400, 'Bad Content-Length.')
+        print(f"  [WebConfig] {code} {self.command} {path[:60]} from {self.client_address[0]}: "
+              f"Content-Length {raw[:20]!r}")
+        try:
+            body = msg.encode()
+            self.send_response(code)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return False
+
     def do_POST(self):
         if not self._check_access():
+            return
+        if not self._body_ok():
             return
         if self._dispatch(self._POST_EXACT, self._POST_QEXACT, self._POST_PREFIX):
             return
@@ -603,6 +768,10 @@ class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         # unreadable noise. Swallow that one; defer everything
         # else to the base implementation.
         _et, _ev, _ = sys.exc_info()
-        if isinstance(_ev, (BrokenPipeError, ConnectionResetError)):
+        import ssl
+        # ssl.SSLError / timeouts: a client that failed or stalled the TLS
+        # handshake (now done on the request thread, see setup()).
+        if isinstance(_ev, (BrokenPipeError, ConnectionResetError, ssl.SSLError,
+                            TimeoutError)):
             return
         super().handle_error(request, client_address)

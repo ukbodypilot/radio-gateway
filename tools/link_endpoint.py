@@ -296,7 +296,7 @@ def apply_gain(pcm, gain):
 # ---------------------------------------------------------------------------
 
 # The files the gateway's update bundle may contain. MUST stay identical to
-# _ENDPOINT_FILES in web_routes_get.py, in the same order (see below). The
+# _ENDPOINT_FILES in web_routes_updates.py, in the same order (see below). The
 # updater writes nothing else: a bundle entry outside this list, such as
 # "../../.bashrc", is ignored.
 _UPDATE_FILES = ['gateway_link.py', 'link_endpoint.py', 'log_shipper.py',
@@ -315,7 +315,7 @@ def _update_files():
 def _compute_local_version():
     """Compute hash of local endpoint files.
 
-    This list MUST stay identical to _ENDPOINT_FILES in web_routes_get.py,
+    This list MUST stay identical to _ENDPOINT_FILES in web_routes_updates.py,
     in the same order — the gateway hashes its copies the same way and the
     two are compared directly. They had drifted (log_shipper.py was missing
     here), so the hashes could never match: every check logged "New version
@@ -540,12 +540,7 @@ class PttLease:
                 self.heard()        # one attempt per silence; it retries by itself
 
 
-def main():
-    # The units start us with `python3 -u`, but every self-restart (os.execv with sys.argv) loses it, and the journal
-    # then got its lines in ~15 min blocks with the wrong times. Ask for live lines here, however we were started.
-    for _stream in (sys.stdout, sys.stderr):
-        _stream.reconfigure(line_buffering=True)
-
+def _build_arg_parser():
     parser = argparse.ArgumentParser(
         description='Gateway Link Endpoint -- connect to a Radio Gateway master '
                     'and stream duplex audio.',
@@ -584,6 +579,316 @@ def main():
     parser.add_argument('--list-devices', action='store_true',
                         help='List available audio devices and exit')
 
+    return parser
+
+
+def _startup_update_check(args):
+    """Self-update before anything starts: the LAN gateway first, then the
+    tunnel. Restarts this process (with --no-update) if new code came."""
+    _update_url = None
+    if args.server:
+        _host = args.server.rsplit(':', 1)[0]
+        _update_url = f'http://{_host}:8080'
+    if _update_url and _check_for_update(_update_url):
+        os.execv(sys.executable, [sys.executable] + sys.argv + ['--no-update'])
+    elif args.tunnel_url:
+        # Try via tunnel (convert wss:// ws link to https:// base)
+        _tun = args.tunnel_url.replace('wss://', 'https://').replace('ws://', 'http://')
+        _tun = _tun.replace('/ws/link', '')
+        if _check_for_update(_tun):
+            os.execv(sys.executable, [sys.executable] + sys.argv + ['--no-update'])
+
+
+def _load_cached_settings(path):
+    """settings.json next to this file (the tunnel URL cache), or {}."""
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def _resolve_server(args):
+    """(host, port) from --server, or found by mDNS; (None, None) if
+    neither, leaving the tunnel as the way in."""
+    if args.server:
+        return parse_server(args.server)
+    print("[Endpoint] No --server specified — discovering gateway via mDNS...")
+    result = discover_gateway(timeout=10)
+    if result:
+        return result
+    print("[Endpoint] mDNS discovery failed — will use tunnel fallback")
+    return None, None
+
+
+def _make_tunnel_resolver(args, settings, settings_path):
+    """A function that fetches the tunnel URL from Google Drive via rclone
+    and caches it in settings.json; None if it can't."""
+    def _resolve_tunnel_url():
+        try:
+            cmd = ['rclone']
+            if args.rclone_config:
+                cmd += ['--config', args.rclone_config]
+            cmd += ['cat', f'{args.gdrive_remote}:{args.gdrive_folder}/tunnel_url.json']
+            r = __import__('subprocess').run(cmd, capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                data = json.loads(r.stdout)
+                url = data.get('ws_link')
+                if url:
+                    print(f"  [Link] Tunnel URL from Drive: {url}")
+                    # Cache it
+                    settings['tunnel_url'] = url
+                    try:
+                        with open(settings_path, 'w') as f:
+                            json.dump(settings, f, indent=2)
+                    except Exception:
+                        log_exc()
+                    return url
+        except Exception as e:
+            print(f"  [Link] Drive URL fetch failed: {e}")
+        return None
+    return _resolve_tunnel_url
+
+
+def _plugin_config(args):
+    """The plugin's config: device, rate, gain, plus --plugin-config-json.
+    Exits on a bad JSON value."""
+    plugin_config = {
+        'device': args.device,
+        'rate': args.rate,
+        'gain': args.gain,
+    }
+    if args.plugin_config_json:
+        try:
+            extra = json.loads(args.plugin_config_json)
+            if not isinstance(extra, dict):
+                raise ValueError('--plugin-config-json must decode to a JSON object')
+            plugin_config.update(extra)
+        except Exception as _e:
+            print(f"[Endpoint] --plugin-config-json parse error: {_e}")
+            sys.exit(1)
+    return plugin_config
+
+
+def _start_plugin(plugin, plugin_config, args, shutdown_requested):
+    """Set the plugin up; if that fails, keep retrying every 10 s in the
+    background. Returns an Event that is set once it is ready."""
+    _plugin_ready = threading.Event()
+    try:
+        plugin.setup(plugin_config)
+        _plugin_ready.set()
+        print(f"[Endpoint] Plugin '{plugin.name}' ready "
+              f"(device={args.device or 'default'}, rate={args.rate}, gain={args.gain})")
+    except Exception as e:
+        print(f"[Endpoint] Plugin setup failed: {e} — will retry in background")
+
+        def _plugin_retry():
+            while not shutdown_requested.is_set():
+                shutdown_requested.wait(10)
+                if shutdown_requested.is_set():
+                    break
+                try:
+                    plugin.setup(plugin_config)
+                    _plugin_ready.set()
+                    print(f"[Endpoint] Plugin '{plugin.name}' ready (delayed)")
+                    return
+                except Exception as _e:
+                    print(f"[Endpoint] Plugin retry failed: {_e}")
+
+        threading.Thread(target=_plugin_retry, daemon=True, name="plugin-retry").start()
+    return _plugin_ready
+
+
+def _make_command_handler(plugin, lease, get_client, restart_self):
+    """on_command for the link client: restart / reboot_host here, PTT
+    through the lease, everything else to the plugin; each ACKed with the
+    gateway's _cmd_id."""
+    def on_command_from_master(cmd):
+        """Called from reader thread when master sends a command."""
+        cmd_str = cmd.get('cmd', str(cmd)) if isinstance(cmd, dict) else str(cmd)
+        # Server-side waiter correlation: if the gateway tagged this cmd with
+        # an _cmd_id, echo it back in the ACK so it can match up.
+        cmd_id = cmd.get('_cmd_id') if isinstance(cmd, dict) else None
+        lease.heard()
+
+        # Restart command — ACK then os.execv
+        if cmd_str == 'restart':
+            print(f"[Endpoint] Restart requested by gateway")
+            try:
+                get_client().send_ack('restart', {"ok": True}, cmd_id=cmd_id)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            restart_self(sys.argv)
+
+        # Reboot host command — ACK then sudo reboot
+        if cmd_str == 'reboot_host':
+            print(f"[Endpoint] Host reboot requested by gateway")
+            try:
+                get_client().send_ack('reboot_host', {"ok": True}, cmd_id=cmd_id)
+            except Exception:
+                pass
+            lease.release('rebooting')
+            time.sleep(0.5)
+            import subprocess as _sp
+            _sp.Popen(['sudo', 'reboot'])
+            return
+
+        result = plugin.execute(cmd) if cmd_str != 'ptt' else lease.ptt(cmd)
+        ok = result.get('ok', False) if isinstance(result, dict) else False
+        # High-volume routine commands (knob chase, periodic status)
+        # flood the log if every OK is printed. Print only failures and
+        # a small whitelist of "interesting" one-shots so the log stays
+        # readable during normal GUI interaction.
+        # Hold-to-talk keepalives arrive every 500 ms: only log their failures.
+        quiet_ok = isinstance(cmd, dict) and bool(cmd.get('keepalive'))
+        if not ok or (cmd_str in _LOUD_OK_CMDS and not quiet_ok):
+            print(f"[Endpoint] Command: {cmd_str} -> {'OK' if ok else result}")
+        # Send ACK back to master with the result
+        try:
+            get_client().send_ack(cmd_str,
+                            result if isinstance(result, dict) else {"ok": False},
+                            cmd_id=cmd_id)
+        except Exception as e:
+            print(f"[Endpoint] ACK send error: {e}")
+    return on_command_from_master
+
+
+def _on_status_from_master(status):
+    """Status / heartbeat from the gateway: heartbeats are silent."""
+    stype = status.get('type', '') if isinstance(status, dict) else ''
+    if stype != 'heartbeat':
+        print(f"[Endpoint] Status from master: {status}")
+
+
+_UPDATE_CHECK_INTERVAL = 300  # reconnect update check at most every 5 minutes
+
+
+def _make_reconnect_update_check(host, restart_self):
+    """on_connect for the link client: look for new code on (re)connect,
+    at most every _UPDATE_CHECK_INTERVAL."""
+    _last_update_check = [0.0]
+
+    def on_connect_from_master():
+        """Called on each (re)connect. Check for code updates."""
+        now = time.time()
+        if now - _last_update_check[0] < _UPDATE_CHECK_INTERVAL:
+            return
+        _last_update_check[0] = now
+        _url = f'http://{host}:8080' if host else None
+        if _url:
+            try:
+                if _check_for_update(_url):
+                    print("[Update] New code installed, restarting...")
+                    # Remove --no-update from argv if present for clean restart
+                    restart_self([a for a in sys.argv if a != '--no-update'])
+            except Exception as e:
+                print(f"[Update] Reconnect update check failed: {e}")
+    return on_connect_from_master
+
+
+def _periodic_update_checker(host, lease, restart_self):
+    """Every hour, connected or not: restart on new code, between overs."""
+    time.sleep(3600)  # first check after 1 hour
+    while True:
+        _url = f'http://{host}:8080' if host else None
+        if _url:
+            try:
+                if _check_for_update(_url):
+                    print("[Update] Periodic check: new code installed, restarting...")
+                    while lease.held:       # not in the middle of an over
+                        time.sleep(1)
+                    restart_self([a for a in sys.argv if a != '--no-update'])
+            except Exception as e:
+                print(f"[Update] Periodic check failed: {e}")
+        time.sleep(3600)
+
+
+class _AudioLoopDiag:
+    """Counters for the capture loop, printed every INTERVAL seconds only
+    when something is worth noticing: a slow read/send, or every
+    HEARTBEAT_EVERY-th interval as a liveness heartbeat. The nominal state
+    ("all reads were null, no sends") used to print every 10 s with no
+    actionable info."""
+
+    INTERVAL = 10.0
+    HEARTBEAT_EVERY = 30          # print every Nth interval = ~5 min
+
+    def __init__(self, now):
+        self._since = now
+        self._silent_intervals = 0    # consecutive nominal intervals
+        self._reset()
+
+    def _reset(self):
+        self.reads = self.nulls = self.sends = 0
+        self.slow_reads = self.slow_sends = 0
+        self.max_read = self.max_send = 0.0
+
+    def sent(self, ms):
+        self.sends += 1
+        if ms > 10:
+            self.slow_sends += 1
+        self.max_send = max(self.max_send, ms)
+
+    def read(self, ms):
+        self.reads += 1
+        if ms > 80:
+            self.slow_reads += 1
+        self.max_read = max(self.max_read, ms)
+
+    def tick(self, now):
+        """Print this interval's line if due and worth it, then start the next."""
+        if now - self._since < self.INTERVAL:
+            return
+        anomaly = (self.slow_reads or self.slow_sends or
+                   self.max_read > 50 or self.max_send > 50)
+        self._silent_intervals += 1
+        heartbeat = self._silent_intervals >= self.HEARTBEAT_EVERY
+        if anomaly or heartbeat:
+            tag = ' (heartbeat)' if (heartbeat and not anomaly) else ''
+            print(f"[Endpoint-DIAG] {self.INTERVAL:.0f}s: "
+                  f"reads={self.reads} nulls={self.nulls} sends={self.sends} "
+                  f"slow_read={self.slow_reads} (max={self.max_read:.0f}ms) "
+                  f"slow_send={self.slow_sends} (max={self.max_send:.0f}ms)"
+                  f"{tag}")
+            self._silent_intervals = 0
+        self._since = now
+        self._reset()
+
+
+def _run_audio_loop(plugin, client, gain, plugin_ready, shutdown_requested):
+    """Capture from the plugin and send to the gateway until shut down."""
+    use_gain = gain != 1.0
+    diag = _AudioLoopDiag(time.monotonic())
+    while not shutdown_requested.is_set():
+        if not plugin_ready.is_set():
+            time.sleep(0.5)
+            continue
+        _t0 = time.monotonic()
+        pcm, _ptt = plugin.get_audio()
+        _read_ms = (time.monotonic() - _t0) * 1000
+
+        if pcm and client.connected:
+            if use_gain:
+                pcm = apply_gain(pcm, gain)
+            _t1 = time.monotonic()
+            client.send_audio(pcm)
+            diag.sent((time.monotonic() - _t1) * 1000)
+        elif not pcm:
+            diag.nulls += 1
+            time.sleep(0.01)
+
+        diag.read(_read_ms)
+        diag.tick(time.monotonic())
+
+
+def main():
+    # The units start us with `python3 -u`, but every self-restart (os.execv with sys.argv) loses it, and the journal
+    # then got its lines in ~15 min blocks with the wrong times. Ask for live lines here, however we were started.
+    for _stream in (sys.stdout, sys.stderr):
+        _stream.reconfigure(line_buffering=True)
+
+    parser = _build_arg_parser()
     args = parser.parse_args()
     global _ENDPOINT_NAME, _ENDPOINT_KIND
     _ENDPOINT_NAME = args.name
@@ -609,70 +914,16 @@ def main():
         print(f"[LogShipper] not available, continuing without log shipping: {_e}")
         _log_shipper = None
 
-    # Self-update check — try LAN gateway first, then tunnel URL
     if not args.no_update:
-        _update_url = None
-        if args.server:
-            _host = args.server.rsplit(':', 1)[0]
-            _update_url = f'http://{_host}:8080'
-        if _update_url and _check_for_update(_update_url):
-            os.execv(sys.executable, [sys.executable] + sys.argv + ['--no-update'])
-        elif args.tunnel_url:
-            # Try via tunnel (convert wss:// ws link to https:// base)
-            _tun = args.tunnel_url.replace('wss://', 'https://').replace('ws://', 'http://')
-            _tun = _tun.replace('/ws/link', '')
-            if _check_for_update(_tun):
-                os.execv(sys.executable, [sys.executable] + sys.argv + ['--no-update'])
+        _startup_update_check(args)
 
-    # Load cached settings
     _settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.json')
-    _settings = {}
-    try:
-        with open(_settings_path) as f:
-            _settings = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
-
-    # Resolve server address
-    host, port = None, None
-    if args.server:
-        host, port = parse_server(args.server)
-    else:
-        print("[Endpoint] No --server specified — discovering gateway via mDNS...")
-        result = discover_gateway(timeout=10)
-        if result:
-            host, port = result
-        else:
-            print("[Endpoint] mDNS discovery failed — will use tunnel fallback")
+    _settings = _load_cached_settings(_settings_path)
+    host, port = _resolve_server(args)
 
     # Resolve tunnel URL: CLI → settings cache → Google Drive
     ws_url = args.tunnel_url or _settings.get('tunnel_url')
-
-    def _resolve_tunnel_url():
-        """Fetch tunnel URL from Google Drive via rclone."""
-        try:
-            cmd = ['rclone']
-            if args.rclone_config:
-                cmd += ['--config', args.rclone_config]
-            cmd += ['cat', f'{args.gdrive_remote}:{args.gdrive_folder}/tunnel_url.json']
-            r = __import__('subprocess').run(cmd, capture_output=True, text=True, timeout=30)
-            if r.returncode == 0:
-                data = json.loads(r.stdout)
-                url = data.get('ws_link')
-                if url:
-                    print(f"  [Link] Tunnel URL from Drive: {url}")
-                    # Cache it
-                    _settings['tunnel_url'] = url
-                    try:
-                        with open(_settings_path, 'w') as f:
-                            json.dump(_settings, f, indent=2)
-                    except Exception:
-                        log_exc()
-                    return url
-        except Exception as e:
-            print(f"  [Link] Drive URL fetch failed: {e}")
-        return None
-
+    _resolve_tunnel_url = _make_tunnel_resolver(args, _settings, _settings_path)
     # If no URL at all, try Drive now
     if not ws_url and not host:
         ws_url = _resolve_tunnel_url()
@@ -698,47 +949,7 @@ def main():
     # Load and set up plugin
     print(f"[Endpoint] Loading plugin: {args.plugin}")
     plugin = load_plugin(args.plugin)
-
-    plugin_config = {
-        'device': args.device,
-        'rate': args.rate,
-        'gain': args.gain,
-    }
-    if args.plugin_config_json:
-        import json as _json
-        try:
-            extra = _json.loads(args.plugin_config_json)
-            if not isinstance(extra, dict):
-                raise ValueError('--plugin-config-json must decode to a JSON object')
-            plugin_config.update(extra)
-        except Exception as _e:
-            print(f"[Endpoint] --plugin-config-json parse error: {_e}")
-            sys.exit(1)
-
-    # Try plugin setup — if it fails, retry in background thread
-    _plugin_ready = threading.Event()
-    try:
-        plugin.setup(plugin_config)
-        _plugin_ready.set()
-        print(f"[Endpoint] Plugin '{plugin.name}' ready "
-              f"(device={args.device or 'default'}, rate={args.rate}, gain={args.gain})")
-    except Exception as e:
-        print(f"[Endpoint] Plugin setup failed: {e} — will retry in background")
-
-        def _plugin_retry():
-            while not shutdown_requested.is_set():
-                shutdown_requested.wait(10)
-                if shutdown_requested.is_set():
-                    break
-                try:
-                    plugin.setup(plugin_config)
-                    _plugin_ready.set()
-                    print(f"[Endpoint] Plugin '{plugin.name}' ready (delayed)")
-                    return
-                except Exception as _e:
-                    print(f"[Endpoint] Plugin retry failed: {_e}")
-
-        threading.Thread(target=_plugin_retry, daemon=True, name="plugin-retry").start()
+    _plugin_ready = _start_plugin(plugin, _plugin_config(args), args, shutdown_requested)
 
     lease = PttLease(plugin)
 
@@ -747,89 +958,14 @@ def main():
         lease.release('restarting')
         os.execv(sys.executable, [sys.executable] + argv)
 
-    # Audio callbacks
     def on_audio_from_master(pcm):
         """Called from reader thread when master sends audio."""
         lease.heard()
         plugin.put_audio(pcm)
 
-    def on_command_from_master(cmd):
-        """Called from reader thread when master sends a command."""
-        cmd_str = cmd.get('cmd', str(cmd)) if isinstance(cmd, dict) else str(cmd)
-        # Server-side waiter correlation: if the gateway tagged this cmd with
-        # an _cmd_id, echo it back in the ACK so it can match up.
-        cmd_id = cmd.get('_cmd_id') if isinstance(cmd, dict) else None
-        lease.heard()
-
-        # Restart command — ACK then os.execv
-        if cmd_str == 'restart':
-            print(f"[Endpoint] Restart requested by gateway")
-            try:
-                client.send_ack('restart', {"ok": True}, cmd_id=cmd_id)
-            except Exception:
-                pass
-            time.sleep(0.5)
-            _restart_self(sys.argv)
-
-        # Reboot host command — ACK then sudo reboot
-        if cmd_str == 'reboot_host':
-            print(f"[Endpoint] Host reboot requested by gateway")
-            try:
-                client.send_ack('reboot_host', {"ok": True}, cmd_id=cmd_id)
-            except Exception:
-                pass
-            lease.release('rebooting')
-            time.sleep(0.5)
-            import subprocess as _sp
-            _sp.Popen(['sudo', 'reboot'])
-            return
-
-        result = plugin.execute(cmd) if cmd_str != 'ptt' else lease.ptt(cmd)
-        ok = result.get('ok', False) if isinstance(result, dict) else False
-        # High-volume routine commands (knob chase, periodic status)
-        # flood the log if every OK is printed. Print only failures and
-        # a small whitelist of "interesting" one-shots so the log stays
-        # readable during normal GUI interaction.
-        # Hold-to-talk keepalives arrive every 500 ms: only log their failures.
-        quiet_ok = isinstance(cmd, dict) and bool(cmd.get('keepalive'))
-        if not ok or (cmd_str in _LOUD_OK_CMDS and not quiet_ok):
-            print(f"[Endpoint] Command: {cmd_str} -> {'OK' if ok else result}")
-        # Send ACK back to master with the result
-        try:
-            client.send_ack(cmd_str,
-                            result if isinstance(result, dict) else {"ok": False},
-                            cmd_id=cmd_id)
-        except Exception as e:
-            print(f"[Endpoint] ACK send error: {e}")
-
     def on_status_from_master(status):
-        """Called from reader thread when master sends status/heartbeat."""
         lease.heard()
-        stype = status.get('type', '') if isinstance(status, dict) else ''
-        if stype == 'heartbeat':
-            pass  # Silent -- heartbeats are normal
-        else:
-            print(f"[Endpoint] Status from master: {status}")
-
-    # Update check on reconnect — runs in background so it doesn't block
-    _last_update_check = [0.0]
-    _UPDATE_CHECK_INTERVAL = 300  # check at most every 5 minutes
-
-    def on_connect_from_master():
-        """Called on each (re)connect. Check for code updates."""
-        now = time.time()
-        if now - _last_update_check[0] < _UPDATE_CHECK_INTERVAL:
-            return
-        _last_update_check[0] = now
-        _url = f'http://{host}:8080' if host else None
-        if _url:
-            try:
-                if _check_for_update(_url):
-                    print("[Update] New code installed, restarting...")
-                    # Remove --no-update from argv if present for clean restart
-                    _restart_self([a for a in sys.argv if a != '--no-update'])
-            except Exception as e:
-                print(f"[Update] Reconnect update check failed: {e}")
+        _on_status_from_master(status)
 
     # Create client
     client = GatewayLinkClient(
@@ -837,9 +973,9 @@ def main():
         capabilities=plugin.capabilities,
         plugin_name=plugin.name,
         on_audio=on_audio_from_master,
-        on_command=on_command_from_master,
+        on_command=_make_command_handler(plugin, lease, lambda: client, _restart_self),
         on_status=on_status_from_master,
-        on_connect=on_connect_from_master,
+        on_connect=_make_reconnect_update_check(host, _restart_self),
         on_disconnect=lambda: lease.release('link to the gateway lost'),
         ws_url=ws_url,
         url_resolver=_resolve_tunnel_url,
@@ -850,23 +986,8 @@ def main():
     _LINK_CLIENT = client
 
     # Periodic update checker — runs every hour regardless of connection state
-    def _periodic_update_checker():
-        time.sleep(3600)  # first check after 1 hour
-        while True:
-            _url = f'http://{host}:8080' if host else None
-            if _url:
-                try:
-                    if _check_for_update(_url):
-                        print("[Update] Periodic check: new code installed, restarting...")
-                        while lease.held:       # not in the middle of an over
-                            time.sleep(1)
-                        _restart_self([a for a in sys.argv if a != '--no-update'])
-                except Exception as e:
-                    print(f"[Update] Periodic check failed: {e}")
-            time.sleep(3600)
-
-    threading.Thread(target=_periodic_update_checker, daemon=True,
-                     name="update-check").start()
+    threading.Thread(target=_periodic_update_checker, args=(host, lease, _restart_self),
+                     daemon=True, name="update-check").start()
 
     # Attach the log shipper now that we have a client. The flush thread
     # starts here; lines collected during plugin setup + update checks
@@ -889,77 +1010,9 @@ def main():
     if ws_url:
         _target += f" fallback: WS tunnel"
     print(f"[Endpoint] Streaming to {_target} as '{args.name}' -- Ctrl+C to stop")
-    use_gain = args.gain != 1.0
-
-    # Diagnostic counters for audio loop
-    _diag_time = time.monotonic()
-    _diag_reads = 0
-    _diag_nulls = 0
-    _diag_sends = 0
-    _diag_slow_reads = 0
-    _diag_slow_sends = 0
-    _diag_max_read = 0.0
-    _diag_max_send = 0.0
-    _DIAG_INTERVAL = 10.0
-    _DIAG_HEARTBEAT_EVERY = 30          # print every Nth interval = ~5 min
-    _diag_silent_intervals = 0          # count consecutive nominal intervals
 
     try:
-        while not shutdown_requested.is_set():
-            if not _plugin_ready.is_set():
-                time.sleep(0.5)
-                continue
-            _t0 = time.monotonic()
-            pcm, _ptt = plugin.get_audio()
-            _read_ms = (time.monotonic() - _t0) * 1000
-
-            if pcm and client.connected:
-                if use_gain:
-                    pcm = apply_gain(pcm, args.gain)
-                _t1 = time.monotonic()
-                client.send_audio(pcm)
-                _send_ms = (time.monotonic() - _t1) * 1000
-                _diag_sends += 1
-                if _send_ms > 10:
-                    _diag_slow_sends += 1
-                if _send_ms > _diag_max_send:
-                    _diag_max_send = _send_ms
-            elif not pcm:
-                _diag_nulls += 1
-                time.sleep(0.01)
-
-            _diag_reads += 1
-            if _read_ms > 80:
-                _diag_slow_reads += 1
-            if _read_ms > _diag_max_read:
-                _diag_max_read = _read_ms
-
-            _now = time.monotonic()
-            if _now - _diag_time >= _DIAG_INTERVAL:
-                # Only print the DIAG line when something is worth noticing:
-                # a slow read/send happened, or every Nth interval as a
-                # liveness heartbeat. Default nominal state ("all reads were
-                # null, no sends") was spamming the log every 10 s with no
-                # actionable info. Slow events + ~5 min heartbeat is plenty
-                # to confirm the loop is alive and surface any anomaly.
-                _anomaly = (_diag_slow_reads or _diag_slow_sends or
-                            _diag_max_read > 50 or _diag_max_send > 50)
-                _diag_silent_intervals += 1
-                _heartbeat = (_diag_silent_intervals >= _DIAG_HEARTBEAT_EVERY)
-                if _anomaly or _heartbeat:
-                    _silent = _diag_silent_intervals - (0 if _anomaly else 1)
-                    _tag = ' (heartbeat)' if (_heartbeat and not _anomaly) else ''
-                    print(f"[Endpoint-DIAG] {_DIAG_INTERVAL:.0f}s: "
-                          f"reads={_diag_reads} nulls={_diag_nulls} sends={_diag_sends} "
-                          f"slow_read={_diag_slow_reads} (max={_diag_max_read:.0f}ms) "
-                          f"slow_send={_diag_slow_sends} (max={_diag_max_send:.0f}ms)"
-                          f"{_tag}")
-                    _diag_silent_intervals = 0
-                _diag_time = _now
-                _diag_reads = _diag_nulls = _diag_sends = 0
-                _diag_slow_reads = _diag_slow_sends = 0
-                _diag_max_read = _diag_max_send = 0.0
-
+        _run_audio_loop(plugin, client, args.gain, _plugin_ready, shutdown_requested)
     except Exception as e:
         print(f"[Endpoint] Audio loop error: {e}")
     finally:

@@ -15,18 +15,10 @@ function flashDotOnChange(el, val) {
 
 // Escape untrusted text before innerHTML. Endpoint/worker names and stream
 // errors are remote-supplied strings and can contain angle brackets.
-function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g, function(c){
-  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+// esc() lives in common.js.
 
 // ── Toasts ──────────────────────────────────────────────────────────────────
-function showToast(msg, level) {
-  var c = document.getElementById('toast-container'); if (!c) return;
-  var d = document.createElement('div');
-  d.className = 'toast ' + (level==='warning'?'warning':level==='error'?'error':'info');
-  d.textContent = msg;
-  var dismiss = function(){ d.classList.add('fading'); setTimeout(function(){ d.remove(); }, 400); };
-  d.onclick = dismiss; c.appendChild(d); setTimeout(dismiss, 8000);
-}
+function showToast(msg, level) { toast(msg, level); }   // common.js
 // Gateway-pushed notifications ride on /status; every dash page surfaces
 // them (only one sub-page is loaded in the shell iframe at a time).
 var _lastNotifSeq = 0;

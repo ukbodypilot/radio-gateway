@@ -40,7 +40,6 @@ def build(store, identifier, model, limit=30, same_lo=SAME_LO, same_hi=0.80):
             # Even ONE self-ID of another call in a labelled voice is worth a
             # look: 2026-11-15 a voice labelled from a single over was really
             # net control, who gave a different call twenty minutes later.
-            o = others[0]
             own = int(next((c['weight'] for c in cands if c['callsign'] == p['callsign']), 0))
             thin = own < THIN_BELOW
             items.append({'type': 'conflict', 'profiles': [pid], 'thin': thin,

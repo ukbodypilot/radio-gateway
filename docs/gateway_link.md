@@ -32,7 +32,8 @@ Gateway (mixer + web UI + link server :9700)
 
 | File | Purpose |
 |------|---------|
-| `gateway_link.py` | Protocol, server, client, `RadioPlugin` base, `AudioPlugin`, `AIOCPlugin`, `PttTimeOutTimer`, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
+| `gateway_link.py` | Protocol, client, `EndpointPlugin` base, `AudioPlugin`, `AIOCPlugin`, link keys and bundle signatures, the shared PCM helpers, and the RFC 6455 WebSocket codec. Self-contained: no imports from other gateway modules, numpy optional, so it ships to endpoints on its own. |
+| `link_server.py` | The gateway's side: `GatewayLinkServer`, key enrollment, `PttTimeOutTimer`, `PttHolds`. Stays on the gateway; never in the update bundle (the bundle's file list must not grow, see `tests/test_endpoint_bundle.py`). |
 | `tools/link_endpoint.py` | The endpoint script: plugin registry, gain, status reporter, tunnel fallback, self-update. |
 | `tools/d75_link_plugin.py`, `tools/kv4p_link_plugin.py`, `tools/ic7100_link_plugin.py` | Hardware plugins loaded by the endpoint (`--plugin d75` etc.). |
 | `tools/log_shipper.py` | Ships the endpoint's stdout/stderr to the gateway (see [endpoint_logs_design.md](endpoint_logs_design.md)). |
@@ -245,12 +246,12 @@ ones keep working. To enroll a new endpoint later, turn it back on briefly.
 
 ## Plugin architecture
 
-### RadioPlugin base class
+### EndpointPlugin base class
 
-Endpoint plugins subclass `RadioPlugin` in `gateway_link.py`:
+Endpoint plugins subclass `EndpointPlugin` in `gateway_link.py` (the old name `RadioPlugin` still works):
 
 ```python
-class RadioPlugin:
+class EndpointPlugin:
     name = "base"
     capabilities = {"audio_rx": False, "audio_tx": False, "ptt": False,
                     "frequency": False, "ctcss": False, "power": False,
@@ -363,7 +364,6 @@ Gateway side, in `gateway_config.txt` (`[link]` on the config page):
 | `LINK_AUDIO_DUCK` | `false` | Whether link audio ducks SDR sources |
 | `LINK_AUDIO_BOOST` | `1.0` | Level multiplier for incoming link audio |
 | `LINK_AUDIO_DISPLAY_GAIN` | `1.0` | Display gain for the level bars |
-| `LINK_RX_MUTED`, `LINK_TX_MUTED` | `false` | Start-up mute state |
 | `LINK_AUTO_PTT_THRESHOLD` | `10` | Bus level (0-100) that keys an endpoint's TX |
 | `LINK_AUTO_PTT_HOLD` | `0.5` | Seconds to hold the key after the last loud chunk |
 | `LINK_JITTER_PREFILL` | `4` | 50 ms chunks buffered before an endpoint's audio plays |

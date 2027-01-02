@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gateway_link import PttTimeOutTimer, GatewayLinkServer   # noqa: E402
+from link_server import PttTimeOutTimer, GatewayLinkServer  # noqa: E402
 
 failed = 0
 

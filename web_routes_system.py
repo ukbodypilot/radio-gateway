@@ -9,6 +9,7 @@ except ImportError:   # file used on its own (worker copy, self-test run)
         pass
 import json as json_mod
 import threading as _thr
+from web.reply import send_json
 
 
 
@@ -36,7 +37,7 @@ def handle_gpscmd(handler, parent):
     result = {'ok': False, 'error': 'GPS manager not available'}
     try:
         data = json_mod.loads(body)
-        gps = getattr(parent.gateway, 'gps_manager', None) if parent.gateway else None
+        gps = parent.gateway.gps_manager if parent.gateway else None
         if gps:
             cmd = data.get('cmd', '')
             if cmd == 'set_position':
@@ -56,12 +57,7 @@ def handle_gpscmd(handler, parent):
     except Exception as e:
         result = {'ok': False, 'error': str(e)}
     try:
-        resp = json_mod.dumps(result).encode('utf-8')
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Content-Length', str(len(resp)))
-        handler.end_headers()
-        handler.wfile.write(resp)
+        send_json(handler, result)
     except BrokenPipeError:
         pass
 
@@ -74,24 +70,14 @@ def handle_reboothost(handler, parent):
         result = {'ok': True}
     except Exception as _e:
         result = {'ok': False, 'error': str(_e)}
-    try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps(result).encode('utf-8'))
-    except BrokenPipeError:
-        pass
+    send_json(handler, result)
     return
 
 def handle_restartgateway(handler, parent):
     """POST /restartgateway — restart the radio-gateway systemd service."""
     import subprocess as _sp
-    result = {'ok': False}
     try:
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.end_headers()
-        handler.wfile.write(json_mod.dumps({'ok': True}).encode('utf-8'))
+        send_json(handler, {'ok': True})
         try:
             handler.wfile.flush()
         except Exception:
@@ -102,17 +88,6 @@ def handle_restartgateway(handler, parent):
         _sp.Popen(['sudo', 'systemctl', 'restart', 'radio-gateway.service'])
     except Exception as _e:
         print(f"  [restart] failed: {_e}")
-    return
-
-def handle_exit(handler, parent):
-    """POST /exit"""
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.end_headers()
-    handler.wfile.write(b'{"ok":true}')
-    if parent.gateway:
-        parent.gateway.restart_requested = False
-        parent.gateway.running = False
     return
 
 def handle_gdrive_publish_tunnel(handler, parent):
@@ -141,7 +116,6 @@ def handle_config_form(handler, parent):
     # Flatten: parse_qs returns lists; for checkboxes with hidden fallback,
     # take the LAST value (checkbox 'true' comes after hidden 'false')
     values = {k: v[-1] for k, v in form.items() if k != '_action'}
-    action = form.get('_action', ['save'])[0]
 
     # Checkboxes: the hidden fallback field ensures unchecked boxes
     # submit 'false'. If a boolean key is completely absent from the

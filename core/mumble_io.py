@@ -17,7 +17,7 @@ class _MumbleIOMixin:
         _t0 = time.monotonic()
 
         # Feed MumbleSource for routing system
-        if hasattr(self, 'mumble_source') and self.mumble_source:
+        if self.mumble_source:
             self.mumble_source.push_audio(soundchunk.pcm)
 
         _t1 = time.monotonic()
@@ -35,10 +35,6 @@ class _MumbleIOMixin:
 
         _t3 = time.monotonic()
         # Timing diagnostic
-        if not hasattr(self, '_srh_count'):
-            self._srh_count = 0
-            self._srh_max_ms = 0.0
-            self._srh_total_ms = 0.0
         self._srh_count += 1
         _elapsed = (_t3 - _t0) * 1000
         _push_ms = (_t1 - _t0) * 1000
@@ -56,6 +52,12 @@ class _MumbleIOMixin:
     def speak_text(self, text, voice=None):
         from text_commands import speak_text as _speak_text
         return _speak_text(self, text, voice=voice)
+
+    def speak_text_report(self, text, voice=None):
+        """speak_text, with the engine used, its time and any error."""
+        from text_commands import speak_text_report as _report
+        return _report(self, text, voice=voice)
+
     def send_text_message(self, message):
         """
         Send text message to current Mumble channel
@@ -65,7 +67,7 @@ class _MumbleIOMixin:
         """
         try:
             if self.config.VERBOSE_LOGGING:
-                print(f"\n[Mumble Text] Attempting to send: {message[:100]}...")
+                print(f"\n[Mumble Text] Attempting to send ({len(message)} chars)")
             if self.mumble and hasattr(self.mumble, 'users') and hasattr(self.mumble.users, 'myself'):
                 if self.config.VERBOSE_LOGGING:
                     print(f"[Mumble Text] Mumble object exists, calling send_message...")

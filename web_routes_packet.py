@@ -1,18 +1,13 @@
 """GET route handlers for Packet Radio and Winlink API."""
 
 from log_util import log_exc
-import json as json_mod
+from web.reply import send_json
 import os
 
 
 def _pkt_json(handler, data):
     """Helper to send JSON response for packet endpoints."""
-    body = json_mod.dumps(data).encode()
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Content-Length', str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    send_json(handler, data)
 
 
 _winlink_gw_cache = {'data': None, 'time': 0}
@@ -198,7 +193,7 @@ def handle_packet_bbs_buffer(handler, parent):
 def handle_packet_log(handler, parent):
     """GET /packet/log"""
     gw = parent.gateway if parent else None
-    tnc = getattr(gw, 'packet_tnc', None) if gw else None
+    tnc = gw.packet_tnc if gw else None
     if tnc:
         _pkt_json(handler, {"lines": list(tnc.log_tail)})
     else:

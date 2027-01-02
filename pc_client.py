@@ -128,7 +128,7 @@ def _link_tune(status):
 
 def _th9800_tune(gw):
     """The TH-9800's main side, as its display shows it."""
-    cat = getattr(gw, 'cat_client', None)
+    cat = gw.cat_client
     if not cat:
         return '', ''
     st = cat.get_radio_state()
@@ -147,7 +147,7 @@ def radios(gw):
                     'freq': freq, 'mode': mode, 'sink': sink, 'keyed': bool(keyed), 'note': note,
                     'tx_muted': bool(tx_muted), 'tx_level': int(tx_level or 0)})
 
-    th = getattr(gw, 'th9800_plugin', None)
+    th = gw.th9800_plugin
     if th:
         freq, mode = _th9800_tune(gw)
         add('aioc', 'TH-9800', th.audio_level, freq=freq, mode=mode, sink='aioc_tx',
@@ -166,15 +166,15 @@ def radios(gw):
             sink=getattr(src, 'sink_id', None) if caps.get('ptt') else None,
             keyed=gw._link_ptt_active.get(name, False), note='Radio off' if off else '',
             tx_muted=gw.link_endpoint_settings.get(name, {}).get('tx_muted', False),
-            tx_level=(getattr(gw, '_link_tx_levels', None) or {}).get(name, 0))
-    sdr = getattr(gw, 'sdr_plugin', None)
+            tx_level=(gw._link_tx_levels or {}).get(name, 0))
+    sdr = gw.sdr_plugin
     for n, suffix in ((1, ''), (2, '2')):
         tuner = getattr(sdr, f'_tuner{n}', None) if sdr else None
         if tuner:
             add(f'sdr{n}', f'SDR{n}', tuner.audio_level, online=getattr(sdr, f'tuner{n}_enabled', True),
                 freq=_mhz(getattr(sdr, 'frequency' + suffix, 0)),
                 mode=str(getattr(sdr, 'modulation' + suffix, '') or '').upper())
-    for pid, plg in getattr(gw, '_external_plugins', {}).items():
+    for pid, plg in gw._external_plugins.items():
         caps = getattr(plg, 'CAPABILITIES', None) or set()
         if 'audio_rx' in caps:
             node = str(getattr(plg, 'node', '') or '')
@@ -196,6 +196,6 @@ def client_state(gw, connections):
         rows = []
     data = {'radios': rows}
     data.update(current_route(connections, {r['id'] for r in rows}))
-    src = getattr(gw, 'remote_audio_source', None)
+    src = gw.remote_audio_source
     data['remote'] = src.talk_status() if hasattr(src, 'talk_status') else {}
     return data

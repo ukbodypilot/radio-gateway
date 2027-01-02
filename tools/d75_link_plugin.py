@@ -3,7 +3,7 @@
 D75 Link Plugin — TH-D75 Bluetooth radio as a Gateway Link endpoint.
 
 Wraps the existing remote_bt_proxy.py BT classes (SerialManager + AudioManager)
-in the RadioPlugin interface so the D75 appears as a standard link endpoint.
+in the EndpointPlugin interface so the D75 appears as a standard link endpoint.
 
 Audio: D75 SCO is 8kHz 16-bit mono. The link protocol uses 48kHz.
 This plugin resamples between the two rates.
@@ -27,7 +27,10 @@ _project_dir = os.path.dirname(_script_dir)
 sys.path.insert(0, _script_dir)
 sys.path.insert(0, _project_dir)
 
-from gateway_link import RadioPlugin
+try:
+    from gateway_link import EndpointPlugin
+except ImportError:          # a partial update left an older gateway_link
+    from gateway_link import RadioPlugin as EndpointPlugin
 
 # Import BT classes from remote_bt_proxy
 from remote_bt_proxy import (
@@ -50,12 +53,77 @@ except Exception:
     def log_exc(*_a, **_k):
         pass
 
-def _upsample_np(data_8k, prev_last=0.0):
-    """Upsample 8kHz 16-bit PCM to 48kHz using numpy interpolation.
+# Gains and the settings file, shared with the IC-7100 plugin. An older
+# gateway_link.py lacks them: the same helpers, here, until every endpoint
+# runs a gateway_link that has them.
+try:
+    from gateway_link import clamp_gain_db, db_to_linear, save_settings_json, load_settings_json
+except ImportError:
+    def clamp_gain_db(value):
+        return max(-20.0, min(20.0, float(value or 0)))
 
-    Prepends prev_last from the previous chunk to smooth the boundary.
-    Returns (pcm_48k_bytes, new_prev_last).
-    """
+    def db_to_linear(db):
+        return 10 ** (db / 20.0)
+
+    def save_settings_json(path, data):
+        import json
+        if os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w') as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + '.tmp', path)
+
+    def load_settings_json(path):
+        import json
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+# 8 <-> 48 kHz with gateway_link.StreamResampler. An endpoint whose
+# gateway_link.py predates it (a partial update) falls back to the old
+# linear interpolation and plain decimation until the next update.
+try:
+    from gateway_link import StreamResampler
+except ImportError:
+    StreamResampler = None
+
+
+def _Decimator():
+    """48 kHz -> 8 kHz for TX. A low-pass first: plain decimation folded
+    everything above 4 kHz (TTS sibilants, soundboard, music) back into the
+    SCO band. Sharper than StreamResampler's default filter, which is only
+    -6 dB at 4 kHz: a 127-tap Blackman-windowed sinc at 3.6 kHz (-0.4 dB at
+    3 kHz, -53 dB at 4.5 kHz), about 1.3 ms of delay. Raises ImportError
+    without numpy or StreamResampler."""
+    if StreamResampler is None:
+        raise ImportError('gateway_link.py has no StreamResampler')
+    import numpy as np
+    taps, cutoff_hz = 127, 3600.0
+    n = np.arange(taps) - (taps - 1) / 2.0
+    fc = cutoff_hz / LINK_RATE
+    h = 2 * fc * np.sinc(2 * fc * n) * np.blackman(taps)
+    return StreamResampler(1, RESAMPLE_RATIO, taps=h / h.sum())
+
+
+def _Upsampler():
+    """8 kHz -> 48 kHz for RX, with a real anti-imaging filter (it used to
+    be linear interpolation, which leaves images of the SCO audio above
+    4 kHz). Raises ImportError without numpy or StreamResampler."""
+    if StreamResampler is None:
+        raise ImportError('gateway_link.py has no StreamResampler')
+    try:
+        return StreamResampler(RESAMPLE_RATIO, 1)
+    except RuntimeError as e:          # no numpy
+        raise ImportError(str(e))
+
+
+def _upsample_np(data_8k, prev_last=0.0):
+    """Fallback 8 -> 48 kHz by linear interpolation, carrying the last sample.
+    Returns (pcm_48k_bytes, new_prev_last)."""
     import numpy as np
     arr_8k = np.frombuffer(data_8k, dtype=np.int16).astype(np.float32)
     if len(arr_8k) == 0:
@@ -69,13 +137,13 @@ def _upsample_np(data_8k, prev_last=0.0):
 
 
 def _downsample(data_48k):
-    """Downsample 48kHz 16-bit PCM to 8kHz by decimation."""
+    """Fallback 48 -> 8 kHz by plain decimation (no filter)."""
     samples = struct.unpack(f'<{len(data_48k) // 2}h', data_48k)
     out = [samples[i] for i in range(0, len(samples), RESAMPLE_RATIO)]
     return struct.pack(f'<{len(out)}h', *out)
 
 
-class D75Plugin(RadioPlugin):
+class D75Plugin(EndpointPlugin):
     """TH-D75 Bluetooth radio plugin for Gateway Link.
 
     Connects to the D75 via Bluetooth (RFCOMM + SCO) and presents
@@ -112,6 +180,10 @@ class D75Plugin(RadioPlugin):
         self.status_interval = 2.0  # D75 has live telemetry (S-meter, freq push)
         self._rx_gain_db = 0.0
         self._tx_gain_db = 0.0
+        try:
+            self._tx_decim = _Decimator()
+        except (ImportError, RuntimeError):   # no numpy, or an older gateway_link
+            self._tx_decim = None
         self._settings_file = os.path.expanduser('~/.config/link-endpoint/d75-settings.json')
 
     def setup(self, config):
@@ -124,8 +196,8 @@ class D75Plugin(RadioPlugin):
 
         saved = self._load_settings()
         if saved:
-            self._rx_gain_db = max(-20, min(20, float(saved.get('rx_gain_db', 0))))
-            self._tx_gain_db = max(-20, min(20, float(saved.get('tx_gain_db', 0))))
+            self._rx_gain_db = clamp_gain_db(saved.get('rx_gain_db'))
+            self._tx_gain_db = clamp_gain_db(saved.get('tx_gain_db'))
             print(f"[D75] Restored gains RX={self._rx_gain_db:+.1f} dB TX={self._tx_gain_db:+.1f} dB")
 
         self._running = True
@@ -328,7 +400,7 @@ class D75Plugin(RadioPlugin):
         try:
             data = self._rx_queue.get_nowait()
             if self._rx_gain_db != 0.0:
-                data = self._apply_volume(data, self._db_to_linear(self._rx_gain_db))
+                data = self._apply_volume(data, db_to_linear(self._rx_gain_db))
             return data, False
         except _queue_mod.Empty:
             return None, False
@@ -344,8 +416,9 @@ class D75Plugin(RadioPlugin):
                     if len(self._audio._tx_buf) > 1600:
                         return  # drop — buffer full
             if self._tx_gain_db != 0.0:
-                pcm = self._apply_volume(pcm, self._db_to_linear(self._tx_gain_db))
-            data_8k = _downsample(pcm)
+                pcm = self._apply_volume(pcm, db_to_linear(self._tx_gain_db))
+            data_8k = (self._tx_decim.process_pcm(pcm) if self._tx_decim is not None
+                       else _downsample(pcm))
             self._audio.write_sco(data_8k)
         except Exception as e:
             print(f"[D75] TX error: {e}")
@@ -426,13 +499,13 @@ class D75Plugin(RadioPlugin):
             return self._memscan()
 
         elif action == 'rx_gain':
-            self._rx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+            self._rx_gain_db = clamp_gain_db(cmd.get('db'))
             self._save_settings()
             print(f"[D75] RX gain set to {self._rx_gain_db:+.1f} dB")
             return {"ok": True, "rx_gain_db": self._rx_gain_db}
 
         elif action == 'tx_gain':
-            self._tx_gain_db = max(-20, min(20, float(cmd.get('db', 0))))
+            self._tx_gain_db = clamp_gain_db(cmd.get('db'))
             self._save_settings()
             print(f"[D75] TX gain set to {self._tx_gain_db:+.1f} dB")
             return {"ok": True, "tx_gain_db": self._tx_gain_db}
@@ -483,28 +556,15 @@ class D75Plugin(RadioPlugin):
         from gateway_link import pcm_apply_gain
         return pcm_apply_gain(pcm, gain)
 
-    @staticmethod
-    def _db_to_linear(db):
-        return 10 ** (db / 20.0)
-
     def _save_settings(self):
         try:
-            import json
-            d = os.path.dirname(self._settings_file)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            with open(self._settings_file, 'w') as f:
-                json.dump({"rx_gain_db": self._rx_gain_db, "tx_gain_db": self._tx_gain_db}, f)
+            save_settings_json(self._settings_file,
+                               {"rx_gain_db": self._rx_gain_db, "tx_gain_db": self._tx_gain_db})
         except Exception as e:
             print(f"[D75] Failed to save settings: {e}")
 
     def _load_settings(self):
-        try:
-            import json
-            with open(self._settings_file, 'r') as f:
-                return json.load(f)
-        except (FileNotFoundError, ValueError, OSError):
-            return None
+        return load_settings_json(self._settings_file)
 
     @classmethod
     def _get_system_stats(cls):
@@ -810,7 +870,11 @@ class D75Plugin(RadioPlugin):
         _rx_bytes = 0
         _rx_chunks = 0
         _rx_diag = time.time()
-        _prev_last = 0.0  # carry-over sample for smooth chunk boundaries
+        _prev_last = 0.0  # fallback upsampler's carry-over sample
+        try:
+            _rx_up = _Upsampler()      # fresh filter state for each connection
+        except ImportError:
+            _rx_up = None
         try:
             while self._running:
                 try:
@@ -825,8 +889,11 @@ class D75Plugin(RadioPlugin):
                         chunk_8k = self._rx_buf[:chunk_8k_size]
                         self._rx_buf = self._rx_buf[chunk_8k_size:]
 
-                        # Upsample 8kHz → 48kHz (with cross-chunk interpolation)
-                        chunk_48k, _prev_last = _upsample_np(chunk_8k, _prev_last)
+                        # Upsample 8kHz → 48kHz, filter state carried across chunks
+                        if _rx_up is not None:
+                            chunk_48k = _rx_up.process_pcm(chunk_8k)
+                        else:
+                            chunk_48k, _prev_last = _upsample_np(chunk_8k, _prev_last)
 
                         _rx_chunks += 1
                         # DIAG with level

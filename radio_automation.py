@@ -6,6 +6,7 @@ Architecture: Text scheme → AutomationEngine → Actions (tune, record, announ
 Future: English mission → AI Planner → scheme → AutomationEngine → Actions
 """
 
+from log_util import log_exc
 import csv
 import math
 import os
@@ -99,40 +100,12 @@ class RepeaterDatabase:
         a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
         return R * 2 * math.asin(math.sqrt(a))
 
-    def query(self, band=None, max_distance=None, count=10):
-        """Return repeaters matching filters, sorted by distance."""
-        results = self._filter(band, max_distance)
-        results.sort(key=lambda r: r.get('distance_mi') or 99999)
-        return results[:count]
-
-    def by_callsign(self, callsign):
-        """Find a repeater by callsign (case-insensitive)."""
-        cs = callsign.upper()
-        for r in self._repeaters:
-            if r['callsign'].upper() == cs:
-                return r
-        return None
-
-    def by_frequency(self, freq, tolerance=0.005):
-        """Find repeaters near a frequency (MHz)."""
-        return [r for r in self._repeaters if abs(r['frequency'] - freq) <= tolerance]
-
     def random_selection(self, count=5, band=None, max_distance=None):
         """Return random repeaters matching filters."""
         pool = self._filter(band, max_distance)
         if len(pool) <= count:
             return pool
         return random.sample(pool, count)
-
-    def to_summary(self, repeaters=None):
-        """Compact text summary for AI consumption."""
-        reps = repeaters or self._repeaters[:20]
-        lines = []
-        for r in reps:
-            dist = f" ({r['distance_mi']:.1f}mi)" if r.get('distance_mi') else ""
-            tone = f" PL {r['pl_tone']}" if r.get('pl_tone') else ""
-            lines.append(f"{r['frequency']:.4f} {r['callsign']} {r['city']}, {r['state']}{tone}{dist}")
-        return '\n'.join(lines)
 
     def _filter(self, band=None, max_distance=None):
         """Filter repeaters by band and distance."""
@@ -188,37 +161,16 @@ class RadioController:
         except Exception as e:
             return {'ok': False, 'error': str(e)}
 
-    def get_state(self, radio):
-        """Get current state of a radio."""
-        radio = radio.lower()
-        try:
-            if radio == 'sdr':
-                mgr = getattr(self._gw, 'web_config_server', None)
-                mgr = getattr(mgr, 'sdr_manager', None) if mgr else None
-                if mgr:
-                    return {'ok': True, 'frequency': mgr.frequency, 'modulation': mgr.modulation}
-                return {'ok': False, 'error': 'SDR not available'}
-            elif radio == 'th9800':
-                cat = getattr(self._gw, 'cat_client', None)
-                if cat:
-                    state = cat.get_radio_state()
-                    return {'ok': True, **state}
-                return {'ok': False, 'error': 'TH-9800 not connected'}
-            else:
-                return {'ok': False, 'error': f'Unknown radio: {radio}'}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)}
-
     def check_signal(self, radio):
         """Check audio level / signal presence on a radio."""
         radio = radio.lower()
         try:
             if radio == 'sdr':
                 # Read SDR audio level from gateway
-                level = getattr(self._gw, 'sdr_audio_level', 0)
+                level = self._gw.sdr_audio_level
                 return {'ok': True, 'level': level, 'has_signal': level > 50}
             elif radio == 'th9800':
-                level = getattr(self._gw, 'rx_audio_level', 0)
+                level = self._gw.rx_audio_level
                 return {'ok': True, 'level': level, 'has_signal': level > 50}
             else:
                 return {'ok': False, 'error': f'Unknown radio: {radio}'}
@@ -228,16 +180,16 @@ class RadioController:
     def available_radios(self):
         """Return list of available radio names."""
         radios = []
-        mgr = getattr(self._gw, 'web_config_server', None)
+        mgr = self._gw.web_config_server
         if mgr and getattr(mgr, 'sdr_manager', None):
             radios.append('sdr')
-        if getattr(self._gw, 'cat_client', None):
+        if self._gw.cat_client:
             radios.append('th9800')
         return radios
 
     def _tune_sdr(self, frequency, mode):
         """Tune SDR via RTLAirbandManager."""
-        mgr = getattr(self._gw, 'web_config_server', None)
+        mgr = self._gw.web_config_server
         mgr = getattr(mgr, 'sdr_manager', None) if mgr else None
         if not mgr:
             return {'ok': False, 'error': 'SDR not available'}
@@ -248,7 +200,7 @@ class RadioController:
 
     def _tune_th9800(self, frequency, pl_tone):
         """Tune TH-9800 — channel-based radio, find closest channel or log warning."""
-        cat = getattr(self._gw, 'cat_client', None)
+        cat = self._gw.cat_client
         if not cat:
             return {'ok': False, 'error': 'TH-9800 not connected'}
         # TH-9800 is channel-based; direct frequency tuning is not supported via CAT.
@@ -328,7 +280,7 @@ class AudioRecorder:
                 try:
                     self._encoder.stdin.write(pcm_data)
                 except (BrokenPipeError, OSError):
-                    pass
+                    log_exc()
             # Check duration
             if self._duration > 0 and (time.monotonic() - self._start_time) >= self._duration:
                 self._finish()
@@ -528,21 +480,21 @@ class AutomationEngine:
         self.radio = RadioController(gateway)
         self.recorder = AudioRecorder(
             gateway,
-            getattr(self._config, 'AUTOMATION_RECORDINGS_DIR', 'recordings')
+            self._config.AUTOMATION_RECORDINGS_DIR
         )
         self.repeater_db = None
 
         # Load repeater database if configured
-        csv_path = getattr(self._config, 'AUTOMATION_REPEATER_FILE', '')
+        csv_path = self._config.AUTOMATION_REPEATER_FILE
         if csv_path and os.path.exists(csv_path):
             self.repeater_db = RepeaterDatabase(
                 csv_path,
-                home_lat=getattr(self._config, 'AUTOMATION_REPEATER_LAT', 0) or None,
-                home_lon=getattr(self._config, 'AUTOMATION_REPEATER_LON', 0) or None,
+                home_lat=self._config.AUTOMATION_REPEATER_LAT or None,
+                home_lon=self._config.AUTOMATION_REPEATER_LON or None,
             )
 
         # Load scheme
-        self._scheme_file = getattr(self._config, 'AUTOMATION_SCHEME_FILE', 'automation_scheme.txt')
+        self._scheme_file = self._config.AUTOMATION_SCHEME_FILE
         if not os.path.isabs(self._scheme_file):
             self._scheme_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), self._scheme_file)
         self.reload_scheme()
@@ -667,13 +619,12 @@ class AutomationEngine:
                     return
                 time.sleep(0.5)
 
-    def _check_tasks(self):
-        """Check all tasks and run any that are due."""
-        if not self._in_time_window():
+    def _check_tasks(self, now_mono=None, now_dt=None):
+        """Check all tasks and run any that are due (times injectable for tests)."""
+        now_mono = time.monotonic() if now_mono is None else now_mono
+        now_dt = datetime.now() if now_dt is None else now_dt
+        if not self._in_time_window(now_dt):
             return
-
-        now_mono = time.monotonic()
-        now_dt = datetime.now()
 
         for t in self._tasks:
             state = self._task_state.get(t.name)
@@ -692,10 +643,17 @@ class AutomationEngine:
             elif t.schedule.type == 'daily':
                 today = now_dt.strftime('%Y-%m-%d')
                 if state.get('last_run_date') != today:
-                    # Check if we're past the target time (with jitter)
-                    target = now_dt.replace(hour=t.schedule.at_hour, minute=t.schedule.at_minute, second=0)
-                    jitter = random.uniform(-t.schedule.jitter, t.schedule.jitter) if t.schedule.jitter else 0
-                    target += timedelta(seconds=jitter)
+                    # Past today's target time (with jitter)? The jitter is
+                    # drawn once a day: drawn afresh on every 30 s check, a
+                    # low draw came up long before the high ones, so jittered
+                    # tasks nearly always ran near the early end of the window.
+                    if state.get('jitter_date') != today:
+                        state['jitter_date'] = today
+                        state['jitter_s'] = (random.uniform(-t.schedule.jitter, t.schedule.jitter)
+                                             if t.schedule.jitter else 0)
+                    target = now_dt.replace(hour=t.schedule.at_hour, minute=t.schedule.at_minute,
+                                            second=0, microsecond=0)
+                    target += timedelta(seconds=state['jitter_s'])
                     if now_dt >= target:
                         due = True
 
@@ -707,18 +665,21 @@ class AutomationEngine:
                     elif t.schedule.type == 'daily':
                         state['last_run_date'] = now_dt.strftime('%Y-%m-%d')
 
-                # Execute in a thread (but acquire radio lock for serialization)
-                threading.Thread(
-                    target=self._execute_task, args=(t,),
-                    name=f"Auto-{t.name}", daemon=True
-                ).start()
+                self._launch(t)
 
-    def _in_time_window(self):
+    def _launch(self, t):
+        """Run a task on its own thread (_execute_task takes the radio lock)."""
+        threading.Thread(
+            target=self._execute_task, args=(t,),
+            name=f"Auto-{t.name}", daemon=True
+        ).start()
+
+    def _in_time_window(self, now=None):
         """Check if current time is within the automation time window."""
-        start_str = getattr(self._config, 'AUTOMATION_START_TIME', '06:00')
-        end_str = getattr(self._config, 'AUTOMATION_END_TIME', '23:00')
+        start_str = self._config.AUTOMATION_START_TIME
+        end_str = self._config.AUTOMATION_END_TIME
         try:
-            now = datetime.now()
+            now = datetime.now() if now is None else now
             start_h, start_m = map(int, start_str.split(':'))
             end_h, end_m = map(int, end_str.split(':'))
             start_mins = start_h * 60 + start_m
@@ -730,13 +691,14 @@ class AutomationEngine:
                 # Overnight window (e.g., 22:00 - 06:00)
                 return now_mins >= start_mins or now_mins <= end_mins
         except Exception:
+            log_exc()
             return True
 
     # ── Task Execution ──
 
     def _execute_task(self, task):
         """Execute a single task with radio lock."""
-        max_duration = getattr(self._config, 'AUTOMATION_MAX_TASK_DURATION', 600)
+        max_duration = self._config.AUTOMATION_MAX_TASK_DURATION
 
         # Acquire radio lock (timeout = max task duration)
         if not self._radio_lock.acquire(timeout=max_duration):
@@ -794,8 +756,8 @@ class AutomationEngine:
     def _wait_for_radio_idle(self, task_name, timeout=120):
         """Wait for radio to be free (no VAD, no playback)."""
         for attempt in range(int(timeout / 5)):
-            vad_busy = getattr(self._gw, 'vad_active', False)
-            pb_busy = (self._gw.playback_source and self._gw.playback_source.current_file) if hasattr(self._gw, 'playback_source') else False
+            vad_busy = self._gw.vad_active
+            pb_busy = bool(self._gw.playback_source and self._gw.playback_source.current_file)
             if not vad_busy and not pb_busy:
                 return True
             if attempt == 0:
@@ -970,7 +932,7 @@ class AutomationEngine:
             return {'error': 'no text'}
 
         # Variable substitution
-        callsign = getattr(self._config, 'MUMBLE_USERNAME', 'RadioGateway')
+        callsign = self._config.MUMBLE_USERNAME
         text = text.replace('{callsign}', callsign)
         text = text.replace('{time}', datetime.now().strftime('%H:%M'))
         text = text.replace('{date}', datetime.now().strftime('%B %d'))

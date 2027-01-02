@@ -87,7 +87,7 @@ class _LifecycleMixin:
             log_path = os.path.join(log_dir, f'gateway-{today}.log')
             log_file = open(log_path, 'a', encoding='utf-8')
             # Clean up old log files beyond retention
-            keep_days = int(getattr(self.config, 'LOG_FILE_DAYS', 30))
+            keep_days = int(self.config.LOG_FILE_DAYS)
             import glob
             for old_log in sorted(glob.glob(os.path.join(log_dir, 'gateway-*.log'))):
                 try:
@@ -116,11 +116,11 @@ class _LifecycleMixin:
         # Deferred import: LogWriter and __version__ live in gateway_core
         # which imports this module — top-level import here would loop.
         from gateway_core import LogWriter, __version__
-        buf_lines = int(getattr(self.config, 'LOG_BUFFER_LINES', 2000))
+        buf_lines = int(self.config.LOG_BUFFER_LINES)
         self._status_writer = LogWriter(
             sys.stdout, buffer_lines=buf_lines, log_file=log_file,
-            log_dir=getattr(self, '_log_dir', None),
-            keep_days=int(getattr(self.config, 'LOG_FILE_DAYS', 30)),
+            log_dir=self._log_dir,
+            keep_days=int(self.config.LOG_FILE_DAYS),
         )
         sys.stdout = self._status_writer
         self._orig_stderr = sys.stderr
@@ -210,18 +210,32 @@ class _LifecycleMixin:
         # A runtime transcriber swap must unfreeze first — see the 'restart'
         # handler in web_routes_transcribe.py.
 
+        import gateway_setup as gs
+        gs.run_steps(self, self.SUBSYSTEM_STEPS, 'run')
+
+        # Main loop
+        try:
+            while self.running:
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            print("\n\nShutting down...")
+        finally:
+            self.cleanup()
+    
+    def _start_loop_recorder(self):
         # Initialize Loop Recorder (per-bus continuous recording)
         try:
             from loop_recorder import LoopRecorder
             self.loop_recorder = LoopRecorder(
-                kbps=int(getattr(self.config, 'LOOP_RECORD_KBPS', 48) or 48))
+                kbps=int(self.config.LOOP_RECORD_KBPS or 48))
             print("✓ Loop Recorder initialized")
         except Exception as e:
             print(f"  [LoopRec] Failed to initialize: {e}")
             self.loop_recorder = None
 
+    def _start_automation(self):
         # Start Automation Engine if enabled
-        if getattr(self.config, 'ENABLE_AUTOMATION', False):
+        if self.config.ENABLE_AUTOMATION:
             try:
                 from radio_automation import AutomationEngine
                 self.automation_engine = AutomationEngine(self)
@@ -230,8 +244,9 @@ class _LifecycleMixin:
                 print(f"[Automation] Failed to start: {e}")
                 self.automation_engine = None
 
+    def _start_transcription_log(self):
         # Transcription log (persistent SQLite store)
-        if getattr(self.config, 'ENABLE_TRANSCRIPTION_LOG', True):
+        if self.config.ENABLE_TRANSCRIPTION_LOG:
             try:
                 from transcription_log import TranscriptionLog
                 self.transcription_log = TranscriptionLog(self.config)
@@ -239,9 +254,10 @@ class _LifecycleMixin:
             except Exception as e:
                 print(f'  [TxLog] Failed to open log: {e}')
 
+    def _start_speaker_id(self):
         # Speaker ID listens to the transcriber's utterances, so it must exist
         # BEFORE the transcriber is constructed (which attaches it).
-        if self.config.ENABLE_SPEAKER_ID and getattr(self.config, 'ENABLE_TRANSCRIPTION', False):
+        if self.config.ENABLE_SPEAKER_ID and self.config.ENABLE_TRANSCRIPTION:
             try:
                 from speaker_id.service import SpeakerID
                 self.speaker_id = SpeakerID(self.config, self)
@@ -250,8 +266,9 @@ class _LifecycleMixin:
                 print(f"[SpeakerID] Failed to start: {e}")
                 self.speaker_id = None
 
+    def _start_transcriber(self):
         # Start Transcriber if enabled
-        if getattr(self.config, 'ENABLE_TRANSCRIPTION', False):
+        if self.config.ENABLE_TRANSCRIPTION:
             try:
                 from transcriber import RadioTranscriber
                 self.transcriber = RadioTranscriber(self.config, self)
@@ -260,16 +277,15 @@ class _LifecycleMixin:
                 print(f"[Transcribe] Failed to start: {e}")
                 self.transcriber = None
 
+    def _start_bus_manager(self):
         # Start Bus Manager (additional busses from routing config)
         try:
             from bus_manager import BusManager
             self.bus_manager = BusManager(self)
             self.bus_manager.start()
-            self.mixer = self.bus_manager.listen_bus  # Backward compat for trace access
             # Cache bus metadata for web UI (refreshed after routing saves)
             self._bus_sinks = self.bus_manager.get_bus_sinks()
             self._listen_bus_id = self.bus_manager.get_listen_bus_id()
-            self._listen_bus_muted = self.bus_manager.is_bus_muted(self._listen_bus_id)
             # Restore persisted source/sink gains
             self._load_source_gains()
             self._apply_source_gains()
@@ -277,6 +293,7 @@ class _LifecycleMixin:
             print(f"  [BusManager] Failed to start: {e}")
             self.bus_manager = None
 
+    def _start_plugins(self):
         # Load external plugins from plugins/ directory
         self._external_plugins = {}
         try:
@@ -296,15 +313,20 @@ class _LifecycleMixin:
         except Exception as e:
             print(f"  [Plugins] Discovery failed: {e}")
 
-        # Main loop
-        try:
-            while self.running:
-                time.sleep(0.1)
-        except KeyboardInterrupt:
-            print("\n\nShutting down...")
-        finally:
-            self.cleanup()
-    
+    # Built after setup_audio() and Mumble, in this order: Speaker ID before
+    # the transcriber (which attaches it), everything long-lived before the
+    # bus manager starts (see the GC note in run()), plugins last because
+    # the bus manager rebuilds its busses once they exist.
+    SUBSYSTEM_STEPS = (
+        ('Loop recorder', _start_loop_recorder),
+        ('Automation', _start_automation),
+        ('Transcription log', _start_transcription_log),
+        ('Speaker ID', _start_speaker_id),
+        ('Transcriber', _start_transcriber),
+        ('Bus manager', _start_bus_manager),
+        ('Plugins', _start_plugins),
+    )
+
     def _watchdog_trace_loop(self):
         from audio_trace import watchdog_trace_loop
         watchdog_trace_loop(self)
@@ -328,6 +350,31 @@ class _LifecycleMixin:
         if took > 0.5:
             print(f"  [Shutdown] {what} took {took:.1f}s")
 
+    # Seconds each parallel shutdown job may take before cleanup() moves on
+    # without it. The supervisor's own stop waits up to 5 s per child.
+    SHUTDOWN_JOB_LIMIT = 4.0
+    SUPERVISOR_SHUTDOWN_LIMIT = 8.0
+
+    def _shutdown_parallel(self, jobs):
+        """Run independent shutdown jobs side by side and wait for them.
+
+        jobs: (what, fn, quiet, limit) tuples; fn runs through _shutdown_step,
+        so a failure is reported and never stops the others. Each job gets
+        its own time limit; one that overruns is named and left behind (its
+        thread is a daemon), so one stuck part can't hold the rest up.
+        """
+        started = []
+        for what, fn, quiet, limit in jobs:
+            t = threading.Thread(target=self._shutdown_step, args=(what, fn),
+                                 kwargs={'quiet': quiet}, daemon=True,
+                                 name=f'shutdown-{what}')
+            t.start()
+            started.append((what, t, time.monotonic() + limit))
+        for what, t, deadline in started:
+            t.join(max(0.0, deadline - time.monotonic()))
+            if t.is_alive():
+                print(f"  [Shutdown] {what} still stopping; going on without it")
+
     def _close_stream(self, stream, settle):
         # Stop before close (prevents ALSA mmap errors), then let ALSA settle.
         if stream.is_active():
@@ -338,7 +385,7 @@ class _LifecycleMixin:
 
     def _restore_stdio(self):
         """Undo run()'s stdout/stderr capture so the shutdown prints land."""
-        if hasattr(self, '_orig_stderr') and self._orig_stderr:
+        if self._orig_stderr:
             sys.stderr = self._orig_stderr
             # Restore fd 2 if we piped it
             try:
@@ -346,23 +393,31 @@ class _LifecycleMixin:
             except Exception:
                 log_exc()
             # Close the pipe read end to unblock the reader thread
-            if hasattr(self, '_stderr_pipe_r'):
+            if self._stderr_pipe_r is not None:
                 try:
                     os.close(self._stderr_pipe_r)
                 except Exception:
                     pass
         if self._status_writer:
             sys.stdout = self._status_writer._orig
+            _close = getattr(self._status_writer, 'close', None)
+            if _close:
+                try:
+                    _close()   # queued log-file lines
+                except Exception:
+                    log_exc()
             self._status_writer = None
 
     def cleanup(self):
         """Clean up resources.
 
-        The ORDER is load-bearing (tests/test_lifecycle_ordering.py): the
-        supervisor is reaped first, the stream closes before ALSA, Mumble
-        stops before the audio streams it calls back into. Every step runs
-        through _shutdown_step, so one that raises can no longer skip the
-        rest: an exception from the loop recorder used to leave PTT keyed.
+        The ORDER is load-bearing (tests/test_lifecycle_ordering.py): radios
+        are unkeyed first, then the independent parts stop side by side
+        (supervisor, plugins, background services, each with its own time
+        limit), then the stream closes before ALSA and Mumble stops before
+        the audio streams it calls back into. Every step runs through
+        _shutdown_step, so one that raises can no longer skip the rest: an
+        exception from the loop recorder used to leave PTT keyed.
         """
         # Each step is a lambda so that even the attribute lookup happens
         # inside _shutdown_step's try, as it did inside the old try blocks.
@@ -371,30 +426,22 @@ class _LifecycleMixin:
 
         # Radios first: everything below can take seconds, and once the CAT
         # client and the link server are gone an unkey has no way out.
-        if getattr(self, 'bus_manager', None):
+        if self.bus_manager:
             step('buses', lambda: self.bus_manager.stop())
         if self.ptt_active:
             step('PTT release', lambda: self.set_ptt_state(False))
-        if getattr(self, 'th9800_plugin', None):
+        if self.th9800_plugin:
             def _release_th9800():
                 if self.th9800_plugin.ptt_active:
                     self.th9800_plugin.execute({'cmd': 'ptt', 'state': False})
             step('TH-9800 PTT release', _release_th9800)
-        if getattr(self, 'link_server', None):
+        if self.link_server:
             step('endpoint PTT release', lambda: self.link_server.release_all_ptt())
 
-        # Reap supervised child processes first (respects per-entry
-        # persist_across_restart so cloudflared stays running)
-        if getattr(self, 'process_supervisor', None):
-            step('process supervisor', lambda: self.process_supervisor.shutdown_all(timeout=5.0))
-
-        # Restore terminal settings (keyboard thread is daemon and may not
-        # reach its own finally block before the process exits)
-        if hasattr(self, '_terminal_settings'):
-            def _restore_terminal():
-                import termios
-                termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._terminal_settings)
-            step('terminal settings', _restore_terminal)
+        # Signal threads to stop. The signal handler and !restart have
+        # usually done this already; loops that reconnect things (TH-9800
+        # reader, Broadcastify) stand down on it.
+        self.running = False
 
         # Restore original stdout/stderr before cleanup prints
         self._restore_stdio()
@@ -409,18 +456,46 @@ class _LifecycleMixin:
         if self.config.VERBOSE_LOGGING:
             print("\nCleaning up...")
 
-        if getattr(self, 'loop_recorder', None):
-            step('loop recorder', lambda: self.loop_recorder.stop())
+        # Independent parts, side by side: one after another these took
+        # ~8 s (supervisor 4.5, each AllStar plugin 1.5, speaker ID 1.1).
+        # The supervised child processes (respecting persist_across_restart
+        # so cloudflared stays running) are reaped before anything below.
+        # Transcriber, speaker ID and transcription log stay one chain: the
+        # transcriber feeds the other two.
+        limit = self.SHUTDOWN_JOB_LIMIT
+        jobs = []
+        if self.process_supervisor:
+            jobs.append(('process supervisor',
+                         lambda: self.process_supervisor.shutdown_all(timeout=5.0),
+                         False, self.SUPERVISOR_SHUTDOWN_LIMIT))
+        if self.loop_recorder:
+            jobs.append(('loop recorder', lambda: self.loop_recorder.stop(), False, limit))
+        for pid, plugin in self._external_plugins.items():
+            jobs.append((f'plugin {pid}', lambda p=plugin: p.cleanup(), True, limit))
 
-        for pid, plugin in getattr(self, '_external_plugins', {}).items():
-            step(f'plugin {pid}', lambda p=plugin: p.cleanup(), quiet=True)
-
-        # Signal threads to stop, and give them time to finish current operations
-        self.running = False
-        time.sleep(0.2)
+        def _transcription_chain():
+            for obj, what, method in ((self.transcriber, 'transcriber', 'stop'),
+                                      (self.speaker_id, 'speaker ID', 'stop'),
+                                      (self.transcription_log, 'transcription log', 'close')):
+                if obj:
+                    step(what, lambda o=obj, m=method: getattr(o, m)(), quiet=True)
+        jobs.append(('transcription', _transcription_chain, True, limit))
+        for obj, what, method in (
+            (self.automation_engine, 'automation', 'stop'),
+            (self.smart_announce, 'smart announce', 'stop'),
+            (self.manager_engine, 'manager', 'stop'),
+            (self.alert_engine, 'alerts', 'stop'),
+            (self.gps_manager, 'GPS', 'stop'),
+            (self.repeater_manager, 'repeater manager', 'stop'),
+            (self.ddns_updater, 'DDNS', 'stop'),
+            (self.cloudflare_tunnel, 'Cloudflare tunnel', 'stop'),
+        ):
+            if obj:
+                jobs.append((what, lambda o=obj, m=method: getattr(o, m)(), True, limit))
+        self._shutdown_parallel(jobs)
 
         # Close stream output pipe first (before stopping other things)
-        if getattr(self, 'stream_output', None):
+        if self.stream_output:
             step('stream output', lambda: self.stream_output.cleanup(), done='Stream output closed')
 
         # Close Mumble connection first (stops audio callbacks), and let it
@@ -435,7 +510,7 @@ class _LifecycleMixin:
             (self.remote_audio_source, 'remote audio source', 'Remote audio source closed'),
             (self.remote_audio_server, 'remote audio server', 'Remote audio server closed'),
             (self.announce_input_source, 'announcement input', 'Announcement input closed'),
-            (getattr(self, 'netplayer_source', None), 'net player', 'Net player closed'),
+            (self.netplayer_source, 'net player', 'Net player closed'),
         ):
             if obj:
                 step(what, lambda o=obj: o.cleanup(), done=done)
@@ -447,23 +522,8 @@ class _LifecycleMixin:
         if self.relay_charger:
             step('charger relay', lambda: self.relay_charger.close(), done='Charger relay port closed')
 
-        # Background services, in this order
-        for obj, what, method in (
-            (self.automation_engine, 'automation', 'stop'),
-            (self.transcriber, 'transcriber', 'stop'),
-            (self.speaker_id, 'speaker ID', 'stop'),
-            (self.transcription_log, 'transcription log', 'close'),
-            (self.smart_announce, 'smart announce', 'stop'),
-            (self.manager_engine, 'manager', 'stop'),
-            (self.alert_engine, 'alerts', 'stop'),
-            (self.web_config_server, 'web server', 'stop'),
-            (self.gps_manager, 'GPS', 'stop'),
-            (self.repeater_manager, 'repeater manager', 'stop'),
-            (self.ddns_updater, 'DDNS', 'stop'),
-            (self.cloudflare_tunnel, 'Cloudflare tunnel', 'stop'),
-        ):
-            if obj:
-                step(what, lambda o=obj, m=method: getattr(o, m)(), quiet=True)
+        if self.web_config_server:
+            step('web server', lambda: self.web_config_server.stop(), quiet=True)
 
         if self.relay_ptt:
             def _ptt_relay_off():

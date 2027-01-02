@@ -173,9 +173,10 @@ connect to `/ws_monitor` any more.
   ordered prefix list, then plugin-contributed routes (`web_routes()` hook),
   then 404. Only `POST /config` saves the config file; before 5.0.0 any
   unmatched POST fell through to the config save.
-- The **config page** (`/config`) is generated from `config_schema.LAYOUT`;
+- The **config page** (`/config`, no longer in the menu: settings are changed in
+  `gateway_config.txt` or by Claude; open the address directly if you want it) is generated from `config_schema.LAYOUT`;
   the grey text beside each field is its hint (`_FIELD_HINTS` in
-  `web_server.py`) and its default. Saving edits `gateway_config.txt` in
+  `web/config_form.py`) and its default. Saving edits `gateway_config.txt` in
   place and keeps everything the form doesn't show; see
   [config-reference.md](config-reference.md#saving-from-the-web-config-form).
 - **HTTPS**: `WEB_CONFIG_HTTPS = self-signed` or `letsencrypt` (the latter for
@@ -202,7 +203,12 @@ connect to `/ws_monitor` any more.
 | `web_pages/dash_operate.html` | Playback / Transmit / Automation |
 | `web_pages/dash.css`, `dash.js` | Dashboard-family shared styles + helpers |
 | `web_pages/common.css`, `common.js` | Theme tokens, VU engine, st* builders |
-| `web_server.py` | Server start-up, HTTPS, MP3 stream encoder, config page + `_save_config` |
+| `web_pages/shell.js`, `routing.js`, `sdr.js`, `ic7100.js` | Each page's own script, beside its page (a page loads its script with `<script src="/pages/<page>.js">`; tests read the two together with `tests/_pages.page_text()`) |
+| `web_server.py` | Server start-up, HTTPS, MP3 stream encoder |
+| `web/config_form.py` | The config page and `_save_config` |
+| `web/routing_status.py` | The routing page's source and sink list |
+| `web/reply.py` | `send_json()`: every JSON reply |
+| `web_routes_get.py` | GET handlers (`g:` routes); also imports the ones moved to `web_routes_proxy.py`, `web_routes_updates.py` and `web_routes_manager.py` |
 | `web/handler.py` | Request handler: `_STATIC_PAGES`, dispatch tables, auth |
 | `web/proxy.py` | The one reverse proxy behind `/family/`, `/tesla/`, `/ring/`, `/grafana/`, `/prometheus/`, `/pat/`, `/adsb/` |
 | `web/certs.py` | Self-signed / Let's Encrypt certificates and renewal |

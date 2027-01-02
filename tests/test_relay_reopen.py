@@ -14,7 +14,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ptt                       # noqa: E402
+import relays                    # noqa: E402
 
 failed = 0
 
@@ -58,7 +58,7 @@ def restore(real):
 fresh = Port()
 real = with_serial(lambda *a, **k: fresh)
 try:
-    r = ptt.RelayController('/dev/relay_radio')
+    r = relays.RelayController('/dev/relay_radio')
     old = Port(dead=True)
     r._port = old
     ok = r.set_state(True)
@@ -66,18 +66,18 @@ finally:
     restore(real)
 check('write after replug succeeds', ok is True)
 check('dead port closed', old.closed)
-check('command landed on the fresh port', fresh.writes == [ptt.RelayController.CMD_ON])
+check('command landed on the fresh port', fresh.writes == [relays.RelayController.CMD_ON])
 check('state recorded', r.state is True)
 
 # 2. never opened -> opens on first use
 fresh = Port()
 real = with_serial(lambda *a, **k: fresh)
 try:
-    r = ptt.RelayController('/dev/relay_radio')
+    r = relays.RelayController('/dev/relay_radio')
     ok = r.set_state(False)
 finally:
     restore(real)
-check('no port: opens on demand', ok is True and fresh.writes == [ptt.RelayController.CMD_OFF])
+check('no port: opens on demand', ok is True and fresh.writes == [relays.RelayController.CMD_OFF])
 
 
 # 3. device gone for good -> False, no exception
@@ -87,7 +87,7 @@ def gone(*a, **k):
 
 real = with_serial(gone)
 try:
-    r = ptt.RelayController('/dev/relay_radio')
+    r = relays.RelayController('/dev/relay_radio')
     r._port = Port(dead=True)
     try:
         ok = r.set_state(True)
